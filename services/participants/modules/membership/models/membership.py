@@ -1,0 +1,49 @@
+from datetime import datetime
+from uuid import UUID
+
+from sqlalchemy import JSON, CheckConstraint, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from services.participants.common.base_model import BaseModel
+from services.participants.common.type_formatters import UTCDateTime
+
+
+class MembershipApplication(BaseModel):
+    __tablename__ = "membership_applications"
+    __table_args__ = (CheckConstraint("status IN ('PENDING', 'APPROVED', 'REJECTED')", name="ck_membership_applications_status"),)
+
+    legal_name: Mapped[str] = mapped_column(String(255))
+    registration_number: Mapped[str] = mapped_column(String(64))
+    representative_name: Mapped[str] = mapped_column(String(150))
+    technical_contact_name: Mapped[str] = mapped_column(String(150))
+    technical_contact_email: Mapped[str] = mapped_column(String(254))
+    document_refs: Mapped[list[str]] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String(16), default="PENDING", server_default="PENDING")
+    review_reason: Mapped[str | None] = mapped_column(Text)
+    reviewed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    reviewed_by: Mapped[str | None] = mapped_column(String(64))
+
+
+class Participant(BaseModel):
+    __tablename__ = "participants"
+    __table_args__ = (
+        UniqueConstraint("application_id", name="uq_participants_application_id"),
+        UniqueConstraint("code", name="uq_participants_code"),
+        UniqueConstraint("registration_number", name="uq_participants_registration_number"),
+        CheckConstraint("status IN ('INACTIVE', 'ACTIVE', 'SUSPENDED', 'TERMINATED')", name="ck_participants_status"),
+    )
+
+    application_id: Mapped[UUID] = mapped_column(ForeignKey("membership_applications.id"))
+    code: Mapped[str] = mapped_column(String(64))
+    legal_name: Mapped[str] = mapped_column(String(255))
+    registration_number: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16), default="INACTIVE", server_default="INACTIVE")
+
+
+class ParticipantStatusEvent(BaseModel):
+    __tablename__ = "participant_status_events"
+
+    participant_id: Mapped[UUID] = mapped_column(ForeignKey("participants.id"), index=True)
+    previous_status: Mapped[str | None] = mapped_column(String(16))
+    status: Mapped[str] = mapped_column(String(16))
+    reason: Mapped[str] = mapped_column(Text)

@@ -1,49 +1,73 @@
 # Kiến trúc workspace
 
-**Trạng thái:** uv workspace đã có member `services/gateway`; chưa triển khai API hoặc nghiệp vụ.
+**Trạng thái:** uv workspace có gateway và participants; đã có hồ sơ ingress và quản lý thành viên, chưa có nghiệp vụ thanh toán.
 
 ```text
 napas-python/
 ├── pyproject.toml
 ├── uv.lock
+├── database/
+│   ├── alembic.ini
+│   ├── settings.py
+│   └── migrations/versions/
 ├── services/
+│   ├── participants/       # main.py, core/, common/, modules/
 │   └── gateway/
 │       ├── pyproject.toml
-│       ├── alembic.ini
-│       └── gateway/
-│           ├── __init__.py
-│           ├── core/
-│           └── migrations/
+│       ├── main.py
+│       ├── core/
+│       ├── modules/health/
+│       └── modules/ingress/
 └── docs/
     ├── business/
     ├── handbook/
-    ├── services/
-    │   ├── gateway/handbook/
-    │   └── switching/handbook/
-    └── reports/
+    └── services/
+        ├── gateway/handbook/
+        └── participants/handbook/
 ```
 
 ## Ranh giới service
 
-Mỗi service có project uv, package Python, cấu hình và migration riêng.
+Mỗi service có project uv, mã Python và cấu hình riêng.
+Gateway dùng cấu trúc phẳng và `tool.uv.package = false`, chạy trực tiếp từ thư mục service.
 Gốc workspace khai báo `members = ["services/*"]`, công cụ phát triển và dùng chung `uv.lock`.
 Service mới chỉ được tạo khi có code thực sự cần triển khai.
 
-Gateway hiện có entrypoint mẫu, settings và baseline Alembic chưa tạo bảng nghiệp vụ.
-[Thiết kế switching](../services/switching/handbook/README.md) được giữ riêng và chưa có member uv.
+Gateway hiện có FastAPI/Uvicorn, health, ingress validation/ghi hồ sơ và ORM bảng `ingress_receipts`.
+[Participants](../services/participants/handbook/README.md) sở hữu hồ sơ đăng ký, phê duyệt/từ chối, thành viên và lịch sử trạng thái.
+Service này chạy riêng cổng 8001, cùng cấu trúc ứng dụng phẳng. Chưa có client/event nối participants với gateway hoặc HSM.
+Chuyển mạch chưa có member uv hoặc code triển khai.
 Các service giao tiếp qua hợp đồng HTTP/thông điệp khi triển khai, không import trực tiếp package của nhau.
-Không nối revision hoặc chia sẻ quyền sở hữu bảng giữa các service.
+Database dùng chung cho toàn hệ thống theo quyết định đơn giản hóa bài tập lớn.
+Các bảng/repository vẫn có module chịu trách nhiệm rõ ràng.
 
 Workspace dùng chung môi trường phát triển và tập phiên bản dependency;
 không tự tạo tiến trình, container hoặc kết nối giữa service.
-Framework HTTP, database production và broker chưa được chốt.
+Gateway dùng FastAPI/Uvicorn; database production và broker chưa được chốt.
+
+## Cơ sở dữ liệu dùng chung
+
+**Đã chốt:** một database toàn cục cho các service, không yêu cầu database hoặc tài khoản riêng theo service.
+Giữ một lịch sử migration và một head chung để các service không áp dụng schema mâu thuẫn.
+Alembic và baseline `a10d00000001` nằm trong `database/`; `.02` tạo `ingress_receipts`, head `.03` thêm hồ sơ và thành viên; chưa chốt DBMS production.
+Không khởi tạo thêm baseline độc lập trên cùng database khi thêm service.
+
+Đây là lựa chọn để giảm công việc triển khai/vận hành cho bài tập lớn.
+Các service sẽ phải phối hợp khi thay đổi schema chung; không giả định có transaction nguyên tử xuyên các tiến trình.
+Revision theo `database/migrations/versions/<service>/<module>/`, đăng ký trong `version_locations` và nối head chung.
+Migration dùng cấu hình độc lập với service; xem [hướng dẫn](du-lieu-va-migration.md).
+Route không truy vấn DB trực tiếp; truy cập dữ liệu qua repository và logic qua service của module tương ứng.
+Ingress đã ghi hồ sơ sau validation; service quản lý transaction và trả kết quả sau commit.
+Base ORM/audit/repository của gateway nằm tại `services/gateway/common/`; cấu hình/engine DB nằm trong package workspace `napas-database` ở root.
+Participants có base cùng quy ước trong `services/participants/common/`, không import base từ gateway.
+Registry migration nhận danh sách metadata của cả hai service; ORM được import độc lập với HTTP app và security/settings của service.
 
 ## Tổ chức tài liệu
 
 - `docs/business/`: phân tích nghiệp vụ và tác nhân toàn hệ thống.
 - `docs/handbook/`: workspace, setup và quy ước chung.
 - `docs/services/<ten-service>/handbook/`: kiến trúc, setup, dữ liệu, module và từng luồng API của service.
-- `docs/reports/`: báo cáo tại một thời điểm theo yêu cầu.
+- Báo cáo chỉ tạo tại `docs/reports/` khi có yêu cầu; thư mục này hiện chưa có trong cây tài liệu.
 
 Mỗi handbook service giữ cách viết hiện tại: mô tả đầu vào/đầu ra, điều kiện gọi,
 luồng xử lý, lỗi, transaction, cách kiểm chứng và giới hạn.

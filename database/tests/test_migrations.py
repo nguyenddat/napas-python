@@ -1,0 +1,143 @@
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+
+
+class MigrationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory(prefix="napas-migration-")
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+        self.database = self.directory / "database"
+        shutil.copytree(Path(__file__).resolve().parents[1], self.database, ignore=shutil.ignore_patterns("__pycache__", ".env", "tests"))
+        shutil.copytree(
+            Path(__file__).resolve().parents[2] / "services/gateway/modules/ingress/models",
+            self.directory / "services/gateway/modules/ingress/models",
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+        shutil.copytree(
+            Path(__file__).resolve().parents[2] / "services/gateway/common",
+            self.directory / "services/gateway/common",
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+        for directory in ["common", "modules/membership/models"]:
+            shutil.copytree(
+                Path(__file__).resolve().parents[2] / "services/participants" / directory,
+                self.directory / "services/participants" / directory,
+                ignore=shutil.ignore_patterns("__pycache__"),
+            )
+        self.environment = {
+            **os.environ,
+            "NAPAS_DATABASE_URL": f"sqlite:///{(self.directory / 'test.db').as_posix()}",
+            "PYTHONIOENCODING": "utf-8",
+        }
+
+    def alembic(self, *arguments: str, expected: int | None = 0) -> str:
+        result = subprocess.run(
+            [sys.executable, "-m", "alembic", "-c", str(self.database / "alembic.ini"), *arguments],
+            cwd=self.directory,
+            env=self.environment,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=20,
+        )
+        if expected is None:
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        else:
+            self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+        return result.stdout + result.stderr
+
+    def test_baseline_round_trip_and_offline_sql(self) -> None:
+        self.environment["NAPAS_DATABASE_URL"] = ""
+        self.assertIn("a10d00000003 (head)", self.alembic("heads"))
+        self.environment["NAPAS_DATABASE_URL"] = f"sqlite:///{(self.directory / 'test.db').as_posix()}"
+        self.alembic("upgrade", "head")
+        self.assertIn("a10d00000003", self.alembic("current"))
+        self.alembic("check")
+        self.assertIn("alembic_version", self.alembic("upgrade", "head", "--sql"))
+        self.alembic("downgrade", "base")
+        with closing(sqlite3.connect(self.directory / "test.db")) as connection:
+            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchall(), [])
+
+    def test_revisions_across_services_and_modules_share_one_head(self) -> None:
+        previous = "a10d00000003"
+        for index, (service, module) in enumerate([("gateway", "security"), ("switching", "transfers")], start=1):
+            directory = self.database / "migrations/versions" / service / module
+            directory.mkdir(parents=True, exist_ok=True)
+            config = self.database / "alembic.ini"
+            config.write_text(config.read_text(encoding="utf-8") + f"    %(here)s/migrations/versions/{service}/{module}\n", encoding="utf-8")
+            revision = f"smoketest{index:03}"
+            self.alembic("revision", "--rev-id", revision, "--head", "head", "--version-path", str(directory), "-m", "kiem_tra_migration")
+            path = next(directory.glob("*.py"))
+            content = path.read_text(encoding="utf-8")
+            self.assertIn(f"down_revision: str | Sequence[str] | None = '{previous}'", content)
+            self.assertNotIn('"""', content)
+            content = "from alembic import op\n" + content
+            content = content.replace("    pass", f'    op.execute("CREATE TABLE migration_probe_{index} (id INTEGER PRIMARY KEY)")', 1)
+            content = content.replace("    pass", f'    op.execute("DROP TABLE migration_probe_{index}")', 1)
+            path.write_text(content, encoding="utf-8")
+            previous = revision
+
+        heads = self.alembic("heads")
+        self.assertEqual(heads.count("(head)"), 1)
+        self.assertIn(previous, heads)
+        self.alembic("upgrade", "head")
+        with closing(sqlite3.connect(self.directory / "test.db")) as connection:
+            self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchone()[0], previous)
+            connection.execute("SELECT id FROM migration_probe_1")
+            connection.execute("SELECT id FROM migration_probe_2")
+        self.alembic("downgrade", "base")
+        with closing(sqlite3.connect(self.directory / "test.db")) as connection:
+            self.assertEqual(connection.execute("SELECT name FROM sqlite_master WHERE name LIKE 'migration_probe_%'").fetchall(), [])
+
+    def test_membership_migration_preserves_ingress_data(self) -> None:
+        self.alembic("upgrade", "a10d00000002")
+        with closing(sqlite3.connect(self.directory / "test.db")) as connection:
+            connection.execute(
+                "INSERT INTO ingress_receipts "
+                "(id, message_id, claimed_participant_id, nonce, sent_at_ms, received_at, payload, payload_sha256) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                ("0" * 32, "DEMO-001", "BANK-A", "nonce", 1, "2026-12-10 00:00:00", b"demo", "a" * 64),
+            )
+            connection.commit()
+        self.alembic("upgrade", "head")
+        self.alembic("check")
+        with closing(sqlite3.connect(self.directory / "test.db")) as connection:
+            self.assertEqual(connection.execute("SELECT payload FROM ingress_receipts").fetchone()[0], b"demo")
+            for table in ["membership_applications", "participants", "participant_status_events"]:
+                self.assertIsNotNone(connection.execute("SELECT name FROM sqlite_master WHERE name = ?", (table,)).fetchone())
+        self.alembic("downgrade", "a10d00000002")
+        with closing(sqlite3.connect(self.directory / "test.db")) as connection:
+            self.assertEqual(connection.execute("SELECT payload FROM ingress_receipts").fetchone()[0], b"demo")
+            self.assertIsNone(connection.execute("SELECT name FROM sqlite_master WHERE name = 'participants'").fetchone())
+
+    def test_missing_and_blank_url_fail_without_opening_database(self) -> None:
+        for value in [None, "", "   "]:
+            with self.subTest(value=value):
+                self.environment.pop("NAPAS_DATABASE_URL", None)
+                if value is not None:
+                    self.environment["NAPAS_DATABASE_URL"] = value
+                self.assertIn("NAPAS_DATABASE_URL", self.alembic("upgrade", "head", expected=None))
+                self.assertFalse((self.directory / "test.db").exists())
+
+    def test_database_dotenv_and_environment_override(self) -> None:
+        dotenv_database = self.directory / "dotenv.db"
+        (self.database / ".env").write_text(f"NAPAS_DATABASE_URL=sqlite:///{dotenv_database.as_posix()}\n", encoding="utf-8")
+        self.environment.pop("NAPAS_DATABASE_URL", None)
+        self.alembic("upgrade", "head")
+        self.assertTrue(dotenv_database.exists())
+
+        self.environment["NAPAS_DATABASE_URL"] = f"sqlite:///{(self.directory / 'test.db').as_posix()}"
+        self.alembic("upgrade", "head")
+        self.assertTrue((self.directory / "test.db").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

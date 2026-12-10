@@ -6,5 +6,5 @@ Tài liệu nghiệp vụ toàn hệ thống, quy ước chung và workspace n�
 
 | Service | Trạng thái | Tài liệu |
 | --- | --- | --- |
-| `gateway` | Đã có member uv, settings, entrypoint mẫu và baseline Alembic; chưa có API | [Handbook](gateway/handbook/README.md) |
-| `switching` | Chỉ có thiết kế tham khảo; chưa có member hoặc code | [Thiết kế](switching/handbook/README.md) |
+| `gateway` | Đã có health, ingress validation/ghi hồ sơ và ORM; chưa xử lý thanh toán | [Handbook](gateway/handbook/README.md) |
+| `participants` | Đã có hồ sơ đăng ký, phê duyệt/từ chối, thành viên và lịch sử trạng thái; chưa tích hợp HSM/gateway | [Handbook](participants/handbook/README.md) |

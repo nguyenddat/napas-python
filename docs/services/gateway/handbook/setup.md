@@ -1,6 +1,6 @@
 # Setup và kiểm tra project
 
-**Trạng thái:** đã triển khai uv workspace với member `services/gateway`, Ruff, EditorConfig, Pydantic Settings và Alembic với baseline chung.
+**Trạng thái:** đã triển khai uv workspace với member `services/gateway`, FastAPI, Uvicorn, lxml, Ruff, EditorConfig, Pydantic Settings; Alembic toàn cục đặt tại `database/`.
 **Ngày cập nhật:** 10/12/2026.
 
 ## Yêu cầu
@@ -50,7 +50,7 @@ Cache uv khác với `.venv` và thư mục cài Python; thay đổi cache khôn
 
 ## Cấu hình ứng dụng
 
-Cấu hình tập trung tại `services/gateway/gateway/core/settings.py`, dùng `BaseSettings` từ `pydantic-settings`.
+Cấu hình tập trung tại `services/gateway/core/settings.py`, dùng `BaseSettings` từ `pydantic-settings`.
 Thư viện này dùng `python-dotenv` để đọc `.env`; không cần gọi thêm `load_dotenv()`.
 
 Tạo tệp cấu hình cục bộ từ gốc repository:
@@ -71,16 +71,19 @@ Tệp được đọc bằng UTF-8; các khóa trong `.env` không thuộc `Sett
 | `NAPAS_ENVIRONMENT` | `development`, `test`, `staging`, `production` | `development` |
 | `NAPAS_DEBUG` | Boolean, ví dụ `true` hoặc `false` | `false` |
 | `NAPAS_LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` | `INFO` |
-| `NAPAS_DATABASE_URL` | URL SQLAlchemy, đọc qua `SecretStr`; bắt buộc khi migration truy cập database | Chưa đặt |
+| `NAPAS_HOST` | Địa chỉ bind khi chạy `python main.py` | `127.0.0.1` |
+| `NAPAS_PORT` | Số nguyên từ 1 đến 65535 | `8000` |
+| `NAPAS_INGRESS_MAX_BODY_BYTES` | Số nguyên dương, giới hạn byte body XML thực nhận | `1048576` |
 
 Thứ tự ưu tiên cho các nguồn đang dùng: tham số khởi tạo `Settings(...)` → biến môi trường hệ thống → `.env` → mặc định.
 Giá trị không hợp lệ gây `pydantic.ValidationError` khi khởi tạo cấu hình.
-Các trường này mới là cấu hình nền; chưa có HTTP server hoặc hệ thống logging tự áp dụng chúng.
+`main.py` dùng `app_name`, `debug` để tạo FastAPI và `host`, `port`, `log_level` khi chạy Uvicorn.
+`environment` vẫn là cấu hình nền; chưa có logic phân nhánh theo môi trường.
 
 Sử dụng trong mã:
 
 ```python
-from gateway.core.settings import base_directory, get_settings
+from core.settings import base_directory, get_settings
 
 settings = get_settings()
 data_file = base_directory / "data" / "example.json"
@@ -92,13 +95,14 @@ Ghép đường dẫn bằng toán tử `/` của `Path`; ví dụ trên chỉ t
 `get_settings()` tạo cấu hình ở lần gọi đầu tiên và lưu lại trong tiến trình.
 Sau khi sửa môi trường hoặc `.env`, khởi động lại tiến trình để đọc cấu hình mới.
 Khi kiểm tra trong cùng tiến trình, có thể gọi `get_settings.cache_clear()` rồi đọc lại.
-Import module không tự tạo cấu hình hoặc thay đổi `os.environ`.
-Không in toàn bộ cấu hình có URL database; chỉ truy cập giá trị thật của `SecretStr` khi mở kết nối cần thiết.
+Import `core.settings` không tự tạo cấu hình hoặc thay đổi `os.environ`.
+Import `main` khởi tạo FastAPI và kiểm tra cấu hình; cấu hình không hợp lệ làm ứng dụng dừng khởi động.
+Cấu hình database nằm riêng tại `database/settings.py`, đọc `database/.env` hoặc `NAPAS_DATABASE_URL`; không dùng `.env` của gateway cho migration.
 
 Kiểm tra đọc cấu hình từ gốc repository:
 
 ```powershell
-uv run --locked --package napas-gateway python -c "from gateway.core.settings import get_settings; print(get_settings().app_name)"
+uv run --locked --directory services/gateway python -c "from core.settings import get_settings; print(get_settings().app_name)"
 ```
 
 Tham khảo: [Pydantic Settings](https://docs.pydantic.dev/latest/concepts/pydantic_settings/)
@@ -106,31 +110,52 @@ và [python-dotenv](https://bbc2.github.io/python-dotenv/).
 
 ## Migration theo module
 
-Alembic đã có baseline chung và đăng ký đường dẫn revision cho `gateway`.
+Alembic toàn cục nằm trong `database/`, baseline `a10d00000001`, head `a10d00000002` tạo bảng `ingress_receipts`.
 Chạy từ gốc repository:
 
 ```powershell
-uv run --locked --package napas-gateway alembic -c services/gateway/alembic.ini heads
-uv run --locked --package napas-gateway alembic -c services/gateway/alembic.ini history --verbose
+uv run --locked alembic -c database/alembic.ini heads
+uv run --locked alembic -c database/alembic.ini history --verbose
 ```
 
-Hai lệnh trên không cần URL database. Lệnh upgrade/downgrade cần `NAPAS_DATABASE_URL` trỏ tới database riêng của NAPAS.
-Xem [dữ liệu và migration](du-lieu-va-migration.md) để biết cách tạo revision đúng module, chạy migration và giới hạn autogenerate.
+Hai lệnh trên không cần URL database. Lệnh upgrade/downgrade dùng `NAPAS_DATABASE_URL` hoặc `database/.env`, độc lập với cấu hình gateway.
+Xem [dữ liệu và migration](../../../handbook/du-lieu-va-migration.md) để biết cách tạo revision đúng module, chạy migration và giới hạn autogenerate.
 
-## Chạy ứng dụng mẫu
+## Chạy HTTP server
 
 ```powershell
-uv run --locked --package napas-gateway napas-gateway
+uv run --locked --directory services/gateway python main.py
 ```
 
-Kết quả hiện tại là thông báo `Hello from napas-gateway!`. Đây là entrypoint mẫu, chưa phải server API hoặc hệ thống chuyển tiền.
+Gateway cần cấu hình database và chạy migration trước khi nhận message hợp lệ:
+
+```powershell
+$env:NAPAS_DATABASE_URL = 'sqlite:///napas-local.db'
+uv run --locked alembic -c database/alembic.ini upgrade head
+```
+
+Đây là ví dụ SQLite cho dữ liệu mô phỏng. URL file tương đối được quy về gốc workspace bởi package database dùng chung.
+Có thể đặt URL tại `database/.env`; service và Alembic cùng đọc cấu hình này.
+Thiếu URL, bảng hoặc DB không truy cập được thì ingress trả HTTP 503; không tự tạo bảng khi startup.
+
+Lệnh mở HTTP server tại `http://127.0.0.1:8000`; dừng bằng Ctrl+C.
+Gateway là ứng dụng không đóng gói (`tool.uv.package = false`), không cài entrypoint `napas-gateway` hoặc build wheel.
+`--directory` đưa thư mục làm việc tới service để import trực tiếp `core`, `modules` và `main`.
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/health
+Invoke-RestMethod http://127.0.0.1:8000/ready
+```
+
+Có tài liệu OpenAPI tại `/docs` và `/openapi.json` theo FastAPI.
+Xem [luồng health](modules/health/api-health.md) để biết ý nghĩa và giới hạn từng probe.
 
 ## Ruff và kiểm tra biên dịch
 
 ```powershell
 uv run --locked ruff check .
 uv run --locked ruff format --check .
-uv run --locked python -m compileall -q services
+uv run --locked python -m compileall -q database services
 ```
 
 Ruff sử dụng `line-length = 150`, `target-version = "py312"` và bật `E501` cùng các nhóm `E4`, `E7`, `E9`, `F`, `I`.
@@ -141,7 +166,7 @@ uv run --locked ruff format .
 ```
 
 Khi có thêm thư mục mã Python như `tests/` hoặc `scripts/`, mở rộng phạm vi biên dịch tới các thư mục đó.
-Hiện chưa có bộ kiểm thử nghiệp vụ; kiểm tra lint và compile không chứng minh hành vi chuyển tiền đã được triển khai.
+Đã có kiểm thử HTTP/validation/ORM/transaction ingress; chưa có bộ kiểm thử nghiệp vụ chuyển tiền; kiểm tra lint và compile không chứng minh hành vi chuyển tiền đã được triển khai.
 
 ## UTF-8 và tiếng Việt
 
@@ -151,9 +176,23 @@ Xem yêu cầu kiểm tra encoding và đọc lại nội dung tại [quy ước
 
 ## Phạm vi chưa setup
 
-Chưa có HTTP server, database production, model/bảng nghiệp vụ, Docker hoặc kết nối ngân hàng.
+Đã có HTTP server, health, ingress validation và ghi hồ sơ. Chưa có xác thực ngân hàng, broker, DBMS production, Docker hoặc kết nối ngân hàng.
 Khi bổ sung thành phần nào, tài liệu setup tương ứng phải ghi rõ cấu hình, lệnh chạy, cách xác nhận hoạt động và giới hạn hiện tại.
 
 ## Workspace
 
 Xem [setup workspace](../../../handbook/setup.md) để thêm service và quản lý dependency chung.
+
+## Tham khảo HTTP
+
+- [FastAPI — ứng dụng đầu tiên](https://fastapi.tiangolo.com/tutorial/first-steps/).
+- [uv — ứng dụng không đóng gói](https://docs.astral.sh/uv/concepts/projects/config/#project-packaging).
+
+## Kiểm thử ingress
+
+```powershell
+uv run --locked --directory services/gateway python -m unittest discover -s tests -v
+```
+
+`httpx` thuộc nhóm dev ở gốc, dùng cho kiểm thử ASGI; lxml thuộc dependency chạy của gateway để kiểm tra XML/XSD.
+Ví dụ request và header nằm tại [luồng nhận message](modules/ingress/api-nhan-message.md).

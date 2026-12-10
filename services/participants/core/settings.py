@@ -1,0 +1,23 @@
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="NAPAS_PARTICIPANTS_",
+        env_file=Path(__file__).resolve().parents[1] / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    host: str = "127.0.0.1"
+    port: int = Field(default=8001, ge=1, le=65535)
+    admin_key: SecretStr | None = Field(default=None, min_length=32, max_length=512)
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()

@@ -1,0 +1,38 @@
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL, make_url
+
+
+class DatabaseNotConfiguredError(RuntimeError):
+    pass
+
+
+class DatabaseSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="NAPAS_",
+        env_file=Path(__file__).resolve().parent / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    database_url: SecretStr | None = None
+
+
+@lru_cache(maxsize=1)
+def get_database_settings() -> DatabaseSettings:
+    return DatabaseSettings()
+
+
+def get_database_url() -> URL:
+    value = get_database_settings().database_url
+    if value is None or not value.get_secret_value().strip():
+        raise DatabaseNotConfiguredError("Cần đặt NAPAS_DATABASE_URL trước khi truy cập dữ liệu.")
+    url = make_url(value.get_secret_value())
+    if url.get_backend_name() == "sqlite" and url.database not in {None, "", ":memory:"} and not url.query.get("uri"):
+        path = Path(url.database)
+        if not path.is_absolute():
+            url = url.set(database=str(Path(__file__).resolve().parents[1] / path))
+    return url

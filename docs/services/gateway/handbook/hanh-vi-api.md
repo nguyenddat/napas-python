@@ -1,6 +1,21 @@
 # Hành vi và tài liệu API
 
-**Trạng thái:** chưa triển khai API; chưa chọn framework HTTP, cách xác thực hoặc định dạng response/lỗi chung.
+**Trạng thái:** đã có `GET /health`, `GET /ready` và `POST /v1/gateway/message` cho validation đầu vào.
+Đã ghi hồ sơ vào DB; chưa xác thực ngân hàng, chuyển tiếp message hoặc xử lý thanh toán. Health dùng JSON theo clone;
+lỗi đường dẫn/method dùng response mặc định của FastAPI.
+
+Xem [luồng health và readiness](modules/health/api-health.md).
+
+## Chuẩn thông điệp nhận lệnh
+
+**Đã chốt ngày 10/12/2026:** ingress nhận thông điệp thanh toán theo ISO 20022.
+Loại thông điệp đầu tiên là `pacs.008.001.08` (FIToFICustomerCreditTransferV08).
+Quyết định này áp dụng cho thông điệp thanh toán; các endpoint health tiếp tục trả JSON như hiện tại.
+API nhận XML trực tiếp (`application/xml` hoặc `text/xml`) cùng header theo clone. Profile nghiệp vụ và chữ ký chưa chốt.
+Xem [so sánh phiên bản và quyết định V08](modules/ingress/so-sanh-phien-ban-pacs008.md).
+Đã có [schema XSD cơ sở](modules/ingress/schema-pacs008.md) trong `modules/ingress/schemas/`;
+đã tích hợp parser và validation XSD vào [API nhận message](modules/ingress/api-nhan-message.md).
+Thành công trả HTTP 201/`RECEIVED`, có `receipt_id` và verification `PENDING`, chưa phải `ACCEPTED`. Xem [quyết định ingress](modules/ingress/README.md).
 
 ## Nguyên tắc tổ chức khi triển khai
 
@@ -10,7 +25,7 @@
 - Tách kết quả tiếp nhận yêu cầu, kết quả xử lý nghiệp vụ và kết quả quyết toán khi chúng là những mốc khác nhau.
 - Chỉ mô tả cơ chế xác thực, phân quyền, chống trùng hoặc mã lỗi là đã có sau khi đã triển khai và kiểm tra.
 
-Các nguyên tắc trên là quy ước cho việc triển khai tiếp theo, không phải mô tả endpoint đang hoạt động.
+Các nguyên tắc nghiệp vụ trên áp dụng khi triển khai API nhận lệnh; health không truy cập database hoặc xử lý lệnh.
 
 ## Tài liệu của từng luồng
 
@@ -31,7 +46,7 @@ Tài liệu cần có:
 Khi có thay đổi API, cập nhật file luồng, tài liệu dữ liệu liên quan và mục lục module trong cùng thay đổi.
 Tài liệu API mô tả hành vi thực tế, không thay thế phần phân tích nghiệp vụ ở `docs/business/`.
 
-## Nội dung cần chốt trước khi có API đầu tiên
+## Các phần tiếp theo của API nhận lệnh
 
 - Danh tính tác nhân, quyền gọi và cơ chế kiểm tra quyền.
 - Quy ước endpoint, mã lỗi, trạng thái HTTP và định dạng dữ liệu.
@@ -39,3 +54,23 @@ Tài liệu API mô tả hành vi thực tế, không thay thế phần phân t�
 - Phân biệt trường hợp thất bại rõ ràng với trường hợp chưa rõ kết quả.
 
 Chưa áp đặt các lựa chọn cụ thể này từ repository tham khảo.
+
+## Phân cấp app exception
+
+`common/app_exceptions.py` định nghĩa `AppException` với `code`, `message`, `status_code`.
+Các nhóm dùng chung: `AuthException` (401), `NotFoundException` (404), `ValidationException` (422), `StorageException` (503).
+Module đặt exception riêng tại `exceptions.py`, kế thừa nhóm phù hợp và đổi mã/thông báo theo nghiệp vụ.
+Ví dụ `ReceiptNotFoundException(NotFoundException)` có mã `RECEIPT_NOT_FOUND`.
+
+Ingress hiện dùng `MessageValidationError(ValidationException)` và `ReceiptStorageError(StorageException)`.
+Route chuyển `AppException` thành HTTP với `detail.code` và `detail.message`; không trả exception DB/XML gốc.
+Chưa có API tra cứu hồ sơ nên `ReceiptNotFoundException` mới là loại exception để dùng khi triển khai bước đó.
+`AuthException` chưa được dùng để xác thực ngân hàng ở bước hiện tại.
+Lỗi header tự động của FastAPI/Pydantic vẫn giữ định dạng validation mặc định.
+
+## Chuẩn hóa dữ liệu
+
+`common/type_formatters.py` cung cấp `utc_now`, `to_utc`, `format_datetime`, `UTCDateTime` và `TrimmedString`.
+Health trả thời gian UTC ISO 8601; ORM đọc/ghi UTC và không nhận datetime naive khi bind.
+`TrimmedString` loại khoảng trắng đầu/cuối và không nhận chuỗi rỗng, hiện dùng cho header ingress.
+XML gốc và `GrpHdr/MsgId` không bị trim hoặc tái serialize bởi formatter này.

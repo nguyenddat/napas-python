@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pacs.008.001.08">
+    <FIToFICstmrCdtTrf>
+        <GrpHdr>
+            <MsgId>DEMO-MSG-001</MsgId>
+            <CreDtTm>2026-12-10T00:00:00Z</CreDtTm>
+            <NbOfTxs>1</NbOfTxs>
+            <SttlmInf>
+                <SttlmMtd>CLRG</SttlmMtd>
+                <ClrSys><Prtry>SIMULATOR</Prtry></ClrSys>
+            </SttlmInf>
+        </GrpHdr>
+        <CdtTrfTxInf>
+            <PmtId><EndToEndId>DEMO-PAYMENT-001</EndToEndId></PmtId>
+            <IntrBkSttlmAmt Ccy="VND">500000</IntrBkSttlmAmt>
+            <ChrgBr>SHAR</ChrgBr>
+            <Dbtr><Nm>Người gửi mô phỏng</Nm></Dbtr>
+            <DbtrAcct><Id><Othr><Id>DEMO-DEBTOR-001</Id></Othr></Id></DbtrAcct>
+            <DbtrAgt><FinInstnId><Othr><Id>DEMO-BANK-A</Id></Othr></FinInstnId></DbtrAgt>
+            <CdtrAgt><FinInstnId><Othr><Id>DEMO-BANK-B</Id></Othr></FinInstnId></CdtrAgt>
+            <Cdtr><Nm>Người nhận mô phỏng</Nm></Cdtr>
+            <CdtrAcct><Id><Othr><Id>DEMO-CREDITOR-001</Id></Othr></Id></CdtrAcct>
+            <RmtInf><Ustrd>Chuyển tiền mô phỏng</Ustrd></RmtInf>
+        </CdtTrfTxInf>
+    </FIToFICstmrCdtTrf>
+</Document>

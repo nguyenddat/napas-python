@@ -34,6 +34,9 @@ uv run ruff format .
 ## 3. Ngôn ngữ của comment và tài liệu
 
 - Comment trong mã phải viết bằng **tiếng Việt có dấu**.
+- Hàm điều phối luồng xử lý có comment pipeline đánh số, đặt ngay trước code tương ứng:
+  `# 1. Kiểm tra định dạng`, `# 2. Ghi hồ sơ tiếp nhận`; hàm con có thể dùng `1.1`, `1.2`.
+  Số và tên bước phải khớp tài liệu luồng; chỉ ghi các bước đã triển khai, không tạo placeholder cho bước còn thiếu.
 - Nội dung diễn giải trong tài liệu Markdown (`.md`) phải viết bằng **tiếng Việt có dấu**.
 - Giữ nguyên tên định danh, lệnh, đường dẫn, URL, tên sản phẩm và thuật ngữ chuẩn khi cần tham chiếu chính xác.
 - Không chuyển tiếng Việt sang dạng không dấu để tránh lỗi encoding; phải sửa cách đọc, ghi hoặc hiển thị văn bản.
@@ -51,7 +54,7 @@ uv run ruff format .
 Lệnh kiểm tra biên dịch mã nguồn hiện tại:
 
 ```powershell
-uv run python -m compileall -q services
+uv run python -m compileall -q database services
 ```
 
 Khi bổ sung thư mục chứa mã Python như `tests/` hoặc `scripts/`, đưa các thư mục đó vào phạm vi kiểm tra biên dịch.
@@ -66,16 +69,21 @@ thành một chuỗi Unicode hợp lệ; vì vậy kiểm tra biên dịch khôn
 3. Kiểm tra encoding và đọc lại nội dung đã thay đổi.
 4. Chạy `uv run ruff check .`.
 5. Chạy `uv run ruff format --check .`.
-6. Chạy `uv run python -m compileall -q services` nếu có thay đổi mã Python; mở rộng phạm vi khi có thêm thư mục mã.
+6. Chạy `uv run python -m compileall -q database services` nếu có thay đổi mã Python; mở rộng phạm vi khi có thêm thư mục mã.
 7. Chạy kiểm thử hoặc lệnh thực thi phù hợp với thay đổi nếu cần xác minh hành vi.
 
 ## 6. Cấu trúc code và trách nhiệm
 
-- Đặt package tại `services/<ten_service>/<ten_package>/` (hiện có `services/gateway/gateway/`); chỉ thêm cấu trúc theo [kiến trúc](kien-truc.md) khi phát sinh code thực sự cần dùng.
+- Đặt mã tại `services/<ten_service>/`; gateway dùng cấu trúc phẳng với `main.py`, `core/`, `modules/`; migration toàn cục đặt tại `database/`; chỉ thêm cấu trúc theo [kiến trúc](kien-truc.md) khi phát sinh code thực sự cần dùng.
 - Không tạo trước module, package hoặc thư mục con rỗng; code đến đâu bổ sung cấu trúc đến đó.
 - Khi có API, route xử lý HTTP, service xử lý nghiệp vụ, repository truy cập dữ liệu và không tự commit.
+- Các module nghiệp vụ tổ chức `routes/`, `schemas/`, `services/`, `repositories/`, `models/` theo trách nhiệm thực tế.
+  Riêng `health` dùng một file `routes.py` trực tiếp trong module vì đơn giản, không có nghiệp vụ hoặc lưu trữ.
 - Đặt tên theo nghiệp vụ, giữ type hints; không đọc HTTP request trực tiếp trong service.
 - Import trong cùng module ưu tiên tương đối; import giữa các module hoặc từ phần dùng chung dùng đường dẫn package đầy đủ.
+- Trong gateway, dùng `common/type_formatters.py` để thống nhất định dạng/kiểu dữ liệu (UTC, ISO 8601, chuỗi đã trim).
+  `common/app_exceptions.py` định nghĩa exception nền theo nhóm; module kế thừa trong `exceptions.py` và tùy chỉnh code/message.
+  Chỉ áp dụng chuẩn hóa vào trường phù hợp; không trim hoặc tái serialize XML gốc dùng lưu/hash/chữ ký.
 - Cấu hình dùng chung được tập trung trong `core/` khi triển khai; không đọc biến môi trường rải rác trong module.
 - Không sao chép nguyên phiên bản Python, giới hạn dòng hoặc framework từ repository tham khảo.
   Project hiện dùng Python 3.12 và giới hạn 150 ký tự mỗi dòng Python.
@@ -112,6 +120,8 @@ Không cần tạo báo cáo riêng cho mỗi thay đổi code.
 
 Không tự commit hoặc push khi chưa được yêu cầu. Khi có yêu cầu commit, dùng Conventional Commits:
 `<type>(<scope>): <description>`.
+Giữ `type` và `scope` theo định danh kỹ thuật; mô tả và nội dung commit viết bằng tiếng Việt có dấu.
+Ví dụ: `feat(participants): bổ sung phê duyệt hồ sơ thành viên`, `docs(gateway): cập nhật luồng tiếp nhận thông điệp`.
 
 ## Tham khảo cấu hình Ruff
 

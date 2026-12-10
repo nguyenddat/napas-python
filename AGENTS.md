@@ -3,8 +3,15 @@
 ## Phạm vi
 
 Phát triển trong repository `napas-python`. `napas-clone` chỉ dùng để tham khảo, không sửa khi chưa có yêu cầu riêng.
-Repository là uv workspace; member hiện tại nằm tại `services/gateway`, dùng distribution `napas-gateway` và package `gateway`.
-Mỗi service có `pyproject.toml`, package Python, cấu hình cục bộ và migration riêng; công cụ phát triển và `uv.lock` dùng chung ở gốc.
+Repository là uv workspace; có `services/gateway` (`napas-gateway`) và `services/participants` (`napas-participants`), đều không đóng gói (`tool.uv.package = false`).
+Mỗi service có `pyproject.toml`, mã Python và cấu hình cục bộ; công cụ phát triển và `uv.lock` dùng chung ở gốc.
+Đã chốt một database toàn cục dùng chung cho bài tập lớn; không tự tách database/tài khoản riêng theo service.
+Giữ trách nhiệm bảng/repository rõ ràng theo module. Schema dùng một lịch sử Alembic và một head chung;
+cấu hình/migration nằm tại `database/` cùng cấp `services/`, đã có migration bảng `ingress_receipts`; chưa chọn DBMS production.
+Service participants sở hữu hồ sơ đăng ký, phê duyệt/từ chối, thành viên và lịch sử trạng thái; revision `a10d00000003` nối head `.02`.
+Đọc `docs/services/participants/handbook/README.md` và setup/API/dữ liệu liên quan khi sửa service này.
+API nghiệp vụ participants chỉ dành cho quản trị, xác thực `X-Admin-Key` với `NAPAS_PARTICIPANTS_ADMIN_KEY`; thiếu cấu hình phải từ chối.
+Phê duyệt tạo thành viên `INACTIVE`; kích hoạt thủ công, chưa kiểm tra HSM và chưa kết nối gateway. Không mô tả hai phần này như đã triển khai.
 Không import trực tiếp package của service khác. Chỉ thêm member khi có code thực sự cần dùng.
 Phân tích module theo nghiệp vụ trước khi quyết định cách chia service và công nghệ.
 
@@ -17,24 +24,43 @@ Phân tích module theo nghiệp vụ trước khi quyết định cách chia se
 - [Quy ước viết mã và tài liệu](docs/handbook/quy-uoc-code.md).
 - [Setup và kiểm tra](docs/services/gateway/handbook/setup.md).
 - [Hành vi API](docs/services/gateway/handbook/hanh-vi-api.md).
-- [Dữ liệu và migration](docs/services/gateway/handbook/du-lieu-va-migration.md).
+- [Dữ liệu và migration](docs/handbook/du-lieu-va-migration.md).
 
 ## Cấu trúc và trách nhiệm
 
 - Chỉ thêm thư mục, package và module khi triển khai code thực sự cần dùng; không tạo sẵn khung rỗng.
-- Hiện mã nguồn có entrypoint mẫu trong `services/gateway/gateway/__init__.py` và cấu hình chung tại `services/gateway/gateway/core/settings.py`.
-- Đọc cấu hình qua `get_settings()` từ `gateway.core.settings`; chỉ thêm trường khi có nhu cầu thực tế.
-- Đã có Alembic trong `services/gateway/gateway/migrations/`, baseline chung chưa tạo bảng nghiệp vụ.
-- Revision của module đặt tại `versions/init_<ten_module>_module/` và đăng ký trong `services/gateway/alembic.ini`.
-  Các module nối một chuỗi `down_revision` và một head chung trong service gateway; không tạo nhánh/baseline riêng cho từng module.
-- Gateway là cửa vào kết nối ngân hàng; hiện mới có khung service, chưa triển khai API hoặc nghiệp vụ.
-  Thiết kế quản lý lệnh/chuyển mạch giữ riêng tại `docs/services/switching/`; không đưa bảng switching vào gateway.
+- Hiện mã nguồn có HTTP entrypoint trong `services/gateway/main.py` và cấu hình chung tại `services/gateway/core/settings.py`.
+- Đọc cấu hình qua `get_settings()` từ `core.settings`; chỉ thêm trường khi có nhu cầu thực tế.
+- Alembic nằm trong `database/migrations/`; baseline `a10d00000001` nối tới `a10d00000002` tạo bảng `ingress_receipts`.
+- Revision đặt tại `database/migrations/versions/<service>/<module>/` và đăng ký trong `database/alembic.ini`.
+  Dependency migration thuộc nhóm `database` ở root; URL lấy qua `database/settings.py` từ `NAPAS_DATABASE_URL` hoặc `database/.env`.
+  Không import cấu hình/HTTP app của service vào Alembic; đăng ký ORM tại `database/metadata.py`.
+  Các module nối một chuỗi `down_revision` và một head chung cho database toàn cục; không tạo baseline độc lập theo service/module.
+- Gateway là cửa vào kết nối ngân hàng; đã có health và route ingress validation; đã lưu hồ sơ tiếp nhận; chưa xác thực nguồn gửi, chuyển tiếp message hoặc xử lý thanh toán.
+  Quản lý lệnh/chuyển mạch chưa triển khai; không đưa bảng switching vào gateway.
 - Khi phát sinh nhu cầu: `common/` cho thành phần dùng chung, `core/` cho cấu hình/hạ tầng,
-  `modules/<ten_module>/` cho từng nghiệp vụ. Hiện đã có `core/` cho settings; các vùng khác chưa tạo.
-- Khi có API: route xử lý HTTP, service xử lý nghiệp vụ, repository truy cập dữ liệu; repository không tự commit.
+  `modules/<ten_module>/` cho từng nghiệp vụ. Hiện có `core/` cho settings, `modules/health/` và `modules/ingress/`; đã có `common/` cho các base, formatter và exception dùng chung.
+- Base ORM/audit/repository của gateway nằm tại `services/gateway/common/`; giữ vị trí các file người dùng đã chuẩn bị.
+  Participants có base độc lập tại `services/participants/common/`, cùng quy ước, không import code gateway.
+  Registry Alembic nhận danh sách metadata của hai service; chỉ import model và thành phần ORM, không import HTTP app/security.
+  `AuditMixin` nằm cùng `Base`/`BaseModel` trong `common/base_model.py`, không tách file audit riêng.
+  `common/type_formatters.py` thống nhất UTC, định dạng thời gian ISO 8601 và kiểu chuỗi dùng chung; tái sử dụng thay vì tự định dạng rải rác.
+  `common/app_exceptions.py` định nghĩa AppException và các nhóm AuthException/NotFoundException/ValidationException/StorageException.
+  Module định nghĩa exception riêng trong `exceptions.py`, kế thừa nhóm phù hợp (ví dụ ReceiptNotFoundException), có code/message/status_code.
+  Engine/cấu hình DB toàn cục nằm ở `database/`, package workspace `napas-database`; gateway khai báo dependency workspace.
+  BaseRepository chỉ add/flush và get_by_id, không commit. Audit actor trước xác thực dùng định danh thành phần, không dùng mã ngân hàng tự khai.
+- Khi có API: route xử lý HTTP, service xử lý nghiệp vụ và commit/rollback, repository truy cập dữ liệu; repository không tự commit.
+- Chỉ module `health` dùng cấu trúc phẳng `modules/health/routes.py` vì probe đơn giản, không có nghiệp vụ hoặc lưu trữ.
+  Các module nghiệp vụ khác tổ chức theo lớp `routes/`, `schemas/`, `services/`, `repositories/`, `models/` khi có trách nhiệm tương ứng;
+  không áp dụng ngoại lệ health cho các module này và không tạo lớp/thư mục rỗng.
 - Trong cùng service, module sử dụng lớp nghiệp vụ của module sở hữu dữ liệu, không gọi route nội bộ để tái sử dụng logic.
   Giữa các service phải dùng hợp đồng HTTP/thông điệp; không import trực tiếp mã nguồn của nhau.
 - Không tự thêm framework, database hoặc hạ tầng chỉ vì repository tham khảo đã dùng.
+- Đã chốt ISO 20022 làm chuẩn thông điệp thanh toán nhận tại ingress, phiên bản đầu tiên là `pacs.008.001.08` (FIToFICustomerCreditTransferV08).
+  Ingress dùng `POST /v1/gateway/message`, XML trực tiếp và header theo clone; validation và ghi hồ sơ; trả HTTP 201/`RECEIVED`, verification `PENDING` sau commit.
+  Profile kết nối, nội dung được ký và xử lý ID/khóa chưa chốt; xem `docs/services/gateway/handbook/modules/ingress/README.md`.
+  Chỉ hỗ trợ V08 khi triển khai ban đầu; không tự đổi namespace hoặc tự nhận nhiều phiên bản khi chưa có yêu cầu.
+  Không coi JSON envelope hoặc XML placeholder của clone là đặc tả ISO 20022 đã hợp lệ.
 
 ## Cập nhật tài liệu trong cùng thay đổi
 
@@ -54,14 +80,26 @@ Phân tích module theo nghiệp vụ trước khi quyết định cách chia se
 Python mặc định của môi trường là 3.12; dùng `uv` từ gốc repository. Thêm dependency chạy bằng `uv add --package napas-gateway`, công cụ chung bằng `uv add --dev` để cập nhật cả cấu hình và lockfile.
 Ruff giới hạn 150 ký tự mỗi dòng Python. Không viết module docstring hoặc function docstring trừ khi người dùng yêu cầu.
 Giữ type hints và tên định danh rõ nghĩa. Comment và Markdown viết tiếng Việt có dấu, lưu UTF-8; không ghi secret thật vào mã hoặc tài liệu.
+Trong hàm điều phối luồng xử lý, viết comment pipeline đánh số theo các bước nghiệp vụ, ví dụ
+`# 1. Kiểm tra định dạng`, `# 2. Ghi hồ sơ tiếp nhận`. Hàm con có thể dùng số bước con `1.1`, `1.2`.
+Comment đặt ngay trước phần code tương ứng, giữ khớp với tài liệu luồng; chỉ ghi các bước đã có code, không tạo placeholder cho bước chưa triển khai.
 
 Trước khi hoàn thành, kiểm tra liên kết nội bộ, UTF-8, `git diff --check` và các lệnh phù hợp:
 
 ```powershell
 uv run --locked ruff check .
 uv run --locked ruff format --check .
-uv run --locked python -m compileall -q services
+uv run --locked python -m compileall -q database services
 ```
 
 Khi thêm thư mục mã Python khác, mở rộng phạm vi biên dịch. Chạy kiểm thử phù hợp khi thay đổi hành vi; không thêm kiểm thử chỉ để kiểm tra lại nội dung cấu hình.
 Không tự commit hoặc push khi chưa được yêu cầu. Khi có yêu cầu commit, dùng Conventional Commits: `<type>(<scope>): <description>`.
+Giữ type/scope theo định danh kỹ thuật, viết description và nội dung commit bằng tiếng Việt có dấu.
+Ví dụ: `feat(participants): bổ sung phê duyệt hồ sơ thành viên`.
+
+Ở cấp service, `main.py`, `core/`, `modules/` nằm ngay trong `services/gateway/`; migration toàn cục nằm trong `database/`.
+Việc bỏ package `gateway/` lồng nhau không thay đổi quy tắc phân lớp bên trong từng module nghiệp vụ.
+Chạy từ gốc bằng `uv run --locked --directory services/gateway python main.py`.
+Participants chạy tương tự tại `services/participants`, mặc định cổng 8001; gateway vẫn cổng 8000.
+Chạy kiểm thử từng service trong tiến trình riêng để tránh trùng tên module phẳng `main/core/common/modules`.
+Không thêm lại lớp package `gateway/` hoặc `src/` khi chưa có yêu cầu.

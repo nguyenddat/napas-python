@@ -1,0 +1,23 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+.ruff_cache/
+
+# Cấu hình cục bộ
+.env
+.env.*
+!.env.example
+
+# Database SQLite cục bộ
+*.db
+*.db-journal
+*.db-wal
+*.db-shm

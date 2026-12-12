@@ -6,6 +6,7 @@ module health, ingress validation/ghi hồ sơ, Pydantic Settings và migration 
 **Dự kiến:** gateway là cửa vào kết nối ngân hàng, tiếp nhận và kiểm tra thông điệp,
 xác thực nguồn gửi, chống phát lại và chuyển tiếp tới thành phần xử lý nghiệp vụ.
 Đã có API nhận và validation message. Đã lưu hồ sơ vào DB. Chưa có mTLS, rate limit, kiểm tra chữ ký hoặc kết nối broker.
+Gateway là điểm vào của pipeline 1 (gateway – switching); xem [tổng quan pipeline](../../tong-quan-pipeline.md).
 
 | Tài liệu | Nội dung |
 | --- | --- |

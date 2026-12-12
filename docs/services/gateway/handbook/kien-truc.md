@@ -37,8 +37,8 @@ Model dùng đường dẫn import đầy đủ theo source workspace để meta
 
 Gateway dự kiến tiếp nhận kết nối và thông điệp từ ngân hàng, kiểm tra nguồn gửi,
 chống phát lại và chuyển tiếp thông điệp. Quản lý vòng đời lệnh, chống trùng nghiệp vụ,
-định tuyến và điều phối giao dịch thuộc thiết kế switching, chưa triển khai trong gateway.
-Ledger, bù trừ và quyết toán thuộc các service sở hữu nghiệp vụ tương ứng.
+định tuyến và điều phối giao dịch thuộc service [switch](../../switch/handbook/README.md) dự kiến, không đặt trong gateway.
+Ledger, bù trừ và quyết toán thuộc các service sở hữu nghiệp vụ tương ứng; xem [tổng quan pipeline](../../tong-quan-pipeline.md).
 
 Khi có API: route xử lý HTTP, service xử lý nghiệp vụ, repository truy cập dữ liệu;
 repository không tự commit. Mỗi luồng ghi rõ đầu vào/đầu ra, lỗi và transaction

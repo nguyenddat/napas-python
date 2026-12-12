@@ -31,7 +31,8 @@ Các bản base hiện nhỏ; khi thay đổi quy ước chung cần đối chi�
 Database vẫn dùng chung, thông qua package workspace `napas-database`. Alembic đăng ký hai metadata độc lập tại
 `database/metadata.py`, không import HTTP app hoặc settings của service. Revision nằm trong `database/migrations/versions/participants/membership/`.
 
-**Dự kiến:** gateway tra cứu điều kiện tham gia qua hợp đồng HTTP/thông điệp; dịch vụ bảo mật/HSM quản lý khóa gắn với thành viên đã duyệt.
+**Dự kiến:** [auth](../../auth/handbook/README.md) và [switch](../../switch/handbook/README.md) tra cứu điều kiện tham gia qua hợp đồng HTTP/thông điệp;
+[hsm](../../hsm/handbook/README.md) quản lý khóa gắn với thành viên đã duyệt. Xem [tổng quan pipeline](../../tong-quan-pipeline.md).
 Hiện chưa có kết nối giữa những thành phần này, chưa quản lý quyền theo từng dịch vụ thanh toán.
 
 Khóa quản trị chung bảo vệ toàn bộ API nghiệp vụ, kể cả danh sách và chi tiết chứa thông tin hồ sơ.

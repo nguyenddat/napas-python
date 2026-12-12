@@ -25,6 +25,7 @@ Phân tích module theo nghiệp vụ trước khi quyết định cách chia se
 - [Setup và kiểm tra](docs/services/gateway/handbook/setup.md).
 - [Hành vi API](docs/services/gateway/handbook/hanh-vi-api.md).
 - [Dữ liệu và migration](docs/handbook/du-lieu-va-migration.md).
+- [Tổng quan pipeline và service dự kiến](docs/services/tong-quan-pipeline.md).
 
 ## Cấu trúc và trách nhiệm
 
@@ -38,6 +39,7 @@ Phân tích module theo nghiệp vụ trước khi quyết định cách chia se
   Các module nối một chuỗi `down_revision` và một head chung cho database toàn cục; không tạo baseline độc lập theo service/module.
 - Gateway là cửa vào kết nối ngân hàng; đã có health và route ingress validation; đã lưu hồ sơ tiếp nhận; chưa xác thực nguồn gửi, chuyển tiếp message hoặc xử lý thanh toán.
   Quản lý lệnh/chuyển mạch chưa triển khai; không đưa bảng switching vào gateway.
+  Nhóm chốt 3 pipeline: gateway – switching, bù trừ, quyết toán; cách chia hsm/auth/switch/ledger/clearing/settlement/simulator chỉ là **dự kiến**, chưa có code.
 - Khi phát sinh nhu cầu: `common/` cho thành phần dùng chung, `core/` cho cấu hình/hạ tầng,
   `modules/<ten_module>/` cho từng nghiệp vụ. Hiện có `core/` cho settings, `modules/health/` và `modules/ingress/`; đã có `common/` cho các base, formatter và exception dùng chung.
 - Base ORM/audit/repository của gateway nằm tại `services/gateway/common/`; giữ vị trí các file người dùng đã chuẩn bị.

@@ -37,6 +37,7 @@ Gateway hiện có FastAPI/Uvicorn, health, ingress validation/ghi hồ sơ và 
 [Participants](../services/participants/handbook/README.md) sở hữu hồ sơ đăng ký, phê duyệt/từ chối, thành viên và lịch sử trạng thái.
 Service này chạy riêng cổng 8001, cùng cấu trúc ứng dụng phẳng. Chưa có client/event nối participants với gateway hoặc HSM.
 Chuyển mạch chưa có member uv hoặc code triển khai.
+Cách chia 3 pipeline gateway – switching, bù trừ, quyết toán thành các service **dự kiến** nằm tại [tổng quan pipeline](../services/tong-quan-pipeline.md).
 Các service giao tiếp qua hợp đồng HTTP/thông điệp khi triển khai, không import trực tiếp package của nhau.
 Database dùng chung cho toàn hệ thống theo quyết định đơn giản hóa bài tập lớn.
 Các bảng/repository vẫn có module chịu trách nhiệm rõ ràng.

@@ -1,0 +1,133 @@
+import argparse
+import os
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import ExitStack, closing
+from pathlib import Path
+from uuid import uuid4
+
+import httpx
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def free_port() -> int:
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        return listener.getsockname()[1]
+
+
+def wait_for_server(url: str, process: subprocess.Popen) -> None:
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError("Tiến trình HTTP kết thúc trước khi sẵn sàng.")
+        try:
+            if httpx.get(url, timeout=0.5, trust_env=False).status_code == 200:
+                return
+        except httpx.HTTPError:
+            time.sleep(0.1)
+    raise RuntimeError("Quá thời gian chờ HTTP local.")
+
+
+def run(*, serve: bool = False) -> None:
+    with tempfile.TemporaryDirectory(prefix="napas-bank-http-") as temporary, ExitStack() as stack:
+        directory = Path(temporary)
+        gateway_port, demo_port = free_port(), free_port()
+        while demo_port == gateway_port:
+            demo_port = free_port()
+        environment = {
+            **os.environ,
+            "PYTHONIOENCODING": "utf-8",
+            "NAPAS_DATABASE_URL": f"sqlite:///{(directory / 'gateway.db').as_posix()}",
+            "NAPAS_HOST": "127.0.0.1",
+            "NAPAS_PORT": str(gateway_port),
+            "BANK_DEMO_DATABASE_PATH": str(directory / "bank.db"),
+            "BANK_DEMO_GATEWAY_URL": f"http://127.0.0.1:{gateway_port}",
+            "BANK_DEMO_GATEWAY_TIMEOUT": "3",
+            "BANK_DEMO_HOST": "127.0.0.1",
+            "BANK_DEMO_PORT": str(demo_port),
+            "BANK_DEMO_SECURE_COOKIE": "false",
+        }
+        # 1. Chỉ migrate và seed hai kho tạm, không chạm DB đang dùng.
+        subprocess.run(
+            [sys.executable, "-m", "alembic", "-c", "database/alembic.ini", "upgrade", "head"],
+            cwd=ROOT,
+            env=environment,
+            check=True,
+            capture_output=True,
+            timeout=30,
+        )
+        subprocess.run([sys.executable, "main.py", "--seed"], cwd=ROOT / "src_demo", env=environment, check=True, capture_output=True, timeout=15)
+        processes = []
+        try:
+            for folder in [ROOT / "services/gateway", ROOT / "src_demo"]:
+                log = stack.enter_context((directory / (folder.name + ".log")).open("w", encoding="utf-8"))
+                processes.append(subprocess.Popen([sys.executable, "main.py"], cwd=folder, env=environment, stdout=log, stderr=log))
+            wait_for_server(f"http://127.0.0.1:{gateway_port}/health", processes[0])
+            base_url = f"http://127.0.0.1:{demo_port}"
+            wait_for_server(base_url + "/", processes[1])
+
+            # 2. Đăng nhập và chuyển tiền qua HTTP thật tới gateway thật.
+            with httpx.Client(base_url=base_url, timeout=10, trust_env=False) as client:
+                login = client.post("/api/login", json={"bank": "BANK_A", "username": "alice", "password": "Demo@12345"})
+                assert login.status_code == 200, login.text
+                client.headers["X-CSRF-Token"] = login.json()["csrf"]
+                data = {
+                    "request_id": str(uuid4()),
+                    "account_id": 1,
+                    "destination_bank": "BANK_B",
+                    "destination_number": "200001",
+                    "amount": 250000,
+                    "memo": "Chuyển thử qua gateway thật",
+                }
+                sent = client.post("/api/transfers", json=data)
+                assert sent.status_code == 200, sent.text
+                result = sent.json()
+                assert result["status"] == "RECEIVED", result
+                assert result["receipt_id"]
+                retry = client.post("/api/transfers", json=data).json()
+                assert retry["id"] == result["id"]
+                account = client.get("/api/accounts").json()[0]
+                assert account["balance"] == 10000000 and account["held"] == 250000 and account["available"] == 9750000
+                with closing(sqlite3.connect(directory / "gateway.db")) as database:
+                    rows = database.execute(
+                        "SELECT message_id, claimed_participant_id, verification_status, payload FROM ingress_receipts"
+                    ).fetchall()
+                    assert len(rows) == 1, rows
+                    assert rows[0][:3] == (result["message_id"], "BANK_A", "PENDING")
+                    assert b"pacs.008.001.08" in rows[0][3]
+                print("PASS: HTTP login -> bank demo -> gateway XML/XSD -> receipt DB -> RECEIVED/PENDING; retry giữ 1 receipt.", flush=True)
+
+                # 3. Gateway ngừng phục vụ: giữ tiền, ghi UNKNOWN, không báo chuyển thành công.
+                processes[0].terminate()
+                processes[0].wait(timeout=10)
+                failed = client.post("/api/transfers", json={**data, "request_id": str(uuid4()), "amount": 100000}).json()
+                assert failed["status"] == "UNKNOWN", failed
+                assert client.get("/api/accounts").json()[0]["held"] == 350000
+                print("PASS: gateway mất kết nối -> UNKNOWN, giữ chỗ, không ghi có.", flush=True)
+            if serve:
+                print(f"UI_URL={base_url}", flush=True)
+                print(f"DEMO_DATABASE={directory / 'bank.db'}", flush=True)
+                print("Giữ demo để kiểm tra UI; gateway đã dừng cho case mất kết nối. Ctrl+C để dọn tiến trình và kho tạm.", flush=True)
+                while True:
+                    time.sleep(1)
+        finally:
+            for process in processes:
+                if process.poll() is None:
+                    process.terminate()
+                process.wait(timeout=10)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--serve", action="store_true")
+    arguments = parser.parse_args()
+    try:
+        run(serve=arguments.serve)
+    except KeyboardInterrupt:
+        pass

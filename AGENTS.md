@@ -103,3 +103,12 @@ Chạy từ gốc bằng `uv run --locked --directory services/gateway python ma
 Participants chạy tương tự tại `services/participants`, mặc định cổng 8001; gateway vẫn cổng 8000.
 Chạy kiểm thử từng service trong tiến trình riêng để tránh trùng tên module phẳng `main/core/common/modules`.
 Không thêm lại lớp package `gateway/` hoặc `src/` khi chưa có yêu cầu.
+
+## Ngân hàng participant demo
+
+`src_demo/` là project uv `napas-bank-demo` do người dùng yêu cầu, không phải service participants của trung tâm.
+Đọc `src_demo/README.md` trước khi sửa. Kho SQLite chỉ dành cho dữ liệu giả, tách khỏi database toàn cục NAPAS;
+`--seed` chỉ khởi tạo kho demo và không reset dữ liệu cũ, không áp dụng Alembic trung tâm vào kho này.
+Giữ đúng ngữ nghĩa gateway hiện có: `RECEIVED/PENDING` là tiếp nhận/chờ xử lý, không phải chuyển thành công.
+Tiền nguyên VND được giữ chỗ trước khi gửi; UNKNOWN/SUBMITTING không tự retry hoặc giải phóng khi chưa đối soát.
+Không import code gateway/participants vào demo. Mở rộng compileall thành `database services src_demo` và chạy tests demo trong tiến trình riêng.

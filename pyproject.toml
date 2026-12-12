@@ -17,7 +17,7 @@ module-root = ""
 module-name = "database"
 
 [tool.uv.workspace]
-members = ["services/*"]
+members = ["services/*", "src_demo"]
 
 [tool.uv]
 default-groups = ["dev", "database"]

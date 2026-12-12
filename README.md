@@ -3,6 +3,7 @@
 Project Python mô phỏng nghiệp vụ chuyển tiền liên ngân hàng, quản lý bằng uv workspace. Member đầu tiên là [gateway](services/gateway/README.md).
 Đã thêm [participants](services/participants/README.md) để quản lý hồ sơ đăng ký và vòng đời thành viên, chạy riêng tại cổng 8001.
 Xem [setup participants](docs/services/participants/handbook/setup.md) để cấu hình khóa quản trị và database.
+Đã có [ngân hàng participant demo](src_demo/README.md): web đăng nhập, số dư, gửi lệnh liên ngân hàng và lịch sử, chạy riêng cổng 8010.
 
 ## Chạy project
 

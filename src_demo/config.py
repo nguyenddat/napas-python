@@ -1,7 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DIRECTORY = Path(__file__).resolve().parent
@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: int = Field(default=8010, ge=1, le=65535)
     secure_cookie: bool = False
+    switch_key: SecretStr | None = Field(default=None, min_length=32, max_length=512)
+    signing_key_files: dict[str, Path] = Field(default_factory=dict)
 
 
 @lru_cache(maxsize=1)

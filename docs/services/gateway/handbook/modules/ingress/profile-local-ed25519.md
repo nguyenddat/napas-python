@@ -1,0 +1,104 @@
+# Profile local LOCAL_ED25519_V1
+
+**Đã triển khai, 13/12/2026.** Đây là quyết định tương tác **local của bài tập**, không phải đặc tả
+được NAPAS/ngân hàng phê duyệt. Mặc định `NAPAS_LOCAL_SIGNED_INGRESS=true`: ingress bắt buộc chữ ký,
+thiếu cấu hình/khóa/chữ ký phải từ chối, không fallback unsigned.
+`false` chỉ là opt-out **demo legacy UNSIGNED không an toàn**, phải cấu hình rõ ràng trên loopback với dữ liệu giả;
+receipt legacy không có bằng chứng xác thực, không được coi là ngân hàng đã đăng nhập.
+
+## Biểu đồ tuần tự — xác thực ngân hàng gửi
+
+[Nguồn PlantUML](sequence-ingress-local.puml) · [SVG](sequence-ingress-local.svg).
+
+![Xác thực gateway, chống replay và transaction receipt](sequence-ingress-local.svg)
+
+Biểu đồ chỉ kết thúc ở RECEIVED/PENDING và bản ghi handoff, không chạy switching/clearing/settlement.
+Tiền đề, bằng chứng và giới hạn được tổng hợp theo [luồng nghiệp vụ 1](../../../../../handbook/luong-1-xac-thuc-thanh-vien.md).
+
+## Danh tính, khóa và nội dung ký
+
+Gateway lấy `public_key` SPKI PEM Ed25519 từ `GET /v1/participants/{X-Participant-ID}` qua HTTP backend,
+`NAPAS_PARTICIPANTS_URL` mặc định `http://127.0.0.1:8001`, `NAPAS_PARTICIPANTS_KEY` phải khớp admin key participants.
+Chỉ thành viên ACTIVE, code trả về đúng sender được xác thực. Không nhận public key trong request.
+Không có cache khóa hoặc HSM trong profile này; HTTP lỗi trả 503, thành viên thiếu/inactive trả 401.
+Khóa được sinh bởi quy trình participants hiện có; không có thay đổi escrow/KMS đang dùng.
+
+`X-Participant-ID` khớp `[A-Z0-9][A-Z0-9_-]{0,63}`; `X-Nonce` khớp `[A-Za-z0-9_-]{16,128}`.
+Header chuỗi được trim như schema hiện có. Timestamp sau parse được biểu diễn thành số thập phân Unix milliseconds,
+không dấu cộng/zero padding trong nội dung ký. X-Signature là base64 chuẩn, đúng 64 byte signature Ed25519.
+
+Nội dung ký là ASCII gồm **bảy dòng**, nối bằng LF byte `0a`, **không newline ở cuối**:
+
+```text
+NAPAS-LOCAL-ED25519-V1
+POST
+/v1/gateway/message
+<participant đã trim>
+<timestamp Unix milliseconds dạng decimal chuẩn>
+<nonce đã trim>
+<SHA-256 hex chữ thường của nguyên bytes HTTP XML>
+```
+
+Không ký JSON envelope, không canonicalize/re-serialize XML; đổi bất kỳ byte XML đều đổi hash.
+Sign bằng Ed25519 trực tiếp trên nội dung trên, không prehash thêm. Method/path/domain được ràng buộc cố định.
+Gateway không thêm/đổi namespace V08 và vẫn kiểm tra XSD an toàn trước xác thực.
+
+## Freshness, profile nghiệp vụ và chống replay
+
+Chênh lệch timestamp với thời điểm gateway bắt đầu nhận request phải trong **±300000 ms**, kể cả tương lai.
+Sai cửa sổ trả 401 `INGRESS_TIMESTAMP_EXPIRED`; không lưu nonce hay receipt.
+Chữ ký/identity sai trả 401 `INGRESS_AUTHENTICATION_FAILED`; thiếu config trả 503 `INGRESS_AUTH_NOT_CONFIGURED`.
+
+Sau chữ ký: một `CdtTrfTxInf`, `NbOfTxs=1`, amount nguyên VND 1..999999999999,
+`CLRG/BANK_DEMO`, source agent khớp sender, destination code hợp lệ và khác source,
+tài khoản Othr/Id không rỗng, EndToEndId bằng MsgId. Sai trả 422 `UNSUPPORTED_LOCAL_PROFILE`.
+Đây là profile mô phỏng tiền giả, chưa có hạn mức nghĩa vụ/AML/FX/phí của rail thật.
+
+Trong **cùng SQLite BEGIN IMMEDIATE**:
+
+1. Sender+nonce đã có: timestamp/hash payload phải giống envelope đã lưu; trả cùng receipt.
+   Khác timestamp hoặc payload trả 409 `INGRESS_NONCE_CONFLICT`.
+2. Sender+MsgId đã có: nguyên bytes payload phải giống; nonce mới được ghi và trả receipt cũ.
+   Bytes khác, dù XML có nghĩa tương đương, trả 409 `INGRESS_MESSAGE_CONFLICT`.
+3. Lệnh mới: receipt, bằng chứng key fingerprint và nonce được commit cùng nhau. Bất kỳ lỗi nào rollback toàn bộ.
+
+Retry luôn xác thực lại ACTIVE/khóa hiện hành và freshness. Sau 300 giây phải ký lại **cùng bytes XML và MsgId**,
+dùng timestamp/nonce mới; không tái tạo CreDtTm/XML hoặc tạo lệnh khách hàng mới chỉ vì mất phản hồi.
+Nonce giữ bền vững, chưa có dọn TTL; không tái dùng nonce. Chưa có giới hạn lưu trữ/chống DoS production.
+Legacy receipts không được backfill thành đã xác thực. Bằng chứng local nằm ở bảng riêng, không đổi
+`verification_status=PENDING`; HTTP 201/RECEIVED vẫn chỉ là tiếp nhận.
+
+## Bàn giao và phục hồi
+
+Gateway có API nội bộ có key `GET /v1/gateway/receipts/{UUID}`, no-store;
+thêm `local_security_profile:"LOCAL_ED25519_V1"` khi receipt có bằng chứng, null nếu legacy.
+Switching bật `NAPAS_SWITCHING_REQUIRE_SIGNED_INGRESS=true` để từ chối tạo payment mới từ legacy
+bằng 409 `INGRESS_NOT_AUTHENTICATED`; demo vẫn phải opt-in local và dùng operator/key.
+Đổi cấu hình này không hồi tố payment đã có. Đã có [outbox transaction và worker local opt-in](api-ban-giao-tu-dong.md)
+cho receipt ký; vẫn hỗ trợ vận hành chuyển receipt ID thủ công. Ý định switching và adapter có chống trùng bền vững.
+Mất phản hồi sau bank commit phục hồi bằng reconcile cùng payment ID, không tự retry thành lệnh mới.
+
+Hai bảng mới của revision `.08` nối `.07`:
+
+- `ingress_local_authorizations`: receipt FK unique, sender+MsgId unique, fingerprint SHA256 PEM public key dùng xác thực.
+- `ingress_local_nonces`: sender+nonce unique, receipt FK, timestamp ms, hash bytes payload.
+
+Chỉ SQLite local đã kiểm tra; DBMS khác từ chối 503 khi ghi profile ký. Upgrade không đổi dữ liệu cũ.
+Downgrade `.08` xóa bằng chứng/nonce; receipt còn PENDING, secured switching sẽ từ chối chúng.
+Không downgrade DB đang dùng để thử lỗi. Thay đổi tư cách thành viên trong lúc HTTP/commit vẫn có race;
+không dùng mô hình này để khẳng định production an toàn.
+
+## Signer ngân hàng demo và kiểm chứng
+
+`BANK_DEMO_SIGNING_KEY_FILES` là JSON map code → đường dẫn PEM riêng phía server; ví dụ đường dẫn giả
+`{"BANK_A":"C:/private/BANK_A.pem","BANK_B":"C:/private/BANK_B.pem"}`.
+Chỉ dùng PEM đã nhận hợp lệ từ quy trình thành viên, file quyền riêng, không đưa vào source/browser/log.
+Key được đọc lại mỗi lần, giới hạn 4096 byte; lỗi signer giữ UNKNOWN và không gửi unsigned.
+Không có cấu hình signer vẫn unsigned để giữ demo legacy; signed gateway sẽ từ chối, tiền giữ để đối soát.
+Đã có [tra cứu trạng thái ký theo nguyên JSON bytes](api-tra-cuu-trang-thai.md), path riêng để chống dùng lẫn chữ ký message.
+
+`services/gateway/tests/test_local_auth.py` kiểm tra đổi bytes/headers, khóa thiếu/sai, inactive,
+stale/future, nonce/MsgId conflict, concurrent retry và rollback receipt/auth/nonce khi commit lỗi.
+`services/switching/tests/integration_local.py --signed` đã chạy bốn HTTP process thật với key ngẫu nhiên trong
+file riêng có ACL, đăng ký thành viên thật và gateway kiểm tra qua HTTP, sau đó payment/clearing/settlement.
+Test opt-in admin PEM **chỉ trong kho tạm**; không thay KMS cấu hình thật. Xem [setup switching](../../../../switching/handbook/setup.md).

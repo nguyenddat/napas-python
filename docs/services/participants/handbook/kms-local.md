@@ -1,9 +1,8 @@
 # KMS dev: OpenBao Transit
 
-**13/12/2026 — triển khai local bằng dữ liệu giả, đã review implementation độc lập.**
-Quyết định và giới hạn nằm ở [ADR](../../../architecture/adr-key-management.md).
-Kiểm thử tự động nằm trong `services/participants/tests/` và `ops/openbao/test_manage.py`;
-kiểm tra runtime stack giả dùng `ops/openbao/acceptance.py` theo các bước bên dưới.
+**13/12/2026 — triển khai local bằng dữ liệu giả, chưa review implementation độc lập.**
+Quyết định và giới hạn nằm ở [ADR](../../../architecture/adr-key-management.md);
+[bằng chứng thực thi](../../../reports/kms-local-2026-12-13.md) phân biệt kiểm tra đã chạy với phần chưa kiểm chứng.
 Không phải HSM phần cứng, chứng nhận NAPAS/PCI/FIPS, HA hoặc cơ chế ký giao dịch gateway.
 
 ## Hợp đồng và cấu hình
@@ -100,8 +99,8 @@ docker compose -f compose.kms-local.yaml run --rm --no-deps operator snapshot
 Snapshot nằm ở volume `bao-backup:/private/backup/raft.snap`. Sao lưu DB nhất quán sau dừng app/ghi,
 snapshot Bao, TLS/CA/config cùng manifest và recovery shares riêng, giữ owner/mode và ACL ngoài repo.
 Snapshot không gồm token/CA/unseal directory, audit hoặc DB. Không in/export Transit key.
-Giữ checkpoint ngoài repository và build context, kiểm tra hash/owner/mode trước recovery; không ghi đè backup lịch sử.
-Archive chứa secret cần mã hóa hoặc ACL giới hạn người vận hành; không đưa archive vào Git.
+Backup ở `D:/Backups/NAPAS/checkpoint-20261213-015724/` là checkpoint lịch sử có cold archives8 volume;
+hash/owner/mode đã được đối chiếu lại trước resume, không ghi đè backup này. Archive secret không mã hóa, dựa vào ACL owner/SYSTEM.
 
 Restore chỉ vào project **napas-kms-restore** với volume mới mang prefix riêng, không chạy participants ở project đó.
 Kiểm tra target rỗng trước giải nén cold archive, member path chỉ trong volume đúng, không symlink/path traversal;
@@ -153,8 +152,8 @@ docker compose -f compose.kms-local.yaml run --rm --no-deps --entrypoint /app/.v
 Chạy snapshot/restore kiểm tra trước khi claim; sau đó phase `claim` chứng minh PEM khớp public, anonymous/cross/repeat denial và concurrent loser409.
 Phase `credentials` làm lỗi token/CA tạm trong `try/finally`, xác nhận503/ciphertext giữ nguyên và atomic replacement;
 không chạy nó trên kho có người dùng thật. Kiểm tra app không ghi được mount và CA/SAN bằng uid thật, không chỉ mock.
-Dựng lại image từ source đã kiểm tra, so SHA256 source/image và tạo lại container khi cập nhật.
-Không coi image tag đổi là container đang chạy đã được cập nhật.
+Khi dùng image helper cũ, thêm `-v D:/Code/RIPT/NAPAS/napas-python/ops/openbao:/app/ops/openbao:ro`;
+so SHA256 source/image trước khi bỏ mount. Không coi image tag đổi là container đang chạy đã được cập nhật.
 
 Nguồn đối chiếu: [Token API](https://openbao.org/docs/api/auth/token/),
 [ACL parameters](https://openbao.org/docs/concepts/policies/#parameter-constraints),

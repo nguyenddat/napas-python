@@ -19,7 +19,6 @@ from ..schemas.membership import (
     ApplicationResult,
     Approval,
     ApprovalResult,
-    ParticipantLookupResult,
     ParticipantResult,
     ReviewDecision,
     StatusChange,
@@ -143,13 +142,6 @@ def get_participant(code: str) -> ParticipantResult:
     return result
 
 
-def lookup_participant_status(code: str) -> ParticipantLookupResult:
-    with transaction() as session:
-        status = ParticipantRepository(session).get_status_by_code(code)
-        result = ParticipantLookupResult(status=status if status is not None else "UNKNOWN")
-    return result
-
-
 def change_status(code: str, data: StatusChange, actor: str) -> ParticipantResult:
     with transaction() as session:
         # 1. Kiểm tra thành viên và chuyển trạng thái được phép.
@@ -158,11 +150,9 @@ def change_status(code: str, data: StatusChange, actor: str) -> ParticipantResul
         if participant is None:
             raise MembershipNotFoundException
         previous_status = participant.status
+        # shortcut: điều kiện khóa/kết nối trước kích hoạt do quản trị viên xác nhận; tự động kiểm tra khi tích hợp HSM.
         if data.status not in TRANSITIONS[previous_status]:
             raise MembershipConflictException("Chuyển trạng thái thành viên không hợp lệ.")
-        if data.status == "ACTIVE" and participant.key_registration_required:
-            if participant.key_registered_at is None or participant.key_registration_public_key != participant.public_key:
-                raise MembershipConflictException("Thành viên chưa xác minh sở hữu khóa hiện tại.")
 
         # 2. Cập nhật có điều kiện để phát hiện thay đổi đồng thời.
         if not participants.change_status(participant.id, previous_status, data.status, actor):

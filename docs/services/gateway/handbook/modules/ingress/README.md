@@ -1,7 +1,15 @@
 # Module ingress
 
-**Trạng thái:** đã có XML/XSD V08, profile mã hai ngân hàng, lookup mọi mã ACTIVE trước ghi hồ sơ DB; chưa xác thực khóa/chữ ký hoặc chuyển tiếp.
-**Ngày cập nhật:** 13/12/2026.
+**Trạng thái:** nhận XML V08, xác thực signature/ACTIVE/current key local mặc định, chống replay/idempotency và transaction lưu DB;
+chưa xác nhận profile ngân hàng/NAPAS thật.
+**Ngày cập nhật:** 10/12/2026.
+
+[Luồng nghiệp vụ 1: xác thực ngân hàng tại gateway](../../../../../handbook/luong-1-xac-thuc-thanh-vien.md)
+có [nguồn sequence](sequence-ingress-local.puml) và [SVG](sequence-ingress-local.svg), đối chiếu code và kiểm tra riêng.
+
+**Cập nhật 13/12/2026:** đã có [profile ký Ed25519 local mặc định](profile-local-ed25519.md),
+freshness/nonce/idempotency và API receipt nội bộ; legacy UNSIGNED chỉ khi opt-out false rõ ràng, không an toàn.
+Profile ngân hàng/NAPAS thật vẫn chưa quyết định; kết quả RECEIVED/PENDING giữ nguyên.
 
 Ingress dự kiến tiếp nhận thông điệp thanh toán từ ngân hàng, kiểm tra cấu trúc,
 gắn correlation ID và bàn giao sang các bước xác thực/chuyển tiếp của gateway.
@@ -11,15 +19,16 @@ gắn correlation ID và bàn giao sang các bước xác thực/chuyển tiếp
 Dùng **ISO 20022** làm chuẩn thông điệp thanh toán nhận tại ingress, theo quyết định của người dùng.
 Loại thông điệp đầu tiên là **`pacs.008` — FIToFICustomerCreditTransfer**, dùng cho lệnh chuyển tiền khách hàng
 giữa các tổ chức tài chính. Phiên bản đầu tiên là **`pacs.008.001.08` — FIToFICustomerCreditTransferV08**;
-Body nhận XML trực tiếp tại `POST /v1/gateway/message`, kèm header theo clone;
-profile hẹp yêu cầu debtor/creditor Othr/Id trong mọi giao dịch, debtor bằng claim header và mọi mã ACTIVE.
-Xem [so sánh phiên bản và lý do lựa chọn](so-sanh-phien-ban-pacs008.md).
+Body nhận XML trực tiếp tại `POST /v1/gateway/message`, kèm header theo clone; profile nghiệp vụ chưa chốt. Xem [so sánh phiên bản và lý do lựa chọn](so-sanh-phien-ban-pacs008.md).
 Đây là lựa chọn cho dự án mô phỏng; chưa xác nhận tương thích với profile kết nối NAPAS thực tế.
 Health là endpoint vận hành, tiếp tục trả JSON và không thuộc phạm vi thông điệp thanh toán này.
 
 Đã bổ sung [schema XSD, nguồn và cách kiểm tra](schema-pacs008.md)
 cùng [ví dụ XML mô phỏng](examples/pacs.008.001.08.xml).
 Luồng đang chạy được mô tả tại [API nhận và ghi hồ sơ](api-nhan-message.md); xem [dữ liệu hồ sơ](du-lieu.md).
+Đã có [API tra cứu receipt nội bộ](api-tra-cuu-receipt.md) cho switching qua HTTP.
+Đã có [outbox và worker bàn giao tự động](api-ban-giao-tu-dong.md),
+[tra cứu trạng thái có chữ ký/ownership](api-tra-cuu-trang-thai.md) trong profile local; chưa có callback ISO/rail thật.
 
 Tham khảo [danh mục thông điệp ISO 20022](https://www.iso20022.org/iso-20022-message-definitions)
 và [phân tích tiêu chuẩn tích hợp](../../../../../business/core-banking-vietnam-and-integration-standards.md).
@@ -34,7 +43,7 @@ Các mục trên là đề xuất, chưa phải phiên bản hoặc hợp đồn
 ## Các phần triển khai tiếp theo
 
 - Tập quy tắc/profile của dự án trên schema `pacs.008.001.08`.
-- Đã dùng participant code cho claim header và XML Othr/Id; định danh lệnh, nonce/thời gian và chống trùng vẫn chưa triển khai.
+- Các định danh thông điệp, lệnh, thành viên, nonce và thời gian; phân biệt correlation ID với khóa chống trùng nghiệp vụ.
 - Phạm vi nội dung được ký, cách biểu diễn chữ ký và cách đối chiếu danh tính bên gửi.
 - Đơn vị/độ chính xác số tiền, tiền tệ, mã ngân hàng và ràng buộc trường dữ liệu.
 - Điều kiện chuyển tiếp sau xác thực; hiện trả HTTP 201/`RECEIVED` và `PENDING` sau khi lưu hồ sơ.

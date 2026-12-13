@@ -1,0 +1,63 @@
+@startuml
+title Phiên operator và quyền thao tác tiền giả local
+hide footbox
+autonumber
+skinparam shadowing false
+skinparam maxMessageSize 85
+actor "Client operator" as C
+participant "Switching HTTP\n+ core.security" as R
+participant "Operator access service" as S
+database "DB toàn cục\noperator login states / sessions" as D
+
+C -> R: POST /v1/operator/login {username,password} + Origin
+R -> R: Origin chính xác; không cross-site; validation
+break Sai Origin / dữ liệu
+  R --> C: 403 / 422; không login
+end
+R -> S: login(username,password)
+S -> S: Demo opt-in; username/hash cấu hình đầy đủ
+break Chưa cấu hình
+  R <-- S: OPERATOR_ACCESS_NOT_CONFIGURED
+  R --> C: 503
+end
+S -> D: BEGIN IMMEDIATE; đọc/tạo bộ đếm username cấu hình
+S -> S: scrypt; kiểm tra username / lockout
+alt Login sai hoặc đang khóa
+  S -> D: Khi chưa khóa: tăng failures; lần thứ 5 khóa 15 phút
+  S -> D: COMMIT bộ đếm
+  R <-- S: OPERATOR_AUTHENTICATION_FAILED
+  R --> C: 401 chung
+else Login đúng
+  S -> D: Xóa mọi phiên operator cũ; ghi token digest,\ncredential version, expiry +1 giờ; COMMIT
+  R <-- S: Token mới sau commit
+  R --> C: 200 LOCAL_OPERATOR; cookie HttpOnly/Strict/Path=/\nSecure theo cấu hình; không token trong JSON
+end
+note over S,D: Lỗi ghi/commit: rollback và 503; không cấp phiên giả thành công.
+
+C -> R: GET /v1/operator/me hoặc API payment + cookie
+R -> S: profile(token)
+S -> D: BEGIN snapshot; kiểm tra digest, expiry, credential version
+alt Phiên sai / hết hạn / credential cấu hình đã đổi
+  R <-- S: OPERATOR_SESSION_INVALID
+  R --> C: 401 (hoặc 503 nếu cấu hình thiếu)
+else Hợp lệ
+  S -> D: Kết thúc read transaction
+  R <-- S: Hồ sơ LOCAL_OPERATOR
+  opt Mutation nghiệp vụ dùng cookie
+    R -> R: Bắt buộc Origin đúng; không cross-site
+  end
+  R --> C: me 200 hoặc chuyển tới service nghiệp vụ
+end
+note over C,R: Cookie member không cấp quyền operator.\nAPI nghiệp vụ cũng nhận admin key server-side: key sai không fallback cookie; key không cần Origin.
+
+C -> R: POST /v1/operator/logout + Origin + cookie
+R -> R: Kiểm tra Origin
+R -> S: logout(token)
+S -> D: BEGIN IMMEDIATE; DELETE digest; COMMIT
+R --> C: 200 authenticated=false; xóa cookie
+C -> R: Gửi lại token đã lưu trước logout
+R -> S: profile(token)
+S -> D: Không còn phiên hợp lệ
+R --> C: 401
+note over C,D: Logout lặp an toàn; không đổi danh tính member.\nĐây là một tài khoản vận hành local, chưa MFA/IAM production.
+@enduml

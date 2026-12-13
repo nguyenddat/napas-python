@@ -1,0 +1,68 @@
+@startuml
+title Giao khóa riêng một lần · Ranh giới COMMIT
+hide footbox
+autonumber
+skinparam sequenceMessageAlign center
+actor "Thành viên" as U
+participant "Trình duyệt" as B
+participant "Next.js" as N
+participant "Participants" as S
+database "DB trung tâm" as D
+participant "OpenBao Transit" as K
+note over S,D
+  Khi phê duyệt, Participants sinh cặp khóa Ed25519.
+  DB lưu khóa công khai và bản mã khóa riêng chờ giao.
+  Sơ đồ chỉ mô tả trường hợp có bản mã.
+end note
+U -> B: Xác nhận sẵn sàng lưu tệp khi AVAILABLE
+B -> N: POST /api/member/private-key\nKhông body, không query
+break Sai Origin, cross-site hoặc chỉ định đích
+  N --> B: 403 hoặc 422, không chuyển tiếp
+end
+N -> S: POST /v1/member/private-key\nOrigin và napas_member_session
+S -> S: Kiểm tra lại Origin và yêu cầu rỗng
+S -> D: Mở transaction, tra digest phiên còn hạn
+D --> S: Thành viên và key_envelope nếu có
+break Phiên sai hoặc không còn bản mã
+  S -> D: ROLLBACK
+  S --> N: 401 hoặc 409
+  N --> B: Không có tệp
+end
+alt Bản mã OpenBao
+  S -> K: POST /v1/transit/decrypt/napas-member-escrow\nX-Vault-Token từ tệp riêng, ngữ cảnh thành viên
+  K --> S: Dữ liệu giải mã hoặc lỗi
+else Bản mã AES-GCM cục bộ
+  S -> S: Giải mã với khóa cấu hình của Participants\nRàng buộc theo ID thành viên
+end
+break Không giải mã được
+  S -> D: ROLLBACK, giữ nguyên bản mã
+  S --> N: 503, không đổi cơ chế giải mã
+  N --> B: Không có tệp
+end
+S -> D: UPDATE có điều kiện theo phiên, trạng thái và bản mã\nXóa key_envelope, ghi key_claimed_at
+alt Phiên hết hạn hoặc yêu cầu khác đã nhận
+  D --> S: Không cập nhật được
+  S -> D: Kiểm tra lại phiên, ROLLBACK
+  S --> N: 401 hoặc 409
+  N --> B: Không có tệp
+else Cập nhật thành công
+  S -> D: COMMIT
+  D --> S: Đã ghi nhận CLAIMED
+  alt Phản hồi đến trình duyệt
+    S --> N: 200 application/octet-stream, PEM
+    N --> B: Content-Disposition: attachment, no-store
+    B -> U: Khởi tạo tải tệp, đánh dấu CLAIMED
+    note over U,B: Nếu không lưu được tệp, không thể tải lại.
+  else Mất phản hồi sau COMMIT
+    S ->x N: Mất phản hồi hoặc quá hạn
+    N --> B: 502 hoặc lỗi kết nối
+    B -> N: GET /api/member/me, không tự gửi lại POST
+    N -> S: GET /v1/member/me
+    S -> D: Đọc hồ sơ theo phiên
+    D --> S: key_claimed_at đã ghi
+    S --> N: 200 key_status=CLAIMED nếu phiên hợp lệ
+    N --> B: Hiển thị trạng thái hoặc yêu cầu đăng nhập lại
+  end
+end
+note over U,B: Ngân hàng tự quản lý khóa đã nhận. Cổng không ký yêu cầu gửi gateway.
+@enduml

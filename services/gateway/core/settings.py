@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import AnyHttpUrl, Field, SecretStr, field_validator
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 base_directory = Path(__file__).resolve().parents[1]
@@ -23,19 +23,11 @@ class Settings(BaseSettings):
     host: str = Field(default="127.0.0.1", min_length=1)
     port: int = Field(default=8000, ge=1, le=65535)
     ingress_max_body_bytes: int = Field(default=1_048_576, ge=1)
-    participants_url: AnyHttpUrl | None = None
-    participants_lookup_key: SecretStr | None = Field(default=None, min_length=32, max_length=512)
-    participants_timeout_seconds: float = Field(default=3, gt=0, le=10)
-
-    @field_validator("participants_url")
-    @classmethod
-    def validate_participants_url(cls, value: AnyHttpUrl | None) -> AnyHttpUrl | None:
-        if value is not None:
-            if value.username or value.password or value.query or value.fragment or value.path not in {None, "/"}:
-                raise ValueError("Invalid participants endpoint")
-            if value.scheme != "https" and value.host not in {"127.0.0.1", "localhost", "[::1]"}:
-                raise ValueError("Participants endpoint requires HTTPS outside loopback")
-        return value
+    internal_key: SecretStr | None = Field(default=None, min_length=32, max_length=512)
+    local_signed_ingress: bool = True
+    participants_url: str = "http://127.0.0.1:8001"
+    participants_key: SecretStr | None = Field(default=None, min_length=32, max_length=512)
+    switching_url: str = "http://127.0.0.1:8002"
 
 
 @lru_cache(maxsize=1)

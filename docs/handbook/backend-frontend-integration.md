@@ -1,0 +1,224 @@
+# Hợp đồng backend cho frontend
+
+**Ngày cập nhật:** 13/12/2026. **Phạm vi:** mô phỏng local, tiền và dữ liệu giả.
+Service switching cổng `8002`; participants `8001`; gateway `8000`; ngân hàng demo `8010`.
+Không có xác nhận kết nối NAPAS, ngân hàng thật hoặc NHNN/RTGS.
+
+## Quyền và cách gọi
+
+Endpoint nghiệp vụ switching nhận `X-Admin-Key` đối chiếu `NAPAS_SWITCHING_ADMIN_KEY`, **hoặc phiên operator riêng** bên dưới.
+Đồng thời phải bật `NAPAS_SWITCHING_LOCAL_DEMO_ENABLED=true`; mặc định từ chối 503.
+Đây là API vận hành, **không dành cho phiên thành viên** và không cho browser giữ khóa.
+Frontend hiện có phiên member không được tự nâng thành quyền quản trị. Proxy operator chuyển tiếp cookie operator,
+không tự gắn admin key để biến người dùng chưa đăng nhập thành quản trị.
+Backend không bật CORS. Proxy có quyền cần xác thực, phân quyền, kiểm tra Origin/CSRF trước mutation,
+và trả `Cache-Control: no-store`. Các khóa upstream chỉ nằm phía server.
+
+## Phiên operator đã triển khai
+
+Tài khoản local duy nhất cấu hình bằng `NAPAS_SWITCHING_OPERATOR_USERNAME` và
+`NAPAS_SWITCHING_OPERATOR_PASSWORD_HASH` (scrypt N=32768, r=8, p=3, salt hex 16 byte + `:` + digest hex 64 byte).
+Không có tài khoản/mật khẩu mặc định, không dùng mật khẩu hoặc cookie thành viên.
+`NAPAS_SWITCHING_OPERATOR_ORIGIN` mặc định `http://127.0.0.1:3000`, phải khớp chính xác Origin frontend.
+`NAPAS_SWITCHING_SECURE_COOKIES=true` mặc định; chỉ đổi false với HTTP loopback trong kiểm tra local.
+
+| Endpoint | Request | Kết quả HTTP 200 |
+| --- | --- | --- |
+| `POST /v1/operator/login` | `{"username":"operator","password":"mật khẩu riêng đã cấu hình"}` + Origin | `{"authenticated":true,"role":"LOCAL_OPERATOR","mode":"LOCAL_DEMO"}`; Set-Cookie |
+| `GET /v1/operator/me` | Cookie operator | `{"authenticated":true,"username":"operator","role":"LOCAL_OPERATOR","expires_at":"2026-12-13T01:00:00Z","mode":"LOCAL_DEMO"}` |
+| `POST /v1/operator/logout` | Cookie operator + Origin; không body | `{"authenticated":false}`; thu hồi DB và xóa cookie |
+
+Cookie `napas_operator_session`: HttpOnly, SameSite=Strict, Path=/, Max-Age=3600, Secure theo cấu hình.
+Token ngẫu nhiên chỉ nằm trong cookie; DB chỉ giữ SHA-256. Login thành công thu hồi phiên operator cũ.
+Đổi username/hash cấu hình làm mọi phiên cũ vô hiệu ngay khi cấu hình mới có hiệu lực (khởi động lại tiến trình).
+5 lần sai tạm khóa 15 phút bằng bộ đếm bền vững; tên đăng nhập sai dùng chung bộ đếm tài khoản cấu hình.
+Đây là tài khoản vận hành local toàn quyền thanh toán giả; chưa có MFA/IAM nhiều vai trò hoặc chống DoS phân tán.
+
+Mọi login/logout và mutation nghiệp vụ dùng cookie bắt buộc Origin đúng, kể cả khi thiếu Origin;
+`Sec-Fetch-Site: cross-site` bị từ chối. Đây là cơ chế CSRF bằng kiểm tra Origin + SameSite, không có CSRF token riêng.
+Key backend vẫn dùng cho CLI/service, không cần Origin; gửi key sai không fallback sang cookie hợp lệ.
+Không chuyển tiếp admin key từ browser. Frontend proxy chỉ allowlist các route bên dưới và operator login/me/logout,
+chuyển tiếp Cookie, Origin sau khi tự kiểm tra Origin, Sec-Fetch-Site và Set-Cookie nguyên thuộc tính.
+Frontend env hiện dùng `SWITCHING_URL` và `OPERATOR_ORIGIN` (server-only), không cần admin key switching.
+
+Lỗi: 401 `OPERATOR_AUTHENTICATION_FAILED` hoặc `OPERATOR_SESSION_INVALID`; 403 `ORIGIN_REJECTED`;
+503 `OPERATOR_ACCESS_NOT_CONFIGURED`/`LOCAL_DEMO_DISABLED`; 422 `VALIDATION_FAILED`.
+Login lỗi không tiết lộ username có tồn tại; logout lặp hợp lệ Origin trả 200 dù phiên đã hết hạn.
+
+## Luồng local có tác động tiền thật trong kho giả
+
+1. Ngân hàng demo đăng nhập, tạo lệnh ở `POST /api/transfers`. Ngân hàng giữ tiền; gateway lưu XML V08 và trả `RECEIVED/PENDING`.
+2. Quản trị gọi `POST /v1/payments` ở switching, chỉ rõ quyền xử lý local; hoặc worker opt-in lấy receipt ký từ outbox.
+   Switching đọc hồ sơ gateway qua HTTP, kiểm tra profile local và hai thành viên ACTIVE qua HTTP participants.
+3. Switching lưu `PROCESSING`, gọi HTTP ngân hàng demo. Demo đối chiếu lệnh gốc/tiền giữ,
+   ghi nợ người gửi, ghi có người nhận và bằng chứng chống trùng **trong cùng transaction SQLite riêng**.
+4. Switching nhận bằng chứng `ACCEPTED` hoặc `REJECTED`. Mất phản hồi là `UNKNOWN`; không tự giải phóng tiền.
+5. Quản trị chốt kỳ: chỉ các lệnh `ACCEPTED` chưa có kỳ được tính ròng. Kỳ `CLEARED` chưa quyết toán.
+6. Nạp tiền giả vào tài khoản quyết toán; gọi `settle-local`. Chỉ commit sổ cân bằng và cập nhật kỳ khi đủ nguồn.
+   Trạng thái `SETTLED_LOCAL` xác nhận sổ giả local, không phải settlement finality pháp lý.
+
+Gateway giữ nguyên `verification_status=PENDING` kể cả khi switching đã xử lý local.
+`local_demo_authorized` là chỉ thị của quản trị, không phải xác thực ngân hàng/chữ ký.
+Không tự động xử lý backlog gateway legacy chưa ký. Worker opt-in chỉ xử lý outbox receipt ký, không liên kết escrow KMS vào luồng tiền.
+
+## API switching ổn định
+
+Tất cả số tiền là **integer VND**, không dùng float hay chuỗi số; số tiền mỗi lệnh/nạp trong `1..999999999999`.
+Mã ngân hàng khớp `^[A-Z0-9][A-Z0-9_-]{0,63}$`. ID là UUID.
+Mọi POST thành công trả HTTP **200**, bao gồm retry; phải đọc state.
+Danh sách trả mảng, dùng `limit=1..100` (mặc định 50), `offset>=0`; không có tổng số.
+
+| Endpoint | Request / response |
+| --- | --- |
+| `GET /health` | Không auth; `{ "status":"ok", "mode":"LOCAL_DEMO" }`, chỉ liveness |
+| `GET /ready` | Không auth; kiểm tra mọi bảng switching, quyền local đã cấu hình và ba upstream qua key; lỗi 503 |
+| `POST /v1/payments` | `{ "receipt_id":"UUID", "local_demo_authorized":true }` → Payment |
+| `GET /v1/payments?limit=50&offset=0` | `Payment[]`, mới nhất trước |
+| `GET /v1/payments/{id}` | Payment |
+| `POST /v1/payments/{id}/reconcile` | Không body; gửi lại **cùng payment_id** tới adapter demo chống trùng nếu PROCESSING/UNKNOWN; trả Payment |
+| `POST /v1/clearing/batches` | `{ "request_id":"UUID", "business_date":"2026-12-13" }` → Batch |
+| `GET /v1/clearing/batches?limit=50&offset=0` | `Batch[]`, mới nhất trước |
+| `GET /v1/clearing/batches/{id}` | Batch |
+| `POST /v1/clearing/batches/{id}/settle-local` | Không body; → Batch |
+| `POST /v1/settlement/fundings` | `{ "request_id":"UUID", "bank":"BANK_A", "amount":1000000 }` → Funding |
+| `GET /v1/settlement/accounts` | `[{ "bank":"BANK_A", "balance":750000, "currency":"VND", "mode":"LOCAL_DEMO" }]` |
+| `GET /v1/settlement/entries?limit=50&offset=0` | `[{ "id":"UUID", "reference":"batch:UUID", "bank":"BANK_A", "amount":-250000, "currency":"VND" }]` |
+| `GET /v1/settlement/reconciliation` | `{"balanced":true,"issues":[],"checked_entries":4,"checked_accounts":2,"mode":"LOCAL_DEMO"}`; chỉ đọc snapshot, không tự sửa |
+
+Payment mẫu (UUID thay bằng giá trị thực):
+
+```json
+{
+  "id":"11111111-1111-4111-8111-111111111111",
+  "receipt_id":"22222222-2222-4222-8222-222222222222",
+  "message_id":"D0123456789abcdef0123456789abcdef",
+  "source_bank":"BANK_A", "destination_bank":"BANK_B", "amount":250000, "currency":"VND",
+  "processing_state":"ACCEPTED", "settlement_state":"PENDING",
+  "reason":"POSTED_LOCAL", "bank_reference":"0123456789abcdef0123456789abcdef",
+  "batch_id":null, "created_at":"2026-12-13T00:00:00Z", "mode":"LOCAL_DEMO"
+}
+```
+
+Không trả số tài khoản khách hàng trong Payment. `bank_reference` liên kết bằng chứng kho ngân hàng demo.
+`processing_state`: `PROCESSING`, `UNKNOWN`, `ACCEPTED`, `REJECTED`.
+`settlement_state`: `NOT_ELIGIBLE` khi chưa ACCEPTED; `PENDING` khi ACCEPTED chưa chốt;
+`BATCHED` khi kỳ CLEARED; `SETTLED_LOCAL` khi sổ giả đã commit.
+Không hiển thị `ACCEPTED`, `BATCHED`, `RECEIVED` hoặc HTTP 200 thành “đã quyết toán”.
+
+Batch mẫu:
+
+```json
+{
+  "id":"33333333-3333-4333-8333-333333333333",
+  "request_id":"44444444-4444-4444-8444-444444444444",
+  "business_date":"2026-12-13", "currency":"VND", "state":"CLEARED",
+  "positions":{"BANK_A":-250000,"BANK_B":250000},
+  "payment_ids":["11111111-1111-4111-8111-111111111111"],
+  "transaction_count":1,"gross_amount":250000,"settlement_reference":null,"mode":"LOCAL_DEMO"
+}
+```
+
+Vị thế dương = được nhận, âm = phải trả. Tổng bằng 0. Khi settle, `state=SETTLED_LOCAL`,
+`settlement_reference="batch:<id>"`; Payment tự phản ánh trạng thái kỳ khi đọc.
+Ngày nghiệp vụ do quản trị nhập, không tự suy từ UTC; là nhãn kỳ local, không lọc ngày tạo giao dịch.
+Mỗi lần chốt lấy tối đa 1000 lệnh đủ điều kiện cũ nhất, không chỉnh sửa/xóa kỳ.
+Funding trả `{ "id":"UUID", "request_id":"UUID", "bank":"BANK_A", "amount":1000000, "mode":"LOCAL_DEMO" }`.
+Số dư tối đa mỗi tài khoản là `9000000000000000`; tổng nhiều tài khoản có thể vượt số nguyên an toàn của JavaScript,
+vì vậy không cộng tổng tiền hệ thống bằng `Number` trong frontend.
+
+## Chống trùng, lỗi và phục hồi
+
+- Payment nhận lại cùng receipt trả kết quả hiện tại, không gọi lại ngân hàng; cùng ngân hàng gửi/MsgId và cùng nội dung trả Payment gốc.
+  Khác nội dung trả 409 `PAYMENT_IDEMPOTENCY_CONFLICT`.
+- `request_id` kỳ/nạp phải giữ nguyên khi retry. Đổi ngày kỳ hoặc ngân hàng/số tiền nạp cùng ID trả 409.
+- Reconcile chỉ có ý nghĩa với adapter demo đã triển khai chống trùng bền vững; không áp dụng cơ chế gửi lại này cho ngân hàng thật chưa có hợp đồng.
+  Có thể xử lý PROCESSING còn lại sau crash. Không tự retry bằng payment_id mới.
+- Timeout/5xx/response sai từ ngân hàng để lại UNKNOWN; ngân hàng có thể đã ghi tiền.
+  Reconcile bằng cùng ID lấy lại bằng chứng, không phát sinh debit/credit lần hai.
+- Crash sau ý định trước HTTP: PROCESSING còn bền vững; crash sau bank commit trước switching commit:
+  PROCESSING/UNKNOWN còn lại, reconcile đọc lại cùng kết quả từ ngân hàng.
+- Thiếu nguồn quyết toán trả 409, toàn bộ số dư/sổ/kỳ rollback; kỳ vẫn CLEARED. Nạp thêm rồi settle lại cùng kỳ.
+- API nghiệp vụ kiểm tra key hoặc cookie operator; tắt demo trả 503 `LOCAL_DEMO_DISABLED`, sai khóa trả 401 `ADMIN_AUTHENTICATION_FAILED`.
+- 404: `RECEIPT_NOT_FOUND`, `PAYMENT_NOT_FOUND`, `BATCH_NOT_FOUND`.
+- 409: `PARTICIPANT_NOT_ACTIVE`, `PAYMENT_IDEMPOTENCY_CONFLICT`, `BATCH_IDEMPOTENCY_CONFLICT`,
+  `FUNDING_IDEMPOTENCY_CONFLICT`, `NO_ELIGIBLE_PAYMENTS`, `SETTLEMENT_FUNDS_UNAVAILABLE`,
+  `BALANCE_LIMIT_EXCEEDED`, `NETTING_INVARIANT_FAILED`.
+- 422: `VALIDATION_FAILED`, `UNSUPPORTED_DEMO_PROFILE`.
+- 503: `STORAGE_UNAVAILABLE`, `GATEWAY_UNAVAILABLE`, `PARTICIPANTS_UNAVAILABLE`,
+  `UPSTREAM_NOT_CONFIGURED`, `LOCAL_DATABASE_UNSUPPORTED`.
+
+Lỗi switching: `{ "detail": { "code":"SETTLEMENT_FUNDS_UNAVAILABLE", "message":"..." } }`.
+Không trả lỗi SQL/HTTP gốc. Lỗi path/method mặc định của FastAPI vẫn có thể là detail chuỗi.
+Frontend phải giữ nguyên ID ý định khi lỗi mạng và tra cứu trước khi tạo lệnh mới.
+
+## Endpoint nội bộ và môi trường
+
+Gateway bổ sung `GET /v1/gateway/receipts/{UUID}`, cần `X-Internal-Key` khớp `NAPAS_INTERNAL_KEY`.
+Trả `receipt_id`, `message_id`, `claimed_participant_id`, `verification_status`, `payload_sha256`, `payload_base64`;
+không trả chữ ký đã cung cấp. Nội dung XML nhạy cảm chỉ dành cho backend có quyền, `no-store`.
+401 sai khóa; 503 `INTERNAL_ACCESS_NOT_CONFIGURED`; 404 `RECEIPT_NOT_FOUND`.
+
+Ngân hàng demo bổ sung `POST /internal/switch/executions`, cần `X-Switch-Key` khớp `BANK_DEMO_SWITCH_KEY`.
+Body gồm `payment_id`, `message_id`, `source_bank`, `source_number`, `destination_bank`, `destination_number`,
+`amount`, `currency:"VND"`, `memo`; phải khớp lệnh đã có/giữ tiền của demo.
+Trả `payment_id`, `message_id`, `status:ACCEPTED|REJECTED`, `reference`, `reason`.
+Cùng ID và khác nội dung trả 409; không tìm thấy lệnh gốc cũng trả 409, switching giữ UNKNOWN để đối soát.
+`GET /api/transfers` của demo thêm `payment_status:null|ACCEPTED|REJECTED`;
+`status` cũ vẫn phản ánh gateway. Tiền giữ của execution đã xác định kết quả được bỏ khỏi held;
+ACCEPTED đã trừ số dư sổ và ghi có, REJECTED không đổi số dư sổ.
+`GET /internal/switch/ready` của demo dùng cùng X-Switch-Key, kiểm tra schema execution/accounts/transfers.
+Readiness không xác nhận private key signer, mọi bảng participants hay khả năng thanh toán thực tế.
+
+| Biến switching | Giá trị / mục đích |
+| --- | --- |
+| `NAPAS_SWITCHING_LOCAL_DEMO_ENABLED` | `false` mặc định, phải opt-in `true` |
+| `NAPAS_SWITCHING_REQUIRE_SIGNED_INGRESS` | `false` mặc định manual; true yêu cầu proof LOCAL_ED25519_V1 cho payment mới |
+| `NAPAS_SWITCHING_HANDOFF_WORKER_ENABLED` | `false` mặc định; true cho phép khởi động `python worker.py` riêng khi local/signed cùng bật |
+| `NAPAS_SWITCHING_ADMIN_KEY` | Khóa quản trị switching, tối thiểu 32 ký tự |
+| `NAPAS_SWITCHING_GATEWAY_URL`, `NAPAS_SWITCHING_GATEWAY_KEY` | Base URL gateway, khóa khớp `NAPAS_INTERNAL_KEY` |
+| `NAPAS_SWITCHING_PARTICIPANTS_URL`, `NAPAS_SWITCHING_PARTICIPANTS_KEY` | Base URL participants, khóa khớp `NAPAS_PARTICIPANTS_ADMIN_KEY` |
+| `NAPAS_SWITCHING_BANK_DEMO_URL`, `NAPAS_SWITCHING_BANK_DEMO_KEY` | Base URL demo, khóa khớp `BANK_DEMO_SWITCH_KEY` |
+| `NAPAS_SWITCHING_TIMEOUT` | Mặc định 5 giây, tối đa 60, áp dụng mỗi thao tác HTTP |
+| `NAPAS_SWITCHING_HOST`, `NAPAS_SWITCHING_PORT` | `127.0.0.1`, `8002` |
+| `NAPAS_DATABASE_URL` | Cùng database toàn cục của gateway/participants, demo switching chỉ hỗ trợ SQLite |
+
+Không lấy URL upstream từ request/browser. Không ghi khóa/PEM/token vào log hoặc source.
+Xem [setup switching](../services/switching/handbook/setup.md).
+
+## Transaction và giới hạn đã biết
+
+**Đã triển khai:** schema `.06` nối `.05`, dùng một head; bảng mới không sửa receipt/thành viên cũ.
+Schema `.07` nối `.06`, thêm session/bộ đếm đăng nhập operator; downgrade `.07` thu hồi mọi phiên operator.
+Revision `.08` thêm bằng chứng/nonce ingress, [profile ký local](../services/gateway/handbook/modules/ingress/profile-local-ed25519.md).
+Head `.09` thêm [outbox và worker opt-in](../services/gateway/handbook/modules/ingress/api-ban-giao-tu-dong.md), receipt/auth/nonce/handoff commit cùng nhau.
+Manual mode vẫn có thể xử lý receipt PENDING chưa ký; secured local mode bật cả gateway ký và switching require proof.
+Switching dùng `BEGIN IMMEDIATE` SQLite cho mutation; transaction service sở hữu commit/rollback,
+repository chỉ đọc/flush. HTTP nằm ngoài transaction trung tâm.
+Read transaction dùng BEGIN để có snapshot nhất quán. Reconciliation tái dựng entries từ fundings/kỳ đã settle,
+so vị thế kỳ với payment và so số dư tài khoản với sổ; `balanced:false` kèm issues nếu sai, không tự sửa.
+Endpoint đọc toàn bộ sổ local, chưa phân trang/stream hoặc thiết kế cho dữ liệu production lớn.
+Ngân hàng demo có DB riêng cho tiền giả, transaction khóa ghi riêng; không có atomic transaction xuyên HTTP.
+Sổ local có cặp đối ứng funding `$FUNDING`; settlement entry theo vị thế kỳ, không ghi thêm giao dịch khách hàng.
+
+**Chưa triển khai:** xác thực theo profile ngân hàng/NAPAS thật, real bank adapter, callback pacs.002,
+broker, auto-clearing/lịch nghiệp vụ, hạn mức nghĩa vụ chưa quyết toán, phí/FX,
+hoàn trả/đảo/tra soát theo rail thật, RTGS, settlement finality, IAM quản trị và chứng nhận production.
+Hai ngân hàng demo dùng chung một kho giả nên debit/credit nguyên tử; không chứng minh xử lý lỗi hai core độc lập.
+Tư cách thành viên được kiểm tra trước khi tạo payment mới, không có khóa nguyên tử với thay đổi trạng thái participants;
+reconcile dùng ý định đã phê duyệt để lấy lại kết quả. Không dùng thiết kế này để khẳng định an toàn production.
+
+## Delivery tự động và trạng thái gửi về ngân hàng
+
+Không đổi schema Payment/Batch đang dùng bởi frontend. Worker dùng gateway API nội bộ có key,
+claim một receipt, lease 120 giây, retry/backoff tối đa 8 lần. FAILED giữ dữ liệu để đối soát/requeue cùng receipt/payment ID;
+không coi FAILED là payment REJECTED, không giải phóng tiền UNKNOWN. DELIVERED chỉ xác nhận kết quả processing đã lưu,
+không phải SETTLED_LOCAL. Browser không cần/không được gọi claim/result/retry bằng key nội bộ.
+
+Ngân hàng gửi có `POST /v1/gateway/status`, body đúng bytes JSON `{"receipt_id":"UUID"}` được ký Ed25519,
+dòng path ký `/v1/gateway/status` thay `/v1/gateway/message`, còn domain/timestamp/nonce/hash giống profile local.
+Ownership kiểm tra authenticated sender, không tin body; response gồm receipt_id, delivery_state,
+payment_id, processing_state, settlement_state, mode. Đây là API backend signer, không cho browser giữ PEM.
+Gateway cấu hình `NAPAS_SWITCHING_URL`, dùng cặp internal key hiện có để đọc live payment qua
+`GET /internal/payments/receipts/{UUID}` ở switching. Lỗi upstream 503, không suy thành “chưa thanh toán”.
+Đọc [hợp đồng signed status](../services/gateway/handbook/modules/ingress/api-tra-cuu-trang-thai.md)
+để biết chính xác raw JSON bytes/no-store/freshness và các lỗi; chưa có callback ISO hoặc push UI.

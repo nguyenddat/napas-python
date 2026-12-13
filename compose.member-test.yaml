@@ -1,0 +1,27 @@
+services:
+  participants:
+    build:
+      context: .
+      dockerfile: Dockerfile.participants
+    image: napas-member-task-participants
+    command: ["uv", "run", "--no-sync", "--directory", "services/participants", "python", "-m", "tests.portal_fixture"]
+    environment:
+      NAPAS_TEST_HOST: 0.0.0.0
+      NAPAS_TEST_ORIGIN: http://localhost:3109
+    healthcheck:
+      test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8108/ready')"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+  frontend:
+    build: ./frontend
+    image: napas-member-task-frontend
+    environment:
+      HOSTNAME: 0.0.0.0
+      PARTICIPANTS_URL: http://participants:8108
+      MEMBER_ORIGIN: http://localhost:3109
+    ports:
+      - "127.0.0.1:3109:3000"
+    depends_on:
+      participants:
+        condition: service_healthy

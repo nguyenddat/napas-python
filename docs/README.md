@@ -4,9 +4,13 @@
 | --- | --- |
 | [Nghiệp vụ](business/README.md) | Tác nhân, ba bước chuyển tiền và quy tắc nghiệp vụ trước khi thiết kế triển khai |
 | [Handbook chung](handbook/README.md) | Kiến trúc workspace, quy ước và setup chung |
+| [Luồng 1: xác thực ngân hàng tại gateway](handbook/luong-1-xac-thuc-thanh-vien.md) | Tiền đề membership/key, chữ ký ngân hàng, replay và giới hạn local |
+| [Checklist nghiệp vụ theo thứ tự](reports/2026-12-13-business-flow-checklist.md) | Gate gateway authentication → switching → clearing → settlement; bằng chứng riêng từng luồng |
+| [Coverage sequence diagrams](reports/2026-12-13-sequence-diagrams.md) | Source PlantUML, SVG, render local và phần đang chờ gate |
+| [Hợp đồng thanh toán local](handbook/backend-frontend-integration.md) | Switching, bù trừ, sổ quyết toán giả, trạng thái và API cho frontend |
 | [Service](services/README.md) | Handbook, setup, dữ liệu, module và từng luồng API của mỗi service |
 | [Ngân hàng demo](../src_demo/README.md) | Ứng dụng participant giả lập, cách seed/chạy, API và giới hạn giữ tiền/chờ xử lý |
-| [API thành viên](services/participants/handbook/modules/membership/api-cong-thanh-vien.md) | Phiên thành viên và nhận khóa riêng một lần; frontend phát hành riêng |
+| [Cổng thành viên](../frontend/README.md) | Frontend Next.js, đăng nhập thật, nhận khóa riêng một lần và kiểm tra Docker cô lập |
 | [KMS dev](services/participants/handbook/kms-local.md) | OpenBao Transit, token hữu hạn, escrow tương thích, backup/restore và kiểm tra local |
 
 Tài liệu mô tả code hiện có dùng trạng thái **đã triển khai**. Thiết kế chưa có code phải ghi **dự kiến**;

@@ -1,0 +1,51 @@
+@startuml
+title Phiên thành viên · Cổng thành viên
+hide footbox
+autonumber
+skinparam sequenceMessageAlign center
+actor "Thành viên" as U
+participant "Trình duyệt" as B
+participant "Next.js" as N
+participant "Participants" as S
+database "DB trung tâm" as D
+note over N,S
+  Phiên này chỉ xác thực người dùng cổng thành viên.
+  Gateway không dùng cookie này để xác thực ngân hàng.
+  Next.js giới hạn method và đường dẫn.
+  POST phải khớp MEMBER_ORIGIN và không phải cross-site.
+  Participants kiểm tra lại Origin. Sai nguồn trả 403.
+  Chỉ chuyển cookie napas_member_session, không gắn khóa quản trị.
+end note
+U -> B: Nhập mã thành viên và mật khẩu
+B -> N: POST /api/member/login\n{code, password}
+N -> S: POST /v1/member/login\nOrigin và dữ liệu đăng nhập
+S -> D: Đọc tài khoản và bộ đếm lỗi
+D --> S: Hash và trạng thái nếu có
+S -> S: Xác thực scrypt, kiểm tra khóa tạm
+alt Không hợp lệ, TERMINATED hoặc đang khóa
+  S -> D: COMMIT bộ đếm nếu áp dụng\nSai 5 lần thì khóa 15 phút
+  S --> N: 401
+  N --> B: 401, thông báo chung
+else Hợp lệ
+  S -> D: Thu hồi phiên cũ, lưu digest phiên mới\nCOMMIT cùng lần đặt lại bộ đếm
+  S --> N: 200 {authenticated: true}\nSet-Cookie, HttpOnly, SameSite=Strict
+  N --> B: Cookie Path=/api/member, 3600 giây
+end
+group Khi mở trang hoặc sau đăng nhập thành công
+  B -> N: GET /api/member/me
+  N -> S: GET /v1/member/me và cookie nếu có
+  S -> D: Tra digest, thời hạn và thành viên
+  D --> S: Hồ sơ hoặc không có phiên hợp lệ
+  S -> S: Nếu có hồ sơ, xác định key_status\nThử giải mã nếu còn bản mã, không giao PEM
+  S --> N: 200 MemberProfile hoặc 401
+  N --> B: no-store, hiển thị hồ sơ hoặc đăng nhập
+end
+opt Đăng xuất
+  U -> B: Chọn Đăng xuất
+  B -> N: POST /api/member/logout
+  N -> S: POST /v1/member/logout và cookie
+  S -> D: Thu hồi theo digest, COMMIT
+  S --> N: 200 {authenticated: false}, xóa cookie
+  N --> B: Xóa cookie, đóng hồ sơ
+end
+@enduml

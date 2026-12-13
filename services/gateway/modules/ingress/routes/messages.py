@@ -1,19 +1,28 @@
 from typing import Annotated
+from uuid import UUID
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from starlette.concurrency import run_in_threadpool
 
+from core.security import require_internal
 from core.settings import get_settings
 from services.gateway.common.app_exceptions import AppException
 from services.gateway.common.type_formatters import utc_now
 
-from ..exceptions import ParticipantUnacceptableError
 from ..schemas.messages import IngressHeaders, IngressReceiptResult
-from ..services.participants import require_active_participants
-from ..services.receipts import create_receipt
-from ..services.validation import participant_code, validate_message
+from ..services.receipts import create_receipt, get_receipt
+from ..services.validation import validate_message
 
 router = APIRouter(prefix="/v1/gateway", tags=["ingress"])
+
+
+@router.get("/receipts/{identifier}", dependencies=[Depends(require_internal)])
+def read_receipt(identifier: UUID, response: Response) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return get_receipt(identifier)
+    except AppException as error:
+        raise HTTPException(error.status_code, detail={"code": error.code, "message": error.message}) from error
 
 
 @router.post(
@@ -37,9 +46,6 @@ async def receive_message(request: Request, headers: Annotated[IngressHeaders, H
     received_at = utc_now()
 
     # 1. Kiểm tra định dạng: header qua IngressHeaders, body qua XML/XSD.
-    if len(request.headers.getlist("x-participant-id")) != 1:
-        error = ParticipantUnacceptableError()
-        raise HTTPException(status_code=error.status_code, detail={"code": error.code, "message": error.message})
     media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if media_type not in {"application/xml", "text/xml"}:
         raise HTTPException(status_code=415, detail={"code": "UNSUPPORTED_MEDIA_TYPE", "message": "Body phải là XML."})
@@ -53,13 +59,9 @@ async def receive_message(request: Request, headers: Annotated[IngressHeaders, H
 
     payload = bytes(body)
     try:
-        headers.x_participant_id = participant_code(headers.x_participant_id)
-        message_id, codes = await run_in_threadpool(validate_message, payload, headers.x_participant_id)
+        message_id = await run_in_threadpool(validate_message, payload)
 
-        # 2. Chỉ tiếp tục khi mọi mã ngân hàng tự khai đều ACTIVE.
-        await require_active_participants(codes)
-
-        # 3. Ghi hồ sơ tiếp nhận và chỉ trả kết quả sau khi service commit thành công.
+        # 2. Ghi hồ sơ tiếp nhận và chỉ trả kết quả sau khi service commit thành công.
         return await run_in_threadpool(create_receipt, payload, headers, received_at, message_id)
     except AppException as error:
         raise HTTPException(status_code=error.status_code, detail={"code": error.code, "message": error.message}) from error

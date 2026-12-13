@@ -29,7 +29,16 @@ Nếu chỉ tiếp nhận yêu cầu hoặc xếp hàng xử lý, phân biệt v
 ## Luồng xử lý
 
 Viết các bước theo thứ tự từ tiếp nhận đến trả kết quả. Nêu lớp chịu trách nhiệm, dữ liệu được đọc/ghi và các hệ thống ngoài được gọi.
-Dùng sơ đồ khi giúp hiểu nhánh xử lý hoặc tương tác nhiều bên; không coi sơ đồ là phần thay thế các điều kiện nghiệp vụ.
+Với luồng quan trọng, bắt buộc bổ sung biểu đồ tuần tự PlantUML theo
+[quy ước chung](../../../../handbook/quy-uoc-code.md#biểu-đồ-tuần-tự-cho-luồng-quan-trọng).
+
+## Biểu đồ tuần tự (PlantUML)
+
+Đặt khối `plantuml` trực tiếp tại đây hoặc liên kết file `.puml` cạnh trang tài liệu.
+Thể hiện tác nhân, service/DB thực tế, thứ tự request/response, xác thực, commit/rollback và nhánh lỗi/timeout/retry quan trọng.
+Giữ method/path, trạng thái và ranh giới transaction khớp code; không giữ tên minh họa khi sao chép mẫu.
+Với endpoint đơn giản không thuộc luồng quan trọng, ghi rõ lý do không áp dụng.
+Biểu đồ không thay thế mô tả các điều kiện nghiệp vụ.
 
 ## Transaction và tính nhất quán
 

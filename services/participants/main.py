@@ -7,7 +7,6 @@ from fastapi.responses import JSONResponse
 from common.app_exceptions import AppException
 from core.settings import get_settings
 from modules.health.routes import router as health_router
-from modules.membership.routes.lookup import router as lookup_router
 from modules.membership.routes.member_access import router as member_router
 from modules.membership.routes.membership import router as membership_router
 
@@ -15,12 +14,11 @@ app = FastAPI(title="napas-participants")
 app.include_router(health_router)
 app.include_router(membership_router)
 app.include_router(member_router)
-app.include_router(lookup_router)
 
 
 @app.exception_handler(RequestValidationError)
 async def safe_validation_error(request: Request, error: RequestValidationError) -> JSONResponse:
-    if not request.url.path.startswith(("/v1/member", "/internal/")):
+    if not request.url.path.startswith("/v1/member"):
         return await request_validation_exception_handler(request, error)
     return JSONResponse(status_code=422, content={"detail": {"code": "VALIDATION_FAILED", "message": "Dữ liệu không hợp lệ."}})
 
@@ -28,7 +26,7 @@ async def safe_validation_error(request: Request, error: RequestValidationError)
 @app.middleware("http")
 async def member_no_store(request: Request, call_next):
     response = await call_next(request)
-    if request.url.path.startswith(("/v1/member", "/internal/")):
+    if request.url.path.startswith("/v1/member"):
         response.headers["Cache-Control"] = "no-store"
         response.headers["Pragma"] = "no-cache"
         response.headers["X-Content-Type-Options"] = "nosniff"

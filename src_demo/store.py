@@ -26,6 +26,9 @@ def seed() -> None:
     # 1. Tạo kho riêng của demo; không truy cập database toàn cục của NAPAS.
     with connect(write=True) as connection:
         for statement in [
+            "CREATE TABLE IF NOT EXISTS switch_executions (payment_id TEXT PRIMARY KEY, message_id TEXT NOT NULL UNIQUE, "
+            "fingerprint TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('ACCEPTED','REJECTED')), "
+            "reference TEXT NOT NULL, reason TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, bank TEXT NOT NULL, username TEXT NOT NULL, "
             "name TEXT NOT NULL, password_hash TEXT NOT NULL, UNIQUE(bank, username))",
             "CREATE TABLE IF NOT EXISTS accounts (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), "

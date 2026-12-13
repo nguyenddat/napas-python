@@ -1,0 +1,80 @@
+@startuml
+title Payment và UNKNOWN: dùng cùng định danh để đối soát local
+hide footbox
+autonumber
+skinparam shadowing false
+skinparam maxMessageSize 85
+actor "Operator có quyền / worker đã opt-in" as C
+participant "Switching payment service" as S
+database "DB toàn cục\nswitch_payments" as D
+participant "Gateway HTTP" as G
+participant "Participants HTTP" as P
+participant "Bank demo HTTP" as B
+database "Kho ngân hàng giả\nSQLite riêng" as K
+
+note over C,S: HTTP operator kiểm tra demo + admin key hoặc phiên operator/Origin.\nWorker gọi service trong cùng tiến trình, không gọi route nội bộ.
+C -> S: process(receipt_id, local_demo_authorized=true)
+S -> D: BEGIN đọc payment theo receipt; kết thúc transaction
+alt Receipt đã có payment
+  S --> C: Trạng thái hiện tại; process không tự gửi lại bank
+else Chưa có
+  S -> G: GET /v1/gateway/receipts/{id} + key nội bộ
+  G --> S: Receipt + hash/bytes + proof local hoặc lỗi
+  S -> S: Đối chiếu receipt/hash/XML/profile; nếu require_signed_ingress thì cần proof
+  break Receipt/proof/profile không hợp lệ hoặc upstream lỗi
+    S --> C: 404 / 409 / 422 / 503; chưa tạo ý định
+  end
+  loop Hai ngân hàng gửi và nhận
+    S -> P: GET /v1/participants/{bank} + key backend
+    P --> S: ACTIVE và đúng code hoặc lỗi
+  end
+  break Thành viên không ACTIVE hoặc upstream lỗi
+    S --> C: 409 / 503; chưa gọi bank
+  end
+  S -> D: BEGIN IMMEDIATE; kiểm tra lại receipt hoặc sender+MsgId
+  alt Đã có, fingerprint khác
+    S -> D: ROLLBACK
+    S --> C: 409 PAYMENT_IDEMPOTENCY_CONFLICT
+  else Đã có, fingerprint trùng
+    S -> D: COMMIT không tạo mới
+    S --> C: Payment gốc
+  else Ý định mới
+    S -> D: INSERT PROCESSING + instruction; COMMIT trước HTTP
+    S -> B: POST /internal/switch/executions\nkey + payment ID + instruction
+    B -> K: BEGIN IMMEDIATE; khớp lệnh/hold, kiểm tra execution
+    alt Đã có cùng ID/fingerprint
+      K --> B: Bằng chứng cũ; không ghi tiền thêm
+    else Lệnh hợp lệ, đủ tiền/giới hạn
+      B -> K: Debit người gửi + credit người nhận + ACCEPTED evidence
+    else Lệnh xác định bị từ chối do tiền/giới hạn
+      B -> K: REJECTED evidence; không đổi số dư sổ
+    end
+    B -> K: COMMIT trước HTTP response
+    alt Response hợp lệ tới switching
+      B --> S: ACCEPTED / REJECTED + reference
+    else Timeout / lỗi HTTP / response sai
+      B --x S: Caller chưa rõ bank đã commit hay chưa
+      S -> S: Kết quả UNKNOWN; không tự giải phóng tiền
+    end
+    S -> D: BEGIN IMMEDIATE; chỉ đổi PROCESSING/UNKNOWN; flush
+    alt DB/commit lỗi
+      S -> D: ROLLBACK; ý định trước HTTP vẫn còn
+      S --> C: 503; cần tra cứu trước khi tạo ý định mới
+    else Commit bằng chứng
+      S -> D: COMMIT
+      S --> C: Payment; ACCEPTED vẫn settlement PENDING
+    end
+  end
+end
+
+== Reconcile là thao tác riêng hoặc worker retry ==
+C -> S: dispatch(cùng payment_id)\nHTTP operator: POST /v1/payments/{id}/reconcile
+S -> D: BEGIN đọc instruction/trạng thái; kết thúc transaction
+alt Payment đã ACCEPTED/REJECTED
+  S --> C: Trả trạng thái cũ, không gọi bank
+else PROCESSING/UNKNOWN
+  ref over S,K: Gọi bank cùng ID/instruction và lưu bằng chứng như trên;\nexecution chống trùng, UNKNOWN không đủ điều kiện clearing
+  S --> C: Payment sau commit hoặc lỗi an toàn
+end
+note over D,K: Hai ngân hàng demo chung một kho giả, không chứng minh xử lý hai core độc lập.\nLỗi bank không xác định duy nhất lệnh gốc để UNKNOWN, không được suy thành REJECTED.
+@enduml

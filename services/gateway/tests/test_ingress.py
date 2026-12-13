@@ -45,6 +45,9 @@ class IngressTests(unittest.IsolatedAsyncioTestCase):
         engine_patch = patch("modules.ingress.services.receipts.get_engine", return_value=self.engine)
         engine_patch.start()
         self.addCleanup(engine_patch.stop)
+        legacy_patch = patch("modules.ingress.services.receipts.get_settings", return_value=Settings(_env_file=None, local_signed_ingress=False))
+        legacy_patch.start()
+        self.addCleanup(legacy_patch.stop)
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://gateway.test")
         self.lookup_requests = []
         self.lookup_statuses = {}

@@ -1,0 +1,67 @@
+@startuml
+title Ingress LOCAL_ED25519_V1: xác thực, chống replay và commit nguyên tử
+hide footbox
+autonumber
+skinparam shadowing false
+skinparam maxMessageSize 260
+actor "Backend ngân hàng demo gửi" as B
+participant "Gateway HTTP\n+ ingress service" as G
+participant "Participants HTTP" as P
+database "DB toàn cục\nreceipt / auth / nonce / handoff" as D
+
+note over B,P: Tiền đề: đã đăng ký/phê duyệt, có public key hiện hành và ACTIVE;\nbackend ngân hàng giữ private key tương ứng.\nCookie member/operator không xác thực ngân hàng với gateway.
+B -> G: POST /v1/gateway/message\nXML bytes gốc + header + chữ ký
+G -> G: Ghi received_at; giới hạn body/content type; XML/XSD V08 an toàn
+break Header/body/XML sai
+  G --> B: 413 / 415 / 422; không ghi receipt
+end
+G -> G: Mặc định yêu cầu ký: header/nonce hợp lệ, timestamp ±300 giây
+break Thiếu/sai chữ ký header hoặc timestamp ngoài cửa sổ
+  G --> B: 401; không mở transaction ghi
+end
+break Chưa cấu hình key kết nối participants
+  G --> B: 503 INGRESS_AUTH_NOT_CONFIGURED; không gọi participants
+end
+G -> P: GET /v1/participants/{sender} + key backend
+P --> G: Code, trạng thái, public key hoặc lỗi
+break Upstream/khóa registry lỗi hoặc sender không ACTIVE
+  G --> B: 503 upstream/khóa; 401 sender thiếu/inactive
+end
+G -> G: Ed25519 trên domain + POST + path + sender + timestamp + nonce\n+ SHA-256 nguyên XML bytes; sau đó kiểm tra profile BANK_DEMO/VND
+break Signature hoặc profile sai
+  G --> B: 401 / 422; không ghi DB
+end
+
+G -> D: BEGIN IMMEDIATE (chỉ SQLite local)
+G -> D: Tìm sender + nonce
+alt Nonce đã có
+  alt Timestamp và payload hash trùng
+    G -> D: Đọc receipt gốc; COMMIT transaction
+    G --> B: 201; cùng receipt_id, RECEIVED/PENDING
+  else Envelope khác
+    G -> D: ROLLBACK
+    G --> B: 409 INGRESS_NONCE_CONFLICT
+  end
+else Nonce mới
+  G -> D: Tìm authorization theo sender + MsgId
+  alt MsgId đã có, nguyên bytes XML khác
+    G -> D: ROLLBACK
+    G --> B: 409 INGRESS_MESSAGE_CONFLICT
+  else MsgId đã có, bytes trùng
+    G -> D: Gắn nonce mới vào receipt gốc; COMMIT
+    G --> B: 201; cùng receipt_id, RECEIVED/PENDING
+  else Lệnh mới
+    G -> D: INSERT receipt gốc + authorization/key fingerprint\n+ nonce binding + handoff PENDING
+    alt Lỗi ghi/commit
+      G -> D: ROLLBACK cả bốn loại bản ghi
+      G --> B: 503; không trả receipt thành công
+    else Commit thành công
+      G -> D: COMMIT
+      G --> B: 201 RECEIVED; verification_status=PENDING
+    end
+  end
+end
+note over G,D: Worker poll riêng sau commit; request ingress không gọi bank execution.\nRECEIVED/PENDING không phải ACCEPTED hay quyết toán.
+note over B,G: Retry vẫn xác thực lại sender ACTIVE/khóa/freshness.\nSau cửa sổ: ký lại cùng bytes/MsgId với timestamp và nonce mới.
+note over G,P: Profile local của bài tập, không phải giao thức NAPAS thật.\nLegacy khi flag tắt chỉ validate/lưu receipt, không auth/nonce/outbox.
+@enduml

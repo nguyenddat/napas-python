@@ -1,0 +1,69 @@
+@startuml
+title Phiên thành viên: cấp mật khẩu, login, me và logout
+hide footbox
+autonumber
+skinparam shadowing false
+skinparam maxMessageSize 260
+actor "Quản trị" as A
+actor "Client thành viên\n(cookie qua proxy nếu dùng frontend)" as C
+participant "Participants\nroute + MemberAccessService" as P
+database "DB toàn cục\nparticipants / member_sessions" as D
+participant "Giải mã escrow\nOpenBao hoặc AES local" as K
+
+opt Quản trị cấp hoặc đổi credentials
+  A -> P: PUT /v1/member/credentials/{code} + X-Admin-Key
+  P -> P: Xác thực admin và validation
+  P -> D: BEGIN; khóa tài khoản bằng phép ghi; đọc participant
+  P -> P: scrypt mật khẩu
+  P -> D: Ghi hash; reset lockout; thu hồi mọi phiên của member
+  alt Không tồn tại / storage hoặc commit lỗi
+    P -> D: ROLLBACK
+    P --> A: 404 / 503
+  else Thành công
+    P -> D: COMMIT
+    P --> A: 200 provisioned=true; không tạo phiên hoặc khóa
+  end
+end
+
+C -> P: POST /v1/member/login {code,password} + Origin
+P -> P: Exact Origin, không cross-site; validation
+break Origin hoặc dữ liệu sai
+  P --> C: 403 / 422; không xác thực mật khẩu
+end
+P -> D: BEGIN; khóa/đọc member theo code
+P -> P: scrypt với hash thật hoặc dummy; kiểm tra lockout / TERMINATED
+alt Sai thông tin / đang khóa / không được đăng nhập
+  P -> D: Nếu phù hợp: tăng failures; 5 lần sai khóa 15 phút
+  P -> D: COMMIT bộ đếm trước khi trả lỗi
+  P --> C: 401 chung; không tiết lộ code tồn tại
+else Đăng nhập đúng
+  P -> D: Thu hồi phiên member cũ; INSERT SHA-256(token), expiry +1 giờ
+  P -> D: COMMIT
+  P --> C: 200; Set-Cookie napas_member_session\nHttpOnly, Strict, Path=/api/member; Secure theo cấu hình
+end
+note over P,D: Lỗi DB/commit: rollback và 503, không trả token mới như login thành công.
+
+C -> P: GET /v1/member/me + cookie
+P -> D: Đọc phiên theo digest, expiry và member != TERMINATED
+alt Phiên không hợp lệ / hết hạn / bị thu hồi
+  P --> C: 401
+else Phiên còn hiệu lực
+  alt key_claimed_at đã có hoặc không có envelope
+    P -> P: key_status = CLAIMED hoặc UNAVAILABLE
+  else Có envelope chưa claim
+    P -> K: Thử giải mã / xác minh key; không claim
+    K --> P: Hợp lệ hoặc lỗi/timeout
+    P -> P: AVAILABLE hoặc UNAVAILABLE
+  end
+  P --> C: 200 hồ sơ + key_status; no-store, không PEM
+end
+
+C -> P: POST /v1/member/logout + Origin + cookie
+P -> P: Kiểm tra Origin / cross-site
+P -> D: BEGIN; DELETE phiên theo digest; COMMIT
+P --> C: 200 authenticated=false; xóa cookie
+C -> P: GET me hoặc claim bằng token đã logout
+P -> D: Không còn phiên hợp lệ
+P --> C: 401
+note over C,P: Logout lặp/thiếu token vẫn 200 khi Origin hợp lệ.\nLỗi commit trả 503; GET me không xóa hoặc trả khóa.
+@enduml

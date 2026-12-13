@@ -11,6 +11,6 @@
 - [Luồng tiếp nhận, phê duyệt và quản lý thành viên](modules/membership/api-quan-ly-thanh-vien.md).
 - [Hợp đồng API cổng thành viên và nhận khóa một lần](modules/membership/api-cong-thanh-vien.md).
 - [Dữ liệu](modules/membership/du-lieu.md).
-- [Quyết định quản lý khóa](../../../architecture/adr-key-management.md).
+- [Phân tích nơi quản lý và cấu trúc khóa](../../../analysis/kms-management-location.md).
 
 Đây là phần bổ sung của bài tập, không phải chức năng đã có trong clone hoặc đặc tả onboarding chính thức của NAPAS.

@@ -1,0 +1,14 @@
+{
+  "environment": "patched task container before final immutable rebuild",
+  "activation": "trusted Orca focus and Enter",
+  "responseMocked": false,
+  "authenticationMocked": false,
+  "claimPosts": 1,
+  "meReads": 1,
+  "claimStatuses": [503],
+  "unavailable": true,
+  "claimed": false,
+  "downloadDisabled": true,
+  "privateKeyAbsentFromDom": true,
+  "counterUnchangedOnLaterObservation": true
+}

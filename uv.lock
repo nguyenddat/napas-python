@@ -13,6 +13,7 @@ members = [
     "napas-database",
     "napas-gateway",
     "napas-participants",
+    "napas-switching",
 ]
 
 [[package]]
@@ -539,6 +540,7 @@ name = "napas-bank-demo"
 version = "0.1.0"
 source = { virtual = "src_demo" }
 dependencies = [
+    { name = "cryptography" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "pydantic-settings" },
@@ -547,6 +549,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cryptography", specifier = ">=51.0.1" },
     { name = "fastapi", specifier = ">=0.166.0" },
     { name = "httpx", specifier = ">=0.29.0" },
     { name = "pydantic-settings", specifier = ">=2.16.4" },
@@ -595,6 +598,7 @@ name = "napas-gateway"
 version = "0.1.0"
 source = { virtual = "services/gateway" }
 dependencies = [
+    { name = "cryptography" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "lxml" },
@@ -607,6 +611,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cryptography", specifier = ">=51.0.1" },
     { name = "fastapi", specifier = ">=0.166.0" },
     { name = "httpx", specifier = ">=0.29.0" },
     { name = "lxml", specifier = ">=6.2.1" },
@@ -636,6 +641,31 @@ requires-dist = [
     { name = "cryptography", specifier = ">=51.0.1" },
     { name = "fastapi", specifier = ">=0.166.0" },
     { name = "httpx", specifier = ">=0.29.0" },
+    { name = "napas-database", editable = "." },
+    { name = "pydantic-settings", specifier = ">=2.16.4" },
+    { name = "sqlalchemy", specifier = ">=2.1.10" },
+    { name = "uvicorn", specifier = ">=0.56.0" },
+]
+
+[[package]]
+name = "napas-switching"
+version = "0.1.0"
+source = { virtual = "services/switching" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "httpx" },
+    { name = "lxml" },
+    { name = "napas-database" },
+    { name = "pydantic-settings" },
+    { name = "sqlalchemy" },
+    { name = "uvicorn" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.166.0" },
+    { name = "httpx", specifier = ">=0.29.0" },
+    { name = "lxml", specifier = ">=6.2.1" },
     { name = "napas-database", editable = "." },
     { name = "pydantic-settings", specifier = ">=2.16.4" },
     { name = "sqlalchemy", specifier = ">=2.1.10" },

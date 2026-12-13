@@ -1,0 +1,55 @@
+# Tra cứu trạng thái bằng chữ ký của ngân hàng gửi
+
+**Đã triển khai, 13/12/2026.** `POST /v1/gateway/status`, bật LOCAL_ED25519_V1, body JSON
+đúng một receipt UUID: `{"receipt_id":"11111111-1111-4111-8111-111111111111"}`. Giới hạn raw body 4096 byte.
+Chỉ ngân hàng gửi đã xác thực ACTIVE được xem receipt ký local của mình; sai chủ sở hữu/không tồn tại trả cùng 404.
+Không nhận public key hoặc ngân hàng đích từ body, không cung cấp dữ liệu của thành viên khác.
+
+Ký **nguyên bytes JSON thực sự gửi**, không tái serialize ở gateway, cùng Ed25519/header/freshness ±300 giây
+như [profile ký](profile-local-ed25519.md), nhưng dòng path bắt buộc `/v1/gateway/status`:
+
+```text
+NAPAS-LOCAL-ED25519-V1
+POST
+/v1/gateway/status
+<participant đã trim>
+<timestamp ms decimal chuẩn>
+<nonce đã trim>
+<SHA-256 hex chữ thường của nguyên bytes JSON>
+```
+
+Nối bằng LF, không LF cuối. Chữ ký của `/message` không dùng lại cho `/status`.
+Khác whitespace/order key JSON sẽ có hash khác; ngân hàng phải ký đúng buffer gửi.
+Tra cứu chỉ đọc, không ghi/consume nonce vào bảng replay; đọc lặp trong freshness không gây tác động tiền.
+Không gửi private key/token/admin key vào browser để gọi API này.
+
+Response 200/no-store:
+
+```json
+{
+  "receipt_id":"11111111-1111-4111-8111-111111111111",
+  "delivery_state":"DELIVERED",
+  "payment_id":"22222222-2222-4222-8222-222222222222",
+  "processing_state":"ACCEPTED",
+  "settlement_state":"PENDING",
+  "mode":"LOCAL_DEMO"
+}
+```
+
+Delivery: PENDING/LEASED/DELIVERED/FAILED. Payment có thể chưa tồn tại (payment_id và processing_state null,
+settlement NOT_ELIGIBLE). UNKNOWN/PROCESSING vẫn chưa có kết quả cuối. ACCEPTED chỉ thực thi kho ngân hàng giả;
+BATCHED chưa settle, chỉ SETTLED_LOCAL xác nhận sổ local. FAILED delivery không phải REJECTED payment.
+Gateway đọc ownership/outbox trong snapshot, rồi HTTP tới switching để lấy trạng thái payment/settlement hiện tại,
+không đọc bảng switching trực tiếp. Không có transaction nguyên tử giữa hai lần đọc/HTTP.
+
+Gateway cấu hình `NAPAS_SWITCHING_URL` (mặc định http://127.0.0.1:8002).
+`GET /internal/payments/receipts/{UUID}` ở switching dùng X-Internal-Key bằng cặp
+gateway `NAPAS_INTERNAL_KEY` / switching `NAPAS_SWITCHING_GATEWAY_KEY`; đây là API backend, không proxy browser.
+Switching trả PaymentResult hoặc 404 nếu chưa có payment; thiếu/sai key 503/401.
+Gateway lỗi upstream trả 503 STATUS_UPSTREAM_UNAVAILABLE, không suy lỗi mạng thành chưa thanh toán.
+Signed profile tắt trả 503 SIGNED_STATUS_DISABLED; JSON sai 422 INVALID_STATUS_REQUEST; quá lớn 413;
+signature/identity/freshness sai 401 như profile; storage lỗi 503.
+
+Chưa có callback/pacs.002 hoặc tự động cập nhật UI ngân hàng từ endpoint này; caller chủ động tra cứu.
+Unit tests kiểm tra domain/path, ownership và processing/settlement; integration automatic/response-loss
+kiểm tra trạng thái qua HTTP trước clearing và sau settlement. [Bàn giao](api-ban-giao-tu-dong.md).

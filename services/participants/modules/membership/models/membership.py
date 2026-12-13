@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import JSON, Boolean, CheckConstraint, ForeignKey, String, Text, UniqueConstraint, true
+from sqlalchemy import JSON, CheckConstraint, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from services.participants.common.base_model import BaseModel
@@ -41,9 +41,6 @@ class Participant(BaseModel):
     public_key: Mapped[str | None] = mapped_column(Text)
     key_envelope: Mapped[str | None] = mapped_column(Text)
     key_claimed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
-    key_registered_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
-    key_registration_public_key: Mapped[str | None] = mapped_column(Text)
-    key_registration_required: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     password_hash: Mapped[str | None] = mapped_column(Text)
     login_failures: Mapped[int] = mapped_column(default=0, server_default="0")
     locked_until: Mapped[datetime | None] = mapped_column(UTCDateTime())
@@ -55,8 +52,6 @@ class MemberSession(BaseModel):
     participant_id: Mapped[UUID] = mapped_column(ForeignKey("participants.id"), index=True)
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime())
-    key_challenge: Mapped[str | None] = mapped_column(String(512))
-    key_challenge_expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
 
 
 class ParticipantStatusEvent(BaseModel):

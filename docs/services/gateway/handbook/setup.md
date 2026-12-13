@@ -1,5 +1,20 @@
 # Setup và kiểm tra project
 
+## Xác thực mặc định và tương thích demo legacy
+
+`NAPAS_LOCAL_SIGNED_INGRESS=true` mặc định: để nhận message cần member ACTIVE/public key hiện hành,
+signer Ed25519 đúng phía ngân hàng, `NAPAS_PARTICIPANTS_URL`/`NAPAS_PARTICIPANTS_KEY` phía gateway.
+Đặt `NAPAS_INTERNAL_KEY` để readiness và API receipt có cấu hình đầy đủ; không ghi key thật vào source.
+401 là thiếu/sai identity/signature/freshness, 503 là thiếu cấu hình hoặc dependency chưa dùng được;
+readiness trả 503 khi thiếu bảng/key/participants. Health vẫn chỉ liveness.
+Xem [luồng 1](../../../handbook/luong-1-xac-thuc-thanh-vien.md) và
+[profile ký](modules/ingress/profile-local-ed25519.md) cho chính xác bytes được ký.
+
+**Ảnh hưởng tương thích:** unsigned caller trước đây nhận RECEIVED sẽ bị từ chối ở entrypoint mặc định.
+Fixture legacy phải đặt rõ `NAPAS_LOCAL_SIGNED_INGRESS=false`: chỉ demo UNSIGNED không an toàn,
+loopback và dữ liệu giả, không dùng như bank authentication. Cấu hình false đã có trong `.env` cũ vẫn là opt-out rõ ràng;
+kiểm tra lại `.env` khi chuyển sang luồng xác thực, không coi đổi default là tự bảo vệ cấu hình cũ.
+
 **Trạng thái:** đã triển khai uv workspace với member `services/gateway`, FastAPI, Uvicorn, lxml, Ruff, EditorConfig, Pydantic Settings; Alembic toàn cục đặt tại `database/`.
 **Ngày cập nhật:** 10/12/2026.
 

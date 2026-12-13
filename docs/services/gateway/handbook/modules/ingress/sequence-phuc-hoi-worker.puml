@@ -1,0 +1,66 @@
+@startuml
+title Phục hồi sau bank commit hoặc mất ack — tiền giả local
+hide footbox
+autonumber
+skinparam shadowing false
+skinparam maxMessageSize 85
+participant "Worker A / payment service" as A
+participant "Gateway handoff HTTP" as G
+database "DB trung tâm\noutbox / payment (khác chủ sở hữu module)" as D
+participant "Bank demo HTTP" as B
+database "Kho tiền giả\nSQLite riêng" as K
+participant "Worker B / payment service\ntiến trình khởi động lại" as N
+
+A -> G: Claim bằng key nội bộ
+G -> D: BEGIN IMMEDIATE; lease token A; COMMIT
+G --> A: Receipt + token A
+A -> D: BEGIN IMMEDIATE; lưu payment PROCESSING; COMMIT ý định
+A -> B: POST /internal/switch/executions\nkey + cùng payment ID
+B -> K: BEGIN IMMEDIATE; kiểm tra lệnh/hold/idempotency
+B -> K: Debit/credit + bằng chứng execution cùng COMMIT
+alt Response mất sau bank commit
+  B --x A: Timeout / kết nối mất; không có bằng chứng ở caller
+  A -> D: Nếu còn chạy: COMMIT UNKNOWN; không bỏ hold tùy tiện
+  opt A còn sống và gửi được kết quả retry
+    A -> G: Result RETRY + cùng ID
+    G -> D: COMMIT PENDING/backoff; giữ IDs
+    G --> A: 200
+  end
+else Bank trả ACCEPTED; payment đã lưu bằng chứng
+  B --> A: ACCEPTED + reference
+  A -> D: COMMIT ACCEPTED
+  A -> G: Result DELIVERED + token A
+  alt Ack response mất sau gateway commit
+    G -> D: COMMIT DELIVERED
+    G --x A: Response mất; không có claim mới cho job đã DELIVERED
+  else A crash trước khi ack tới gateway
+    A -> A: Tiến trình dừng; outbox vẫn LEASED
+  end
+end
+
+== Worker khác chạy sau backoff hoặc lease hết hạn ==
+N -> G: Claim bằng key nội bộ
+alt Job đã DELIVERED
+  G --> N: null / việc khác; không gửi lại lệnh này
+else Job còn PENDING/LEASED hết hạn và còn lượt
+  G -> D: Lease token mới; COMMIT
+  G --> N: Cùng receipt ID, token mới
+  N -> D: Đọc payment đã có theo receipt ID
+  alt Payment đã ACCEPTED/REJECTED
+    N -> N: Dùng bằng chứng đã lưu; không gọi bank
+  else PROCESSING/UNKNOWN
+    N -> B: Gửi lại cùng payment ID và instruction đã lưu
+    B -> K: BEGIN IMMEDIATE; tìm execution cùng fingerprint
+    K --> B: Kết quả cũ; không debit/credit lần hai
+    B -> K: COMMIT không ghi tiền thêm
+    B --> N: Bằng chứng có thẩm quyền trong kho giả
+    N -> D: COMMIT bằng chứng payment
+  end
+  N -> G: Result DELIVERED + token mới
+  G -> D: COMMIT nếu token còn đúng
+  G --> N: 200; processing vẫn tách settlement
+  A -> G: Ack trễ bằng token A (nếu A quay lại)
+  G --> A: 409 fencing, không ghi đè claim mới
+end
+note over D,K: Không có transaction nguyên tử xuyên HTTP.\nKhông khẳng định exactly-once transport; bank demo chống trùng tác động tiền.\nHết 8 lượt giữ FAILED để vận hành requeue cùng IDs sau đối soát.
+@enduml

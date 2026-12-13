@@ -11,19 +11,38 @@ cấu hình/migration nằm tại `database/` cùng cấp `services/`, đã có 
 Service participants sở hữu hồ sơ đăng ký, phê duyệt/từ chối, thành viên và lịch sử trạng thái; revision `a10d00000003` nối head `.02`.
 Đọc `docs/services/participants/handbook/README.md` và setup/API/dữ liệu liên quan khi sửa service này.
 API nghiệp vụ participants chỉ dành cho quản trị, xác thực `X-Admin-Key` với `NAPAS_PARTICIPANTS_ADMIN_KEY`; thiếu cấu hình phải từ chối.
-Lookup status-only `/internal/v1/participants/{code}/status` dùng `X-Gateway-Key` riêng với `NAPAS_PARTICIPANTS_GATEWAY_LOOKUP_KEY`,
-không mở quyền quản trị; xem `docs/services/participants/handbook/modules/membership/api-tra-cuu-noi-bo.md`.
 Ngoại lệ đã triển khai: `/v1/member/login|me|logout|private-key` dùng phiên HttpOnly riêng, kiểm tra Origin cho mutation;
 `PUT /v1/member/credentials/{code}` vẫn chỉ dành cho quản trị. Xem tài liệu `api-cong-thanh-vien.md` trong module membership.
-API thành viên dùng phiên riêng; head `.06` thêm proof sở hữu khóa một lần và gate kích hoạt. Frontend không thuộc bản phát hành KMS này.
+Frontend Next.js tại `frontend/`, ngang `services/`; không đưa admin key/secret vào frontend. Migration head `.05` thêm phiên/hash/bản mã khóa chờ giao.
 Escrow dev có OpenBao Transit; đọc `docs/services/participants/handbook/kms-local.md` trước khi vận hành.
 Không có OpenBao/AES mặc định từ chối duyệt; admin PEM cần opt-in riêng, không fallback khi KMS lỗi.
 Token/CA chỉ ở directory private ngoài source, app mount read-only và đọc token mỗi thao tác; không reset volume hoặc restore DB cũ để chữa claim.
-Phê duyệt tạo thành viên `INACTIVE`; quản trị kích hoạt sau proof Ed25519 bằng challenge theo phiên, trừ ngoại lệ dữ liệu ACTIVE/SUSPENDED cũ ở `.06`.
-Chưa kiểm tra HSM. Gateway tra cứu trạng thái qua HTTP nội bộ/credential riêng,
-chỉ ghi receipt khi mã debtor/creditor Othr/Id của mọi giao dịch ACTIVE và debtor bằng claim header; chưa xác thực danh tính/chữ ký.
+Phê duyệt tạo thành viên `INACTIVE`; kích hoạt thủ công, chưa kiểm tra HSM và chưa kết nối gateway. Không mô tả hai phần này như đã triển khai.
 Không import trực tiếp package của service khác. Chỉ thêm member khi có code thực sự cần dùng.
+Switching local tại `services/switching`, cổng 8002; payments/bù trừ/sổ giả qua HTTP, operator session riêng.
+Đọc `docs/services/switching/handbook/README.md` và `docs/handbook/backend-frontend-integration.md` khi sửa.
+Schema `.06` thêm payments/ledger, `.07` thêm operator; chỉ SQLite local, không tuyên bố RTGS/finality.
+Revision `.08` thêm auth/nonce profile LOCAL_ED25519_V1 ở gateway; mặc định bắt buộc ký, giữ RECEIVED/PENDING,
+switching có require_signed_ingress để từ chối receipt legacy. Xem tài liệu profile ingress trước khi sửa signer.
+Head `.09` thêm outbox receipt ký, worker switching opt-in riêng tại `worker.py`, lease/retry/FAILED/requeue và status có chữ ký.
+Đọc `docs/services/gateway/handbook/modules/ingress/api-ban-giao-tu-dong.md` trước khi sửa delivery/recovery; FAILED không phải REJECTED.
 Phân tích module theo nghiệp vụ trước khi quyết định cách chia service và công nghệ.
+
+## Thứ tự hoàn thiện nghiệp vụ
+
+Thực hiện và báo cáo theo thứ tự người dùng đã chốt:
+
+1. Luồng xác thực thành viên tại gateway.
+2. Luồng switching.
+3. Luồng bù trừ.
+4. Luồng quyết toán.
+
+Mỗi luồng có thể đi qua nhiều service; không chia tiến độ theo công nghệ hoặc coi mỗi service là một nghiệp vụ hoàn chỉnh.
+Hoàn thiện và rà soát luồng đang làm trước khi chuyển sang luồng tiếp theo. Giữ code đã có của các luồng sau để rà lần lượt;
+không coi code hoặc tổng số test chung là bằng chứng cả bốn luồng đã hoàn thành.
+Code, kiểm thử hành vi thành công/lỗi, frontend nếu nghiệp vụ cần, tài liệu và sequence diagram là các điều kiện hoàn thành
+của từng luồng. Báo cáo rõ phạm vi, bằng chứng và giới hạn nghiệp vụ trước khi đánh dấu hoàn thành.
+Phân biệt đăng nhập cổng thành viên, xác thực ngân hàng gửi tại gateway và phiên operator; không thay thế các quyền này cho nhau.
 
 ## Đọc tài liệu trước khi sửa
 
@@ -46,8 +65,10 @@ Phân tích module theo nghiệp vụ trước khi quyết định cách chia se
   Dependency migration thuộc nhóm `database` ở root; URL lấy qua `database/settings.py` từ `NAPAS_DATABASE_URL` hoặc `database/.env`.
   Không import cấu hình/HTTP app của service vào Alembic; đăng ký ORM tại `database/metadata.py`.
   Các module nối một chuỗi `down_revision` và một head chung cho database toàn cục; không tạo baseline độc lập theo service/module.
-- Gateway là cửa vào kết nối ngân hàng; đã có health và route ingress validation; đã lưu hồ sơ tiếp nhận; chưa xác thực nguồn gửi, chuyển tiếp message hoặc xử lý thanh toán.
-  Quản lý lệnh/chuyển mạch chưa triển khai; không đưa bảng switching vào gateway.
+- Gateway là cửa vào kết nối ngân hàng; mặc định xác thực ký local trước khi ghi hồ sơ tiếp nhận; không sở hữu nghiệp vụ payment.
+  Chuyển mạch thuộc service riêng; không đưa bảng switching vào gateway.
+  Cập nhật luồng 1: gateway mặc định local_signed_ingress=true, kiểm tra ACTIVE/current key qua HTTP và signature;
+  false chỉ demo legacy UNSIGNED không an toàn phải opt-out rõ ràng. Quyền được đánh giá tại lookup, không atomic với đổi member/key trước commit.
 - Khi phát sinh nhu cầu: `common/` cho thành phần dùng chung, `core/` cho cấu hình/hạ tầng,
   `modules/<ten_module>/` cho từng nghiệp vụ. Hiện có `core/` cho settings, `modules/health/` và `modules/ingress/`; đã có `common/` cho các base, formatter và exception dùng chung.
 - Base ORM/audit/repository của gateway nằm tại `services/gateway/common/`; giữ vị trí các file người dùng đã chuẩn bị.
@@ -68,7 +89,7 @@ Phân tích module theo nghiệp vụ trước khi quyết định cách chia se
 - Không tự thêm framework, database hoặc hạ tầng chỉ vì repository tham khảo đã dùng.
 - Đã chốt ISO 20022 làm chuẩn thông điệp thanh toán nhận tại ingress, phiên bản đầu tiên là `pacs.008.001.08` (FIToFICustomerCreditTransferV08).
   Ingress dùng `POST /v1/gateway/message`, XML trực tiếp và header theo clone; validation và ghi hồ sơ; trả HTTP 201/`RECEIVED`, verification `PENDING` sau commit.
-  Đã có profile mã participant hẹp; nội dung được ký và xử lý khóa chưa chốt; xem `docs/services/gateway/handbook/modules/ingress/README.md`.
+  Profile kết nối, nội dung được ký và xử lý ID/khóa chưa chốt; xem `docs/services/gateway/handbook/modules/ingress/README.md`.
   Chỉ hỗ trợ V08 khi triển khai ban đầu; không tự đổi namespace hoặc tự nhận nhiều phiên bản khi chưa có yêu cầu.
   Không coi JSON envelope hoặc XML placeholder của clone là đặc tả ISO 20022 đã hợp lệ.
 
@@ -77,6 +98,12 @@ Phân tích module theo nghiệp vụ trước khi quyết định cách chia se
 - Thêm module: tạo `docs/services/<ten_service>/handbook/modules/<ten_module>/README.md`, cập nhật mục lục và tài liệu dữ liệu khi có lưu trữ.
 - Thêm hoặc sửa luồng API: tạo/cập nhật file riêng cho luồng đó trong thư mục tài liệu module.
   Dùng [mẫu tài liệu API](docs/services/gateway/handbook/templates/api-flow.md), mô tả đầu vào/đầu ra, luồng xử lý, lỗi và ranh giới transaction.
+- API, service hoặc luồng quan trọng bắt buộc có **biểu đồ tuần tự (sequence diagram) PlantUML** trong docs liên quan.
+  Áp dụng cho xác thực/phân quyền, khóa, thanh toán, thay đổi dữ liệu nghiệp vụ, tương tác liên service và xử lý nền/retry.
+  Biểu đồ phải khớp code: thể hiện bên gọi, service/DB, thứ tự gọi và phản hồi, commit/rollback cùng nhánh lỗi/timeout/retry quan trọng.
+  Lưu mã nguồn PlantUML có thể chỉnh sửa trong khối `plantuml` của Markdown hoặc file `.puml` được liên kết từ trang docs;
+  không chỉ lưu ảnh. Cập nhật biểu đồ trong cùng thay đổi code, phân biệt rõ luồng đã triển khai với dự kiến.
+  Xem chi tiết tại [quy ước tài liệu](docs/handbook/quy-uoc-code.md#biểu-đồ-tuần-tự-cho-luồng-quan-trọng).
 - Setup hoặc đổi công cụ/hạ tầng: cập nhật hướng dẫn setup, cấu hình, lệnh chạy và cách kiểm tra.
 - Thay đổi dữ liệu: cập nhật tài liệu dữ liệu của module, migration và ảnh hưởng tới dữ liệu hiện có.
 - Đổi kiến trúc, quy ước hoặc hành vi chung: cập nhật trang handbook tương ứng và liên kết liên quan.

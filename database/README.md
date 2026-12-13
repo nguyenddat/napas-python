@@ -2,11 +2,13 @@
 
 Alembic và cấu hình kết nối database dùng chung nằm tại đây, độc lập với các service.
 Baseline `a10d00000001` giữ nguyên; `.02` tạo bảng `ingress_receipts`, `.03` thêm ba bảng hồ sơ/thành viên,
-`.04` thêm public key; `.05` thêm phiên đăng nhập, hash mật khẩu và bản mã chờ giao; head `.06` thêm proof sở hữu khóa và challenge theo phiên.
-Giữ trạng thái cũ; ACTIVE/SUSPENDED có sẵn được miễn gate rõ ràng, không đánh dấu proven. Chưa chọn DBMS production.
+`.04` thêm public key; `.05` thêm phiên đăng nhập, hash mật khẩu và bản mã chờ giao;
+`.06` thêm switching/clearing/ledger local, `.07` thêm operator, `.08` thêm bằng chứng/nonce ký ingress local,
+head `.09` thêm outbox receipt ký và backfill chỉ hồ sơ có authorization local.
+Giữ dữ liệu cũ, không backfill receipt thành đã xác thực. Chưa chọn DBMS production.
 Cấu hình/engine DB là package workspace `napas-database`, khai báo tại `pyproject.toml` gốc.
 Base model/audit/repository của gateway nằm tại `services/gateway/common/`.
-Participants có base riêng tại `services/participants/common/`; registry dùng danh sách metadata của cả hai service.
+Participants và switching có base riêng trong service; registry dùng danh sách metadata của ba service.
 Xem [dữ liệu thành viên](../docs/services/participants/handbook/modules/membership/du-lieu.md).
 
 ```text
@@ -23,9 +25,7 @@ database/
         ├── a10d00000001_baseline.py
         ├── gateway/ingress/a10d00000002_create_ingress_receipts.py
         ├── participants/membership/a10d00000003_create_membership.py
-        ├── participants/membership/a10d00000004_add_participant_public_key.py
-        ├── participants/membership/a10d00000005_member_portal.py
-        └── participants/membership/a10d00000006_key_registration.py
+        └── participants/membership/a10d00000004_add_participant_public_key.py
 ```
 
 Revision mới đặt tại `migrations/versions/<service>/<module>/` khi có thay đổi schema thực sự.

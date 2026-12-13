@@ -4,6 +4,14 @@
 Đây là ngân hàng giả lập gửi lệnh tới gateway; **không phải** service `participants` quản lý thành viên tại trung tâm.
 Chỉ dùng tài khoản và tiền giả. Không kết nối ngân hàng thật.
 
+**Cập nhật 13/12/2026:** có adapter thực thi tiền giả qua switching, sau bước nhận gateway.
+Xem [setup switching](../docs/services/switching/handbook/setup.md) và [hợp đồng API](../docs/handbook/backend-frontend-integration.md).
+`BANK_DEMO_SWITCH_KEY` tối thiểu 32 ký tự, chỉ nằm server; `/internal/switch/executions`
+chống trùng bền vững, khớp lệnh gốc và ghi nợ/ghi có trong cùng transaction kho giả.
+`payment_status` bổ sung ACCEPTED/REJECTED; `status` cũ vẫn mô tả gateway.
+ACCEPTED trừ sổ gửi/cộng sổ nhận và bỏ hold; REJECTED chỉ bỏ hold, không đổi sổ.
+Lệnh chưa có execution vẫn giữ tiền. Không tự giải phóng UNKNOWN vì timeout.
+
 ## Chạy demo
 
 Từ gốc repository, Python 3.12:
@@ -40,12 +48,11 @@ uv run --locked --directory services/gateway python main.py
 
 Chạy demo ở terminal khác. Cấu hình mặc định gọi gateway tại `http://127.0.0.1:8000`.
 Không có API giả thay cho gateway; gateway chưa chạy thì lệnh được ghi `UNKNOWN` và giữ tiền.
-Phải chạy participants, cấu hình URL/credential lookup riêng phía gateway, đăng ký BANK_A/BANK_B ở trung tâm,
-xác minh sở hữu khóa qua phiên thành viên rồi yêu cầu quản trị kích hoạt.
-Demo không tự đăng ký/kích hoạt khi seed. Xem [setup gateway](../docs/services/gateway/handbook/setup.md)
-và [API thành viên quản trị](../docs/services/participants/handbook/modules/membership/api-quan-ly-thanh-vien.md).
-Cả sender/receiver phải ACTIVE; 422 từ profile/lookup làm REJECTED/giải phóng giữ chỗ,
-503 do participants không sẵn sàng làm UNKNOWN/tiếp tục giữ tiền. Chữ ký vẫn chưa được kiểm tra.
+Gateway mặc định bắt buộc chữ ký local và tra cứu ACTIVE/current key ở participants.
+BANK_A/BANK_B là mã demo, không tự đăng ký/kích hoạt: phải onboarding thành viên, nhận khóa và cấu hình signer phía server.
+Caller unsigned cũ sẽ nhận lỗi xác thực/cấu hình và giữ UNKNOWN; không được hiển thị đã chuyển thành công.
+Chỉ với fixture/kiểm tra ingress legacy trên loopback, dữ liệu giả, mới đặt rõ `NAPAS_LOCAL_SIGNED_INGRESS=false`
+ở gateway. Đây là **demo UNSIGNED không an toàn**, không phải xác thực ngân hàng và không dùng dữ liệu thật.
 
 Có thể sao chép `.env.example` thành `.env` trong `src_demo/`. Biến môi trường ưu tiên hơn tệp này.
 
@@ -66,8 +73,8 @@ Demo không đọc `NAPAS_DATABASE_URL`, không import code gateway/participants
 Danh bạ demo chỉ cung cấp ngân hàng, số tài khoản và tên người nhận, không lộ số dư hoặc thông tin đăng nhập của họ.
 Không hỗ trợ chuyển nội bộ ngân hàng trong phiên bản này. Lịch sử chỉ gồm tối đa 100 lệnh gần nhất của người đăng nhập.
 
-**Số dư khả dụng = số dư sổ − tổng tiền đang giữ chỗ.** Demo không trừ sổ và không ghi có ở ngân hàng nhận,
-vì gateway hiện chưa xử lý chuyển tiền. Người nhận giữ nguyên số dư khi ngân hàng gửi nhận HTTP 201.
+**Số dư khả dụng = số dư sổ − tổng tiền đang giữ chỗ.** Khi chỉ gửi gateway, demo chưa trừ sổ/ghi có;
+người nhận giữ nguyên số dư khi ngân hàng gửi nhận HTTP 201. Chỉ execution qua switching mới có tác động sổ giả.
 
 | Trạng thái lệnh demo | Ý nghĩa | Tiền giữ chỗ |
 | --- | --- | --- |
@@ -122,8 +129,10 @@ Lỗi: 401 sai/chưa đăng nhập; 403 sai CSRF/Origin; 404 tài khoản gửi 
 409 thiếu tiền hoặc request_id khác nội dung; 422 dữ liệu sai; 503 kho demo lỗi. Không trả exception SQL/gateway thô.
 
 Chưa có MFA, rate limit đăng nhập, IAM, TLS termination, khóa ký giao dịch hoặc mã hóa DB. Tài khoản demo được công khai và chỉ chạy local.
-Browser không giữ private key hoặc khóa quản trị; phiên bản này chưa dùng các khóa đó, không tạo chữ ký giả.
-Khi gateway yêu cầu xác thực thành viên/chữ ký, cần đăng ký thành viên và bổ sung signer/cấu hình chứng thư phía backend.
+Browser không giữ private key hoặc khóa quản trị. Signer Ed25519 local opt-in dùng `BANK_DEMO_SIGNING_KEY_FILES`
+(JSON map bank → file PEM phía server), đọc lại mỗi lần, lỗi cấu hình giữ UNKNOWN và không gửi unsigned.
+Xem [profile LOCAL_ED25519_V1](../docs/services/gateway/handbook/modules/ingress/profile-local-ed25519.md)
+để bật gateway/secured switching và lấy khóa từ quy trình thành viên; không giả giao thức ngân hàng thật.
 Không dùng ứng dụng này như core banking hoặc mở trực tiếp ra Internet. SQLite một kho trên một máy; không dùng để benchmark hệ thống ngân hàng phân tán.
 
 ## Kiểm thử và bằng chứng
@@ -140,11 +149,9 @@ uv run --locked python -m compileall -q database services src_demo
 tiền/đầu vào, retry/conflict, cạnh tranh cùng lệnh và tranh chấp số dư, giữ tiền khi crash/unknown và seed lặp.
 Kiểm thử HTTP gateway client có mock cho timeout/5xx/sai response; không coi chúng là tích hợp thật.
 
-`tests/integration_local.py` chạy HTTP thật với ba tiến trình bank demo, gateway và participants:
-seed/migrate **chỉ hai DB tạm**, tạo hai participant bằng admin key giả riêng, không dùng OpenBao.
-Kiểm tra kích hoạt trước proof bị từ chối, ký challenge bằng phiên thành viên, từ chối proof lặp rồi kích hoạt hai bên.
-XML qua XSD/profile thật, DB gateway có đúng một receipt sau retry, trạng thái `RECEIVED/PENDING`, giữ tiền đúng;
-receiver SUSPENDED làm REJECTED/giải phóng giữ chỗ; dừng participants rồi gateway kiểm tra UNKNOWN/giữ tiền, không thêm receipt.
+`tests/integration_local.py` đã chạy HTTP thật với hai tiến trình bank demo và gateway hiện có:
+seed/migrate **chỉ hai DB tạm**, XML qua XSD thật, DB gateway có đúng một receipt sau retry,
+trạng thái `RECEIVED/PENDING`, giữ tiền đúng; sau đó dừng gateway kiểm tra `UNKNOWN`.
 Script tự dọn tiến trình/kho tạm; `--serve` giữ UI sau kiểm tra để xem bằng browser, Ctrl+C để dọn.
 Đã xem UI bằng Orca browser: đăng nhập, số dư/giữ chỗ, lịch sử tiếp nhận, tạo lệnh khi gateway mất kết nối và cập nhật đúng số dư.
-Chưa kiểm tra ngân hàng thật, HSM, danh tính/chữ ký giao dịch, thanh toán, quyết toán hoặc triển khai nhiều máy.
+Chưa kiểm tra ngân hàng thật, HSM, xác minh thành viên, thanh toán, quyết toán hoặc triển khai nhiều máy.

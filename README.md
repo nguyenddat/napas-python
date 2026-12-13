@@ -15,9 +15,8 @@ uv run --locked --directory services/gateway python main.py
 ```
 
 Lệnh chạy mở HTTP server FastAPI/Uvicorn tại `http://127.0.0.1:8000`, có `GET /health`, `GET /ready` và `POST /v1/gateway/message` cho validation XML/header.
-Xem [luồng ingress](docs/services/gateway/handbook/modules/ingress/api-nhan-message.md); đã lưu hồ sơ tiếp nhận sau validation; chưa xác thực nguồn gửi, chuyển tiếp hoặc xử lý thanh toán. Chạy migration trước khi gọi ingress để tạo bảng hồ sơ; xem [database](database/README.md).
-Ingress yêu cầu participants sẵn sàng, URL/credential lookup riêng và mã sender/receiver trong mọi giao dịch đều ACTIVE.
-Xem [cấu hình gateway](docs/services/gateway/handbook/setup.md); trạng thái ACTIVE của mã tự khai chưa xác thực người gửi.
+Xem [luồng 1 xác thực tại gateway](docs/handbook/luong-1-xac-thuc-thanh-vien.md): mặc định cần chữ ký local và sender ACTIVE/current key;
+thiếu/sai xác thực từ chối, RECEIVED/PENDING vẫn chỉ là tiếp nhận. Chạy migration trên DB local mới trước khi gọi ingress; xem [database](database/README.md).
 Chỉ tạo thư mục và package khi bắt đầu viết code thực sự cần dùng, không setup trước các module rỗng.
 
 Cấu hình chung nằm tại `services/gateway/core/settings.py`, sử dụng `pydantic-settings` và `python-dotenv`.
@@ -25,7 +24,10 @@ Có thể sao chép `services/gateway/.env.example` thành `services/gateway/.en
 
 Alembic toàn cục nằm trong `database/`, giữ một chuỗi migration cho cả gateway và participants; revision được tổ chức theo service/module.
 Xem [dữ liệu và migration](docs/handbook/du-lieu-va-migration.md).
-Chuyển mạch, xác thực chữ ký và xử lý thanh toán chưa triển khai.
+Đã có [switching local](docs/services/switching/handbook/README.md): xử lý thanh toán giả, bù trừ và sổ quyết toán có nguồn,
+chạy cổng 8002. [Handoff frontend](docs/handbook/backend-frontend-integration.md) mô tả phiên operator riêng và API.
+Có [profile ký ingress local mặc định](docs/services/gateway/handbook/modules/ingress/profile-local-ed25519.md),
+chưa có đặc tả xác thực ngân hàng thật hoặc quyết toán RTGS; gateway RECEIVED/PENDING vẫn chỉ là tiếp nhận.
 
 ## Cấu trúc
 
@@ -54,7 +56,7 @@ Xem [Mục lục tài liệu](docs/README.md), [Handbook](docs/handbook/README.m
 
 Khi thêm API, module hoặc setup, cập nhật handbook liên quan trong cùng thay đổi; ghi rõ trạng thái đã triển khai hoặc dự kiến.
 
-[API thành viên](docs/services/participants/handbook/modules/membership/api-cong-thanh-vien.md) dùng phiên đăng nhập riêng và bàn giao khóa một lần qua participants.
+[Cổng thành viên Next.js](frontend/README.md) nằm ngang cấp `services/`, dùng phiên đăng nhập riêng và bàn giao khóa một lần qua participants.
 Escrow dev có [OpenBao Transit local](docs/services/participants/handbook/kms-local.md), giữ nguyên API tải khóa một lần; thiếu KMS/AES mặc định từ chối duyệt.
 
 ```powershell

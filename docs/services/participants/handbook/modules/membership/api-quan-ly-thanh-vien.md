@@ -4,6 +4,15 @@
 **Tác nhân:** quản trị viên hệ thống, tiếp nhận hồ sơ thay mặt ngân hàng.
 **Module sở hữu:** `membership`, service `participants`.
 
+## Biểu đồ tuần tự — tiền đề của xác thực tại gateway
+
+[Nguồn PlantUML](sequence-quan-ly-thanh-vien.puml) · [SVG](sequence-quan-ly-thanh-vien.svg).
+
+![Tiếp nhận, phê duyệt, escrow và quản lý trạng thái](sequence-quan-ly-thanh-vien.svg)
+
+Biểu đồ mô tả code hiện có; phê duyệt tạo INACTIVE, không tự xác thực ngân hàng tại gateway.
+Đọc [luồng nghiệp vụ 1](../../../../../handbook/luong-1-xac-thuc-thanh-vien.md) để nối tiền đề với chữ ký ngân hàng gửi.
+
 ## Endpoint và quyền gọi
 
 Tất cả endpoint bên dưới yêu cầu `X-Admin-Key` qua kết nối tin cậy. Không có API đăng ký công khai hoặc quyền ngân hàng tự duyệt hồ sơ.
@@ -72,8 +81,6 @@ Hồ sơ đã duyệt/từ chối không được xử lý lần hai. Có thể 
 Response thành viên gồm `id`, `application_id`, `code`, `legal_name`, `registration_number`, `status`, `created_at`, `updated_at`, `public_key`.
 `public_key` là chuỗi PEM SubjectPublicKeyInfo chứa Ed25519; thành viên cũ chưa được cấp khóa có giá trị null.
 Response duyệt 201 có `private_key`: `null` khi bật escrow; chỉ trả PEM PKCS#8 khi không có OpenBao/AES và opt-in `ALLOW_ADMIN_KEY_EXPORT=true`.
-Nhánh PEM không tạo claim marker hoặc proof: admin bàn giao khóa riêng, thành viên vẫn phải đăng nhập và ký challenge riêng trước ACTIVE.
-Khi không còn escrow và opt-in vẫn bật, API proof hỗ trợ xác nhận khóa nhận từ admin mà không cần portal claim.
 Header vẫn là `Cache-Control: no-store`; caller phải chấp nhận nullable. Xem [hợp đồng và giao khóa](api-cong-thanh-vien.md).
 Response giữ các trường thành viên ở cấp gốc để tương thích bên gọi hiện có. Không có lựa chọn thuật toán ở request.
 Nộp hồ sơ, từ chối, tra cứu và đổi trạng thái không sinh khóa; duyệt lại hoặc trùng mã/số đăng ký không sinh lại khóa.
@@ -84,10 +91,7 @@ Thuật toán và định dạng theo [tài liệu Ed25519 của cryptography](h
 
 ## 3. Quản lý trạng thái
 
-Body ví dụ: `{"status":"ACTIVE","reason":"Đã kiểm tra điều kiện kết nối và bằng chứng sở hữu khóa."}`.
-Từ revision `.06`, ACTIVE yêu cầu proof một lần cho đúng public key hiện tại, trừ ngoại lệ ACTIVE/SUSPENDED có sẵn tại migration.
-Chưa proof trả 409, không đổi trạng thái hoặc thêm lịch sử. Conditional UPDATE kiểm tra gate cùng điều kiện trạng thái.
-Xem [luồng ký challenge](api-cong-thanh-vien.md#đăng-ký-sở-hữu-khóa-ed25519) và [chính sách dữ liệu cũ](du-lieu.md#đăng-ký-sở-hữu-khóa-và-dữ-liệu-cũ).
+Body ví dụ: `{"status":"ACTIVE","reason":"Đã kiểm tra điều kiện kết nối thủ công."}`.
 Lý do có cùng giới hạn như quyết định duyệt.
 
 | Trạng thái hiện tại | Được chuyển tới |
@@ -102,8 +106,7 @@ Pipeline: (1) kiểm tra thành viên và chuyển trạng thái; (2) update có
 Đặt lại cùng trạng thái hoặc mở lại thành viên đã chấm dứt trả 409, không ghi lịch sử mới.
 
 **Giới hạn:** điều kiện khóa, kiểm thử kết nối trước kích hoạt do quản trị viên xác nhận thủ công.
-API chưa tự kiểm tra HSM/chứng thư. Gateway hiện tra cứu mã hai ngân hàng qua
-[API nội bộ](api-tra-cuu-noi-bo.md); chỉ khi mọi mã tự khai ACTIVE mới ghi receipt, chưa xác thực chữ ký.
+API chưa tự kiểm tra HSM/chứng thư; việc chuyển `ACTIVE` hiện chưa khiến gateway chấp nhận hoặc từ chối thông điệp.
 
 ## Transaction, lỗi và gửi lại
 

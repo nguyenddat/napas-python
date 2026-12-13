@@ -32,19 +32,20 @@ Hai endpoint không trả cấu hình kết nối, secret hoặc thông tin giao
 {"ready": true, "timestamp": "2026-12-10T00:00:00+00:00"}
 ```
 
-Hiện readiness chỉ xác nhận ứng dụng đã khởi động và phục vụ HTTP.
-Ingress đã phụ thuộc database để ghi hồ sơ, nhưng probe này chưa kiểm tra DB hoặc bảng `ingress_receipts`.
+**Cập nhật 13/12/2026:** readiness kiểm tra đọc bảng `ingress_receipts`;
+khi bật profile ký local còn kiểm tra bảng proof/nonce và HTTP participants có key hợp lệ.
+Lỗi DB, thiếu key hoặc upstream unavailable trả HTTP 503 `{"ready":false}`, không lộ exception/URL/key.
 Kết quả không xác nhận khả năng tiếp nhận hoặc thực hiện một lệnh chuyển tiền.
 
 ## Luồng xử lý
 
 1. Uvicorn nhận kết nối và chuyển request tới FastAPI.
 2. Router health xử lý đường dẫn, tạo timestamp UTC tại thời điểm gọi.
-3. Trả JSON theo endpoint; không gọi hệ thống ngoài.
+3. Readiness kiểm tra DB và dependency signed profile nếu bật, rồi trả JSON; health không gọi hệ thống ngoài.
 
 ## Transaction và tính nhất quán
 
-Không đọc/ghi database, không tạo transaction, không phát thông điệp.
+Health không đọc DB. Readiness đọc schema, không ghi dữ liệu hoặc phát thông điệp.
 Các request độc lập; không lưu kết quả kiểm tra vào bảng hoặc bộ nhớ đệm.
 
 ## Các trường hợp lỗi
@@ -60,8 +61,7 @@ Các request độc lập; không lưu kết quả kiểm tra vào bảng hoặc
 
 Chỉ có router; chưa cần lớp service hoặc repository vì không có nghiệp vụ hoặc lưu trữ.
 Liveness không phụ thuộc dịch vụ ngoài để tránh khởi động lại gateway khi hệ thống khác gặp lỗi.
-Readiness cơ bản hiện vẫn chỉ kiểm tra tiến trình, chưa kiểm tra DB dù ingress đã cần DB để lưu hồ sơ.
-Chưa dùng probe này làm tín hiệu sẵn sàng nghiệp vụ; bổ sung DB probe có timeout trước khi triển khai health monitoring nghiệp vụ.
+Readiness có kiểm tra schema/dependency local; không chứng minh điều kiện thanh khoản, signer ngân hàng hoặc kết nối rail thật.
 
 ## Chưa quyết định
 
@@ -73,6 +73,6 @@ Cổng giám sát riêng, giới hạn mạng truy cập health và probe orches
 hai probe trả 200/JSON, `service` nhận cấu hình, timestamp là UTC, POST trả 405,
 đường dẫn không tồn tại trả 404 và OpenAPI có cả hai endpoint.
 Đã xác nhận cổng cấu hình không hợp lệ làm khởi động thất bại.
-Chưa kiểm tra deployment production hoặc kết nối ngân hàng/broker thật. Probe chưa kiểm tra DB;
+Chưa kiểm tra deployment production hoặc kết nối ngân hàng/broker thật. Probe đã có kiểm tra DB;
 việc ghi hồ sơ ingress được kiểm chứng riêng trong [luồng ingress](../ingress/api-nhan-message.md).
 Xem [setup](../../setup.md) và [mục lục module](README.md).

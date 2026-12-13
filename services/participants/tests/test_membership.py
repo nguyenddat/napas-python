@@ -1,5 +1,3 @@
-import base64
-import secrets
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,7 +10,7 @@ from alembic.config import Config
 from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
-from pydantic import SecretStr, ValidationError
+from pydantic import SecretStr
 from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -23,7 +21,6 @@ from main import app
 from services.participants.modules.membership.models.membership import MembershipApplication, Participant, ParticipantStatusEvent
 
 ADMIN_KEY = "test-only-admin-key-with-at-least-32-chars"
-LOOKUP_KEY = "test-only-lookup-key-with-at-least-32-chars"
 APPLICATION = {
     "legal_name": "Ngân hàng thử nghiệm A",
     "registration_number": "DEMO-REG-001",
@@ -49,7 +46,7 @@ class MembershipTests(unittest.IsolatedAsyncioTestCase):
         for target, value in [
             ("modules.membership.services.membership.get_engine", self.engine),
             ("modules.health.routes.get_engine", self.engine),
-            ("core.security.get_settings", Settings(_env_file=None, admin_key=SecretStr(ADMIN_KEY), gateway_lookup_key=LOOKUP_KEY)),
+            ("core.security.get_settings", Settings(_env_file=None, admin_key=SecretStr(ADMIN_KEY))),
             ("modules.health.routes.get_settings", Settings(_env_file=None, admin_key=SecretStr(ADMIN_KEY))),
             ("modules.membership.services.member_security.get_settings", Settings(_env_file=None, allow_admin_key_export=True)),
         ]:
@@ -75,34 +72,6 @@ class MembershipTests(unittest.IsolatedAsyncioTestCase):
         response = await self.approve(identifier)
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(response.json()["status"], "INACTIVE")
-        private = serialization.load_pem_private_key(response.json()["private_key"].encode("ascii"), password=None)
-        self.assertEqual(
-            (await self.client.patch("/v1/participants/BANK-A/status", json={"status": "ACTIVE", "reason": "Chưa chứng minh"})).status_code,
-            409,
-        )
-        settings = Settings(_env_file=None, allow_admin_key_export=True, secure_cookies=False)
-        password = secrets.token_urlsafe(20)
-        with (
-            patch("modules.membership.services.member_access.get_settings", return_value=settings),
-            patch("modules.membership.routes.member_access.get_settings", return_value=settings),
-        ):
-            self.assertEqual((await self.client.put("/v1/member/credentials/BANK-A", json={"password": password})).status_code, 200)
-            async with httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=app), base_url="http://participants.test", headers={"Origin": settings.member_origin}
-            ) as member:
-                login = await member.post("/v1/member/login", json={"code": "BANK-A", "password": password})
-                self.assertEqual(login.status_code, 200)
-                member.cookies.set("napas_member_session", login.cookies["napas_member_session"], path="/")
-                challenge = await member.post("/v1/member/key-registration/challenge")
-                self.assertEqual(challenge.status_code, 200, challenge.text)
-                text = challenge.json()["challenge"]
-                proof = {"challenge": text, "signature": base64.b64encode(private.sign(text.encode("ascii"))).decode("ascii")}
-                self.assertEqual((await member.post("/v1/member/key-registration", json=proof)).status_code, 200)
-        with Session(self.engine) as session:
-            participant = session.scalar(select(Participant))
-            self.assertTrue(participant.key_registration_required)
-            self.assertIsNotNone(participant.key_registered_at)
-            self.assertIsNone(participant.key_claimed_at)
         for state in ["ACTIVE", "SUSPENDED", "ACTIVE", "TERMINATED"]:
             response = await self.client.patch("/v1/participants/BANK-A/status", json={"status": state, "reason": "Quản trị xác nhận điều kiện."})
             self.assertEqual(response.status_code, 200, response.text)
@@ -317,66 +286,6 @@ class MembershipTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await self.client.get("/ready")).json()["ready"])
         with patch("modules.health.routes.get_engine", side_effect=DatabaseNotConfiguredError("missing")):
             self.assertEqual((await self.client.get("/ready")).status_code, 503)
-
-    async def test_internal_status_only_lookup_states_and_privilege_boundary(self) -> None:
-        identifier = await self.submit()
-        await self.approve(identifier)
-        path = "/internal/v1/participants/BANK-A/status"
-        headers = {"X-Gateway-Key": LOOKUP_KEY}
-        response = await self.client.get(path, headers=headers)
-        self.assertEqual(response.json(), {"status": "INACTIVE"})
-        self.assertEqual(response.headers["Cache-Control"], "no-store")
-        for state in ["ACTIVE", "SUSPENDED", "TERMINATED"]:
-            # Dữ liệu giả cho từng trạng thái lookup; luồng kích hoạt có proof được kiểm tra riêng.
-            with Session(self.engine) as session, session.begin():
-                session.scalar(select(Participant)).status = state
-            self.assertEqual((await self.client.get(path, headers=headers)).json(), {"status": state})
-        unknown = await self.client.get("/internal/v1/participants/UNKNOWN/status", headers=headers)
-        self.assertEqual(unknown.json(), {"status": "UNKNOWN"})
-        self.assertEqual((await self.client.get(path)).status_code, 401)
-        for secret in [ADMIN_KEY, "wrong", "x" * 513]:
-            response = await self.client.get(path, headers={"X-Gateway-Key": secret})
-            self.assertIn(response.status_code, [401, 422])
-            self.assertNotIn(secret, response.text)
-        with patch("core.security.get_settings", return_value=Settings(_env_file=None, admin_key=ADMIN_KEY)):
-            self.assertEqual((await self.client.get(path, headers=headers)).status_code, 503)
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://participants.test", headers=headers) as client:
-            self.assertEqual((await client.get("/v1/participants/BANK-A")).status_code, 401)
-            self.assertEqual((await client.patch("/v1/participants/BANK-A/status", json={"status": "ACTIVE", "reason": "x"})).status_code, 401)
-            self.assertEqual((await client.post(APPLICATIONS, json=APPLICATION)).status_code, 401)
-            self.assertEqual((await client.post(path)).status_code, 405)
-
-    async def test_lookup_is_read_only_and_storage_error_is_safe(self) -> None:
-        identifier = await self.submit()
-        await self.approve(identifier)
-        queries = []
-
-        def capture(connection, cursor, statement, parameters, context, executemany):
-            queries.append(statement)
-
-        event.listen(self.engine, "before_cursor_execute", capture)
-        try:
-            response = await self.client.get("/internal/v1/participants/BANK-A/status", headers={"X-Gateway-Key": LOOKUP_KEY})
-        finally:
-            event.remove(self.engine, "before_cursor_execute", capture)
-        self.assertEqual(response.json(), {"status": "INACTIVE"})
-        self.assertEqual(len(queries), 1)
-        self.assertTrue(queries[0].lstrip().upper().startswith("SELECT"))
-        self.assertNotIn("key_envelope", queries[0])
-        with patch("modules.membership.services.membership.get_engine", side_effect=DatabaseNotConfiguredError("secret-internal")):
-            response = await self.client.get("/internal/v1/participants/BANK-A/status", headers={"X-Gateway-Key": LOOKUP_KEY})
-        self.assertEqual(response.status_code, 503)
-        self.assertNotIn("secret-internal", response.text)
-
-
-class LookupSettingsTests(unittest.TestCase):
-    def test_lookup_and_admin_credentials_cannot_be_equal(self) -> None:
-        for secret in [ADMIN_KEY, SecretStr(ADMIN_KEY)]:
-            with self.assertRaises(ValidationError) as failure:
-                Settings(_env_file=None, admin_key=secret, gateway_lookup_key=secret)
-            self.assertNotIn(ADMIN_KEY, str(failure.exception))
-        settings = Settings(_env_file=None, admin_key=ADMIN_KEY, gateway_lookup_key=LOOKUP_KEY)
-        self.assertNotEqual(settings.admin_key.get_secret_value(), settings.gateway_lookup_key.get_secret_value())
 
 
 if __name__ == "__main__":

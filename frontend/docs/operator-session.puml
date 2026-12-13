@@ -1,0 +1,77 @@
+@startuml
+title Phiên vận hành · Cổng /operator
+hide footbox
+autonumber
+skinparam sequenceMessageAlign center
+actor "Nhân viên vận hành" as U
+participant "Trình duyệt" as B
+participant "Next.js" as N
+participant "Switching" as S
+database "DB trung tâm" as D
+note over B,N
+  Với mọi yêu cầu /api/operator/...
+  Chỉ chuyển napas_operator_session, bỏ cookie thành viên và X-Admin-Key.
+  Phản hồi no-store. Lỗi kết nối hoặc quá 15 giây trả 502.
+end note
+group Kiểm tra trước khi chuyển tiếp
+  B -> N: GET hoặc POST /api/operator/{path}
+  N -> N: Kiểm tra method và đường dẫn cho phép\nKiểm tra Origin trước cookie với POST
+  note over N
+    Bước 2 cho phép GET me, payments, payments/{id}
+    và POST login, logout, payments, payments/{id}/reconcile.
+    Không chuyển tiếp đường dẫn nội bộ của worker.
+  end note
+  alt Đường dẫn không được phép cho method
+    N --> B: 404
+  else POST sai OPERATOR_ORIGIN hoặc cross-site
+    N --> B: 403
+  else Thiếu cookie trừ login và logout
+    N --> B: 401
+  else Body quá 4096 ký tự
+    N --> B: 413
+  else Hợp lệ
+    N -> N: Gắn Origin cấu hình, chỉ chuyển limit và offset\ncho GET nghiệp vụ
+  end
+end
+group Đăng nhập khi chưa có phiên
+  U -> B: Nhập tài khoản vận hành
+  B -> N: POST /api/operator/login\n{username, password}
+  N -> S: POST /v1/operator/login và Origin
+  S -> S: Kiểm tra lại Origin, cấu hình local và tài khoản
+  S -> D: Khóa bộ đếm đăng nhập
+  S -> S: So khớp scrypt và kiểm tra khóa tạm
+  alt Sai hoặc bị khóa
+    S -> D: COMMIT bộ đếm nếu áp dụng\nSai 5 lần thì khóa 15 phút
+    S --> N: 401
+    N --> B: 401, không cấp phiên
+  else Hợp lệ
+    S -> D: Thu hồi phiên cũ, lưu digest và phiên bản tài khoản\nĐặt lại bộ đếm, COMMIT
+    S --> N: 200 authenticated=true, LOCAL_OPERATOR\nSet-Cookie napas_operator_session
+    N --> B: HttpOnly, SameSite=Strict, Path=/, 3600 giây
+  end
+end
+group Khi mở trang có cookie
+  B -> N: GET /api/operator/me
+  N -> S: GET /v1/operator/me và cookie
+  S -> D: Tra digest, phiên bản và hạn phiên
+  D --> S: Phiên hoặc không có kết quả
+  S --> N: 200 hồ sơ phiên hoặc 401
+  N --> B: Mở bảng vận hành hoặc đăng nhập
+end
+opt Phiên hợp lệ, ví dụ đọc lệnh
+  B -> N: GET /api/operator/payments/{id}
+  N -> S: GET /v1/payments/{id} và cookie
+  S -> D: Xác thực phiên trước khi đọc lệnh
+  note over S: POST nghiệp vụ còn kiểm tra lại Origin.
+  S --> N: 200 Payment, 401 hoặc 404
+  N --> B: Trạng thái HTTP và JSON
+end
+opt Đăng xuất
+  U -> B: Đăng xuất
+  B -> N: POST /api/operator/logout
+  N -> S: POST /v1/operator/logout, Origin và cookie nếu có
+  S -> D: Sau kiểm tra Origin, thu hồi theo digest, COMMIT
+  S --> N: 200 authenticated=false, xóa cookie
+  N --> B: Xóa cookie kể cả khi phiên hết hạn
+end
+@enduml

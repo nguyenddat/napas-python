@@ -1,0 +1,57 @@
+# Coverage PlantUML — 13/12/2026
+
+Phạm vi được sửa theo chỉ đạo mới: **chỉ luồng nghiệp vụ 1 — xác thực ngân hàng tại gateway**,
+gồm các tiền đề đăng ký/khóa và phân biệt portal session. Luồng 2–4 chưa được duyệt trong lượt này.
+Nguồn `.puml` là canonical, SVG chỉ bản xem nhanh; không upload source lên public renderer.
+
+## Đã đối chiếu code, kiểm tra cú pháp và render local
+
+| Phần luồng 1 | Source và preview cạnh API docs | Trang giải thích | Code đối chiếu |
+| --- | --- | --- | --- |
+| Onboarding/approval/key escrow/status | [PUML](../services/participants/handbook/modules/membership/sequence-quan-ly-thanh-vien.puml), [SVG](../services/participants/handbook/modules/membership/sequence-quan-ly-thanh-vien.svg) | [API quản lý](../services/participants/handbook/modules/membership/api-quan-ly-thanh-vien.md) | participants membership service/routes, member_security, repository |
+| Member credentials/login/me/logout | [PUML](../services/participants/handbook/modules/membership/sequence-phien-thanh-vien.puml), [SVG](../services/participants/handbook/modules/membership/sequence-phien-thanh-vien.svg) | [API portal](../services/participants/handbook/modules/membership/api-cong-thanh-vien.md) | member_access routes/services/repository; exact Origin và token digest |
+| Claim key một lần | [PUML](../services/participants/handbook/modules/membership/sequence-ban-giao-khoa.puml), [SVG](../services/participants/handbook/modules/membership/sequence-ban-giao-khoa.svg) | [API portal dùng chung](../services/participants/handbook/modules/membership/api-cong-thanh-vien.md) | claim_key, conditional UPDATE, decrypt_key, transaction commit trước PEM response |
+| Gateway authenticate/replay/idempotency/atomic receipt | [PUML](../services/gateway/handbook/modules/ingress/sequence-ingress-local.puml), [SVG](../services/gateway/handbook/modules/ingress/sequence-ingress-local.svg) | [Profile](../services/gateway/handbook/modules/ingress/profile-local-ed25519.md), [API ingress](../services/gateway/handbook/modules/ingress/api-nhan-message.md) | messages route, local_auth.authenticate/validate_profile, receipts.create_receipt, receipt repository |
+
+Diagrams có caller/lifeline/HTTP response, lỗi quan trọng, commit/rollback và giới hạn;
+receipt/outbox commit là ranh giới cuối luồng 1, không vẽ worker thực thi như một phần response gateway.
+Phần frontend không copy: [member session](../../frontend/docs/member-session.puml),
+[key delivery](../../frontend/docs/member-key.puml), liên kết [README frontend](../../frontend/README.md).
+Frontend SVG đã được worker frontend kiểm tra riêng.
+
+## Công cụ và lệnh
+
+Host không có Java/PlantUML CLI; có Docker. Chỉ pull image công cụ, không mount source lúc pull.
+Đã dùng PlantUML **1.2026.10**, image digest:
+`plantuml/plantuml@sha256:2cf2f097652701319e29b9e6a809e68d4ddb06fbeeb696705c097da8fa6d0507`.
+Render tắt mạng, không có public renderer hoặc dependency ứng dụng mới.
+
+Từ root PowerShell, thay danh sách cuối bằng bốn source trong bảng (đường dẫn dưới mount `/work`):
+
+```powershell
+docker run --rm --network none --mount type=bind,source=D:/Code/RIPT/NAPAS/napas-python/docs,target=/work --workdir /work plantuml/plantuml@sha256:2cf2f097652701319e29b9e6a809e68d4ddb06fbeeb696705c097da8fa6d0507 -charset UTF-8 -checkonly -failfast2 /work/services/participants/handbook/modules/membership/sequence-quan-ly-thanh-vien.puml /work/services/participants/handbook/modules/membership/sequence-phien-thanh-vien.puml /work/services/participants/handbook/modules/membership/sequence-ban-giao-khoa.puml /work/services/gateway/handbook/modules/ingress/sequence-ingress-local.puml
+```
+
+Dùng cùng command, đổi `-checkonly` thành `-tsvg -nometadata` để render SVG cạnh source.
+Cả hai lệnh exit0, không PlantUML syntax error; SVG XML được parse riêng và kiểm tra label tiếng Việt.
+Đã xem PNG preview local của ingress và claim key; bản preview tạm không thay thế source/SVG canonical.
+Các image/source đều không có secret hoặc dữ liệu thật.
+
+Kiểm tra cuối: bốn SVG parse XML hợp lệ, không có trang lỗi PlantUML và mới hơn source;
+ingress 999×1939, claim key 1475×1443, member session 1128×1998, membership 1232×2357 px.
+Ruff check đạt, 182 tệp Python đúng format, compileall database/services/src_demo đạt,
+git diff check đạt; 131 Python/Markdown backend dirty/untracked đọc UTF-8 nghiêm ngặt, không link nội bộ hỏng.
+Không rerun các business flow 2–4. Code fix default luồng 1 và bằng chứng 21+2 test/HTTP riêng được ghi tại checklist.
+
+## Đang giữ nhưng chưa nghiệm thu / chưa mở rộng
+
+Các nháp đã viết trước khi chỉ đạo thu hẹp được giữ nguyên, **không liên kết như luồng đã được nghiệm thu, không render trong lượt này**:
+
+- `services/switching/handbook/modules/operator/sequence-phien-operator.puml` dưới docs.
+- `services/switching/handbook/modules/payments/sequence-thanh-toan.puml` dưới docs.
+- `services/gateway/handbook/modules/ingress/sequence-outbox-worker.puml` dưới docs.
+- `services/gateway/handbook/modules/ingress/sequence-phuc-hoi-worker.puml` dưới docs.
+
+Clearing/funding/settlement/reconciliation/signed-status diagrams chưa mở rộng sau gate mới.
+Health probes đơn giản không vẽ riêng; biểu đồ không thay kiểm thử runtime hoặc quyết định nghiệp vụ.
+Xem [checklist 4 luồng](2026-12-13-business-flow-checklist.md) về bằng chứng mới, default fix, compatibility và gap local/production.

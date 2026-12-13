@@ -1,0 +1,111 @@
+# Checklist nghiệp vụ theo thứ tự — 13/12/2026
+
+Đánh giá **từng luồng nghiệp vụ**, không thay bằng checklist service/công nghệ hay tổng số test lịch sử.
+Luồng 1 đã được coordinator rà bằng chứng và chốt trong phạm vi local ngày 13/12/2026.
+Luồng 2 được mở để đánh giá riêng; luồng 3–4 tiếp tục chờ, không suy hoàn tất từ code/test lịch sử.
+
+| Thứ tự | Luồng nghiệp vụ | Trạng thái đánh giá hiện tại |
+| --- | --- | --- |
+| 1 | Xác thực ngân hàng/thành viên tại gateway | **Đạt phạm vi local**, gồm default fail-closed, HTTP riêng và sơ đồ; giới hạn lookup-time/khóa ở dưới |
+| 2 | Chuyển mạch/xử lý lệnh | **Đang đánh giá riêng** sau gate luồng 1; không suy hoàn tất từ receipt hoặc test lịch sử |
+| 3 | Bù trừ | **Chờ đánh giá riêng** sau luồng 2 |
+| 4 | Quyết toán | **Chờ đánh giá riêng** sau luồng 3; không suy từ ACCEPTED hoặc bù trừ |
+
+## Luồng 1 — ranh giới và điều kiện nghiệm thu local
+
+Ngân hàng gửi dùng backend signer với private key tương ứng public key hiện hành của participant ACTIVE.
+Member portal cookie chỉ dùng portal/nhận khóa; operator cookie/admin key không xác thực ngân hàng với gateway.
+Gateway kết thúc ở receipt RECEIVED/PENDING và proof local, không xác nhận đã xử lý tiền.
+Xem [mô tả nghiệp vụ duy nhất](../handbook/luong-1-xac-thuc-thanh-vien.md),
+[profile bytes ký](../services/gateway/handbook/modules/ingress/profile-local-ed25519.md).
+
+| Tiêu chí luồng 1 | Code/bằng chứng đối chiếu | Kết quả |
+| --- | --- | --- |
+| Đăng ký/phê duyệt, public key và private key tương ứng | participants membership/member_access/member_security; runtime thật escrow AES và member claim, không admin PEM export | Đạt local; approval là INACTIVE |
+| Quyền gửi tại gateway khác portal/operator login | gateway local_auth; runtime gửi portal cookie nhưng không signature vẫn401 | Đạt |
+| Entry point bình thường không nhận unsigned | Settings.local_signed_ingress=true; env example true; HTTP default test không ghi DB khi thiếu signature/config | Đạt; false chỉ opt-out legacy UNSIGNED rõ ràng, không an toàn |
+| ACTIVE và current key lấy từ nguồn có quyền | HTTP participants có key backend, không nhận key từ caller; không cache | Đạt tại thời điểm lookup |
+| Domain/method/path/sender/body được ràng buộc | LOCAL_ED25519_V1, POST, /v1/gateway/message, sender, decimal ms, nonce, hash nguyên XML; signature Ed25519/base64 chuẩn | Đạt local, không phải profile NAPAS thật |
+| Timestamp/nonce/replay/idempotency | ±300 giây; sender+nonce bind timestamp/hash; sender+MsgId bind nguyên bytes; retry trả cùng receipt | Đạt; 5-thread test chỉ một receipt |
+| Inactive/suspended/terminated/invalid signature/key/upstream | Runtime riêng luồng 1, lỗi401/503/409 như bảng dưới | Đạt với phân biệt identity/signature và cấu hình/upstream |
+| Auth boundary trước dữ liệu bền vững | Validate/auth/profile trước DB write; BEGIN IMMEDIATE commit receipt/auth/nonce/handoff cùng nhau | Đạt; test commit lỗi rollback cả bốn bảng |
+| Default readiness | Có key nội bộ/participants, bảng và dependency; thiếu cấu hình trả503, không coi health là auth readiness | Đạt local |
+| Frontend cần cho tiền đề | frontend README và member-session/member-key PUML+SVG | Đã được frontend worker kiểm tra; không coi portal sample-signing là fresh gateway runtime |
+| Docs/diagram editable | Bốn backend PUML+SVG, API links, guide nghiệp vụ và report sequence | Đã đối chiếu code, syntax/render offline |
+| Giới hạn/khả năng chưa có | Lookup-to-commit race, lifecycle rotation/revocation/PKI, legacy opt-out | Ghi rõ bên dưới; không khẳng định đã triển khai |
+
+## Code/default/caller thay đổi trong luồng này
+
+- `services/gateway/core/settings.py`: default ký true; `.env.example` ký true và ghi rõ false là UNSIGNED legacy không an toàn.
+- `services/gateway/tests/test_local_auth.py`: thêm HTTP default fail-closed, missing-config503/no-storage và readiness503.
+- `services/gateway/tests/test_ingress.py`: legacy validation tests chọn false rõ ràng, không phụ thuộc default cũ.
+- `src_demo/tests/integration_local.py` và nhánh non-signed của `services/switching/tests/integration_local.py`:
+  fixture giả chủ động chọn false; **không chạy các business flow switching/clearing/settlement trong lượt này**.
+- Setup/caller docs gateway và demo cập nhật tương thích: caller unsigned cũ cần signer/ACTIVE/key hoặc opt-out demo có chủ ý.
+- Không đổi schema, dependency ứng dụng, dữ liệu/khóa thật, code xử lý luồng 2–4; không commit/push.
+
+## Lệnh và bằng chứng mới, riêng luồng 1
+
+21 test gateway/common/legacy-validation/auth và 2 test demo client/signer đạt.
+Lệnh thực tế dùng `uv` từ gốc, `UV_CACHE_DIR` chọn cache local vì máy có cấu hình cache cũ ở ổ không còn tồn tại:
+
+```powershell
+$env:UV_CACHE_DIR = "$env:LOCALAPPDATA/uv/cache"
+uv run --locked --directory services/gateway python -c "import sys,unittest; sys.path.insert(0,'tests'); import test_common,test_ingress; from test_local_auth import LocalIngressTests; names=['test_signature_exact_bytes_identity_freshness_and_profile','test_durable_nonce_and_message_idempotency_conflicts_and_concurrency','test_commit_failure_rolls_back_receipt_nonce_and_authorization','test_readiness_checks_schema_and_signed_participants_dependency','test_default_entrypoint_fails_closed_without_signature_or_auth_configuration']; suite=unittest.TestSuite([unittest.defaultTestLoader.loadTestsFromModule(test_common),unittest.defaultTestLoader.loadTestsFromModule(test_ingress),unittest.TestSuite(LocalIngressTests(name) for name in names)]); result=unittest.TextTestRunner(verbosity=2).run(suite); sys.exit(not result.wasSuccessful())"
+uv run --locked --directory src_demo python -c "import sys,unittest; sys.path.insert(0,'tests'); from test_demo import DemoTests; from test_switching import ExecutionTests; suite=unittest.TestSuite([DemoTests('test_gateway_http_contract_timeout_error_and_xml_escaping'),ExecutionTests('test_configured_signer_failure_does_not_send_unsigned')]); result=unittest.TextTestRunner(verbosity=2).run(suite); sys.exit(not result.wasSuccessful())"
+```
+
+Runtime harness tạm nằm ngoài source tại `C:/Users/dinhd/AppData/Local/Temp/napas-stage1-auth-check.py`;
+đã chạy sau khi đổi default, **không đặt NAPAS_LOCAL_SIGNED_INGRESS**, không đọc `.env` service đang dùng:
+
+```powershell
+.venv/Scripts/python.exe C:/Users/dinhd/AppData/Local/Temp/napas-stage1-auth-check.py
+```
+
+Hai HTTP process thật (participants, gateway), DB SQLite mới tạm dùng global migration head hiện có,
+credential/key ngẫu nhiên, AES escrow tạm; không có OpenBao thật hoặc worker.
+Kết quả runtime được giữ ở report này, không chứa credential, private key hoặc cookie:
+
+| Ca runtime | Kết quả thực tế |
+| --- | --- |
+| Onboarding/approval escrow/member login/claim một lần | 201 INACTIVE, private_key=null khi approval; claim200, PEM khớp public key; claim lần hai409 |
+| INACTIVE ký đúng key | 401 |
+| ACTIVE ký đúng | 201 RECEIVED/PENDING; exact retry và nonce mới cùng XML trả cùng receipt |
+| Đổi raw bytes nhưng giữ signature / wrong private key / missing hoặc invalid base64 signature | 401 |
+| Cookie portal thật nhưng không signature | 401 |
+| Timestamp -301s hoặc +301s | 401 |
+| Nonce cũ với timestamp khác / cùng MsgId nhưng bytes khác và ký lại đúng | 409 |
+| Registry public key NULL/malformed | 503; chỉ fault injection vào DB tạm |
+| Registry chuyển sang public key khác, request ký key cũ | 401; không gọi đây là workflow rotation đã triển khai |
+| SUSPENDED, khôi phục ACTIVE, rồi TERMINATED | 401, 201 cùng receipt, 401 |
+| Participants offline | 503 |
+| Kiểm tra cuối | Một receipt/auth/handoff; switch_payments=0; PENDING; process test đã dừng |
+
+Concurrency và commit rollback dùng 3 test có sẵn trong nhóm auth; runtime HTTP không fault-inject commit failure.
+Không dùng “93 test lịch sử” để nghiệm thu bốn luồng. Không chạy execution, worker, clearing hoặc settlement trong runtime luồng 1 này.
+
+## Frontend và sơ đồ
+
+Frontend worker đã bàn giao [README](../../frontend/README.md),
+[member-session.puml](../../frontend/docs/member-session.puml)/[SVG](../../frontend/docs/member-session.svg),
+[member-key.puml](../../frontend/docs/member-key.puml)/[SVG](../../frontend/docs/member-key.svg).
+Theo báo cáo frontend: offline PlantUML/SVG XML/UTF-8 và 26 README links đạt;
+không có fresh runtime gateway auth từ browser trong lượt frontend. Runtime gateway mới là harness hai service ở trên.
+Backend diagrams, vị trí API docs và command render có tại [coverage sequence](2026-12-13-sequence-diagrams.md).
+
+## Guarantee và gap cần giữ khi duyệt gate
+
+**Đủ cho hợp đồng local hiện tại:** đọc registry mới mỗi request/retry, ACTIVE và current key được đánh giá tại lookup;
+verify exact bytes; giữ fingerprint key làm bằng chứng; commit chỉ dữ liệu gateway nguyên tử.
+Coordinator đã chọn giữ hợp đồng lookup-time cho local, không thêm second GET hoặc protocol grant mới.
+Entry point mới default fail-closed, nhưng `.env` cũ ghi false vẫn là opt-out rõ ràng: phải kiểm tra lại khi triển khai.
+
+**Ngoài guarantee đã kiểm chứng:** trạng thái/key đổi sau GET nhưng trước commit có thể không ngăn request đang xử lý.
+Không hứa immediate revocation-at-commit, không có transaction xuyên participants/gateway.
+Nếu nghiệp vụ yêu cầu mốc thu hồi khác, cần quyết định authority/version/time hiệu lực riêng trước khi thiết kế tiếp.
+Current-key replacement test không phải key rotation/revocation lifecycle: chưa có key ID/version,
+quy trình đổi/thu hồi khóa, chứng thư/CRL/OCSP, mTLS/PKI governance hoặc HSM phần cứng.
+Mô hình local không phải chứng nhận NAPAS/production, chưa test tải lớn/DoS phân tán/TTL dọn nonce.
+
+**Kết luận gate:** coordinator đã đối chiếu bằng chứng và duyệt luồng 1 trong hợp đồng local lookup-time nêu trên.
+Luồng 2 được mở để đánh giá nghiệp vụ riêng; luồng 3–4 vẫn chờ theo bảng đầu trang, dù code từ lần trước đã tồn tại.

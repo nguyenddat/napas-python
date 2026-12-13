@@ -6,9 +6,11 @@ from fastapi import HTTPException
 from store import connect
 
 HELD = "'SUBMITTING','RECEIVED','UNKNOWN'"
+UNEXECUTED = "NOT EXISTS (SELECT 1 FROM switch_executions e WHERE e.message_id=t.message_id)"
 TRANSFER_QUERY = (
     "SELECT t.*, a.bank source_bank, a.number source_number, u.name sender_name, "
-    "d.bank destination_bank, d.number destination_number, r.name recipient_name FROM transfers t "
+    "d.bank destination_bank, d.number destination_number, r.name recipient_name, "
+    "(SELECT e.status FROM switch_executions e WHERE e.message_id=t.message_id) payment_status FROM transfers t "
     "JOIN accounts a ON a.id=t.account_id JOIN users u ON u.id=t.user_id "
     "JOIN accounts d ON d.id=t.destination_id JOIN users r ON r.id=d.user_id "
 )
@@ -18,7 +20,7 @@ def accounts(user_id: int) -> list[dict]:
     with connect() as connection:
         rows = connection.execute(
             "SELECT a.*, COALESCE((SELECT SUM(t.amount) FROM transfers t WHERE t.account_id=a.id "
-            f"AND t.status IN ({HELD})), 0) held FROM accounts a WHERE user_id=?",
+            f"AND t.status IN ({HELD}) AND {UNEXECUTED}), 0) held FROM accounts a WHERE user_id=?",
             (user_id,),
         ).fetchall()
         return [{**dict(row), "available": row["balance"] - row["held"]} for row in rows]
@@ -51,7 +53,8 @@ def create_transfer(user: dict, data: dict) -> dict:
         if destination is None:
             raise HTTPException(422, "Không tìm thấy tài khoản nhận trong danh bạ demo.")
         held = connection.execute(
-            f"SELECT COALESCE(SUM(amount),0) FROM transfers WHERE account_id=? AND status IN ({HELD})", (source["id"],)
+            f"SELECT COALESCE(SUM(t.amount),0) FROM transfers t WHERE t.account_id=? AND t.status IN ({HELD}) AND {UNEXECUTED}",
+            (source["id"],),
         ).fetchone()[0]
         if data["amount"] > source["balance"] - held:
             raise HTTPException(409, "Số dư khả dụng không đủ.")

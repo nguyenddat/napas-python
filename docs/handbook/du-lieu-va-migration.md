@@ -3,8 +3,11 @@
 **Trạng thái:** đã có Alembic tập trung tại `database/`, cấu hình kết nối riêng và baseline `a10d00000001`.
 Đã có ORM và migration bảng `ingress_receipts`; chưa chọn DBMS/driver production.
 Revision `a10d00000003` thêm `membership_applications`, `participants`, `participant_status_events` do service participants sở hữu.
-Revision `.05` thêm bản mã chờ giao, hash mật khẩu, khóa tạm và phiên đăng nhập thành viên.
-Head `a10d00000006` thêm proof sở hữu khóa, challenge theo phiên và ngoại lệ gate cho ACTIVE/SUSPENDED có sẵn, không tạo proof giả.
+Revision `a10d00000005` nối `.04`, thêm bản mã chờ giao, hash mật khẩu, khóa tạm và phiên đăng nhập thành viên.
+`.06` thêm [payment/bù trừ/sổ giả](../services/switching/handbook/modules/payments/du-lieu.md),
+`.07` thêm [phiên operator](../services/switching/handbook/modules/operator/api-phien.md), `.08` thêm
+[bằng chứng/nonce ingress ký local](../services/gateway/handbook/modules/ingress/profile-local-ed25519.md); một chuỗi toàn cục.
+Head `.09` thêm [outbox ký local](../services/gateway/handbook/modules/ingress/api-ban-giao-tu-dong.md), không backfill receipt legacy.
 Giữ public key và dữ liệu cũ, không backfill hoặc khôi phục khóa.
 Xem [dữ liệu thành viên](../services/participants/handbook/modules/membership/du-lieu.md).
 **Ngày cập nhật:** 12/12/2026.
@@ -29,9 +32,7 @@ database/
         ├── a10d00000001_baseline.py
         ├── gateway/ingress/a10d00000002_create_ingress_receipts.py
         ├── participants/membership/a10d00000003_create_membership.py
-        ├── participants/membership/a10d00000004_add_participant_public_key.py
-        ├── participants/membership/a10d00000005_member_portal.py
-        └── participants/membership/a10d00000006_key_registration.py
+        └── participants/membership/a10d00000004_add_participant_public_key.py
 ```
 
 Cấu trúc revision khi phát triển: `database/migrations/versions/<service>/<module>/<revision_id>_<mo_ta>.py`.
@@ -154,7 +155,7 @@ không để lại revision thử nghiệm trong repository hoặc chạy trên 
 Đã có 8 kiểm thử database: 6 kiểm thử migration và 2 kiểm thử chuẩn hóa URL.
 Bao phủ baseline/SQL offline, sinh revision nối chuỗi giữa service/module, upgrade/downgrade,
 giữ dữ liệu ingress qua migration thành viên, URL thiếu/trống và ưu tiên cấu hình môi trường so với `database/.env`.
-Hai bộ kiểm thử service có 16 kiểm thử gateway và 35 kiểm thử participants, dùng SQLite tạm đã chạy migration.
+Hai bộ kiểm thử service có 16 kiểm thử gateway và 13 kiểm thử participants, dùng SQLite tạm đã chạy migration.
 
 ```powershell
 uv run --locked --only-group database python -m unittest discover -s database/tests -v

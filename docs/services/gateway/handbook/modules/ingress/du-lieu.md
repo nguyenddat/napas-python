@@ -11,6 +11,11 @@ Một hồ sơ tương ứng một lần gọi ingress có header/XML qua valida
 Message có thể chứa nhiều giao dịch theo XSD V08; vẫn tạo một hồ sơ cho toàn message.
 Request sai định dạng không tạo hồ sơ ở bước này.
 
+**Cập nhật 13/12/2026:** các mô tả “mỗi lần gọi” và nhiều giao dịch áp dụng legacy.
+Profile ký local chỉ nhận một giao dịch, retry trả receipt cũ; revision `.08` thêm bằng chứng và nonce
+trong bảng riêng cùng transaction, không đổi PENDING hoặc dữ liệu cũ.
+Xem [dữ liệu và phục hồi profile ký](profile-local-ed25519.md), [tra cứu receipt](api-tra-cuu-receipt.md).
+
 ## Trường dữ liệu
 
 | Trường | Kiểu/giới hạn | Ý nghĩa |

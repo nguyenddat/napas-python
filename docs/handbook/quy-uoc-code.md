@@ -104,6 +104,24 @@ Tài liệu là một phần của thay đổi, cập nhật trước khi báo h
 Mỗi luồng API có tài liệu riêng, theo [mẫu API](../services/gateway/handbook/templates/api-flow.md). Một luồng có thể gồm nhiều endpoint liên quan.
 Tài liệu phải mô tả đầu vào/đầu ra, điều kiện gọi, các bước xử lý, transaction, lỗi và giới hạn; không chỉ liệt kê endpoint.
 
+### Biểu đồ tuần tự cho luồng quan trọng
+
+- API, service hoặc luồng quan trọng **bắt buộc có sequence diagram bằng PlantUML**, dạng lifeline và mũi tên gọi/phản hồi.
+  Áp dụng cho xác thực/phân quyền, sinh/giao khóa, tiếp nhận/chuyển mạch thanh toán, bù trừ/quyết toán,
+  thay đổi dữ liệu nghiệp vụ, tương tác liên service và xử lý nền có retry/phục hồi.
+- Đặt biểu đồ trong trang tài liệu API/luồng tương ứng; với tương tác tổng thể của service, đặt tại trang kiến trúc service.
+  Nhiều endpoint thuộc cùng một luồng có thể dùng chung biểu đồ; không cần vẽ riêng từng endpoint health đơn giản.
+- Giữ nguồn có thể chỉnh sửa bằng khối fenced code `plantuml` trong Markdown hoặc file `.puml` cạnh trang docs và liên kết tới nó.
+  Có thể kèm SVG/PNG để xem nhanh nếu nơi đọc không render PlantUML; ảnh không thay thế mã nguồn biểu đồ.
+- Thể hiện đúng tác nhân, service và DB thực tế, thứ tự request/response, xác thực, điểm commit/rollback và ranh giới transaction.
+  Dùng `alt`/`else`, `opt`, `loop` khi cần cho lỗi/timeout, chống trùng, retry và phục hồi; tách biểu đồ nếu luồng quá dài.
+  Phân biệt xử lý đồng bộ, worker chạy nền, trạng thái tiếp nhận, kết quả thanh toán và quyết toán.
+- Dùng tiếng Việt có dấu cho diễn giải, giữ nguyên method/path và tên trạng thái theo code; không đưa secret hoặc dữ liệu thật vào hình.
+  Luồng dự kiến phải ghi rõ **dự kiến**, không vẽ như chức năng đã chạy.
+- Khi thêm/sửa luồng quan trọng, cập nhật biểu đồ cùng code và docs; khi sửa luồng cũ chưa có biểu đồ, bổ sung cho luồng đó.
+  Trước khi bàn giao, đối chiếu với code và kiểm tra cú pháp bằng PlantUML hoặc trình xem hỗ trợ PlantUML;
+  báo rõ nếu chưa render/kiểm tra được. Biểu đồ không thay thế mô tả nghiệp vụ hoặc kiểm thử.
+
 Ghi rõ **đã triển khai**, **dự kiến** và **chưa quyết định**. Các tài liệu mô tả triển khai phải căn cứ vào code hiện tại;
 tài liệu mới hoặc thay đổi API ghi ngày cập nhật thực tế. Dùng liên kết tương đối và kiểm tra liên kết nội bộ trước khi hoàn thành.
 
@@ -114,7 +132,7 @@ Không cần tạo báo cáo riêng cho mỗi thay đổi code.
 
 1. Đọc tài liệu nghiệp vụ, kiến trúc, module và code liên quan.
 2. Thực hiện phần được yêu cầu, xác định rõ hành vi đã thay đổi.
-3. Cập nhật tài liệu phù hợp theo bảng trên, giữ đồng bộ code và handbook.
+3. Cập nhật tài liệu phù hợp theo bảng trên, gồm sequence diagram PlantUML cho luồng quan trọng, giữ đồng bộ code và handbook.
 4. Kiểm tra link, UTF-8, Ruff, biên dịch và hành vi theo phạm vi thay đổi.
 5. Nêu kết quả thực tế và giới hạn kiểm chứng khi bàn giao.
 

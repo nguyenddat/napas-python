@@ -15,8 +15,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints
 from security import hash_password, token_hash, verify_password
 from store import connect, seed
+from switching import router as switching_router
 
 app = FastAPI(title="Ngân hàng demo", docs_url=None, redoc_url=None, openapi_url=None)
+app.include_router(switching_router)
 app.mount("/static", StaticFiles(directory=DIRECTORY / "web"), name="static")
 COOKIE = "bank_demo_session"
 DUMMY_PASSWORD = hash_password("dummy-password-for-timing")

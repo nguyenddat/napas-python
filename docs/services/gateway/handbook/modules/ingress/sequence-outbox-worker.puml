@@ -1,0 +1,69 @@
+@startuml
+title Worker local: claim, fencing, retry và requeue
+hide footbox
+autonumber
+skinparam shadowing false
+skinparam maxMessageSize 85
+participant "Switching worker\ntiến trình riêng opt-in" as W
+participant "Gateway handoff HTTP" as G
+database "DB toàn cục\ningress_handoffs" as D
+participant "Switching payment service" as S
+actor "Vận hành backend có quyền" as O
+
+note over W,G: Poll nền độc lập với response ingress; không có broker.\nMọi mũi tên HTTP là request đồng bộ, không giữ DB transaction xuyên HTTP.
+loop Mỗi vòng tối đa một claim, chờ 1 giây sau vòng
+  W -> G: POST /v1/gateway/handoffs/claim + X-Internal-Key
+  G -> G: Xác thực key; 503 thiếu cấu hình / 401 sai key
+  G -> D: BEGIN IMMEDIATE; tìm PENDING đến hạn hoặc LEASED hết hạn
+  alt Không có việc
+    G -> D: COMMIT
+    G --> W: 200 null
+  else Đã hết 8 lượt claim
+    G -> D: FAILED + mã hết lượt; COMMIT
+    G --> W: 200 null; giữ receipt/payment để đối soát
+  else Còn lượt
+    G -> D: LEASED; attempts += 1; token mới; expiry +120 giây; COMMIT
+    G --> W: Receipt ID + lease token
+    W -> S: Tìm payment theo receipt; tạo mới hoặc reconcile cùng ID
+    ref over W,S: Xem sequence-thanh-toan.puml; commit ý định/bằng chứng,\nUNKNOWN không bỏ hold; không tạo lệnh khác khi retry
+    S --> W: ACCEPTED / REJECTED / UNKNOWN / PROCESSING hoặc lỗi
+    W -> G: POST .../{receipt_id}/result + key + lease token
+    G -> D: BEGIN IMMEDIATE; đọc job và kiểm tra fencing
+    alt Ack DELIVERED lặp cùng token/payment/bằng chứng đã ghi
+      G -> D: COMMIT không ghi thêm
+      G --> W: 200 kết quả cũ
+    else Token cũ / lease hết hạn / không còn LEASED
+      G -> D: ROLLBACK
+      G --> W: 409 HANDOFF_LEASE_LOST
+    else Payment ID khác ID đã ghi nhận
+      G -> D: ROLLBACK
+      G --> W: 409 HANDOFF_PAYMENT_CONFLICT
+    else Lease hợp lệ
+      alt Payment ACCEPTED / REJECTED có bằng chứng
+        G -> D: DELIVERED + payment ID / processing_state
+      else UNKNOWN / PROCESSING / lỗi tạm; còn lượt
+        G -> D: PENDING; available_at += min(2^attempts,300) giây
+      else Lỗi xử lý 400/404/422 hoặc hết lượt
+        G -> D: FAILED + last_error; giữ IDs đã biết
+      end
+      G -> D: COMMIT
+      G --> W: 200 delivery state
+    end
+  end
+end
+
+O -> G: GET /v1/gateway/handoffs/{receipt_id} + key
+G -> D: BEGIN đọc trạng thái; COMMIT
+G --> O: Delivery, attempts, lỗi và payment ID nếu có
+O -> O: Đối soát payment/adapter; sửa nguyên nhân
+O -> G: POST .../{receipt_id}/retry + key
+G -> D: BEGIN IMMEDIATE; chỉ cho FAILED
+alt Job không có / chưa FAILED
+  G -> D: ROLLBACK
+  G --> O: 404 / 409
+else Cho requeue
+  G -> D: PENDING, attempts=0, đến hạn ngay, bỏ token; COMMIT
+  G --> O: 200; giữ receipt/payment ID
+end
+note over W,D: Lỗi storage/commit rollback và trả 503; lỗi mạng/ack có thể xảy ra sau commit.\nFAILED delivery không phải payment REJECTED, không bỏ hold. DELIVERED không phải settlement.
+@enduml

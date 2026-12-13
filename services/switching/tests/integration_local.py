@@ -1,0 +1,465 @@
+import argparse
+import base64
+import hashlib
+import json
+import os
+import secrets
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from contextlib import ExitStack, closing
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from uuid import uuid4
+
+import httpx
+from cryptography.hazmat.primitives import serialization
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def wait_for_server(url: str, process: subprocess.Popen) -> None:
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError("Tiến trình HTTP kết thúc trước khi sẵn sàng; xem log tạm trong lúc kiểm tra.")
+        try:
+            if httpx.get(url, timeout=0.5, trust_env=False).status_code == 200:
+                return
+        except httpx.HTTPError:
+            pass
+        time.sleep(0.1)
+    raise RuntimeError("Quá thời gian chờ HTTP local.")
+
+
+def stop_server(process: subprocess.Popen) -> None:
+    if process.poll() is None:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True, timeout=10)
+        else:
+            process.terminate()
+    process.wait(timeout=10)
+
+
+def run(
+    *,
+    serve: bool = False,
+    signed: bool = False,
+    unknown: bool = False,
+    automatic: bool = False,
+    response_loss: bool = False,
+    switching_only: bool = False,
+) -> None:
+    assert not automatic or (signed and not unknown), "Automatic fixture cần signed và không giữ UNKNOWN cho frontend."
+    assert not response_loss or automatic, "Response-loss fixture cần automatic worker."
+    assert not switching_only or signed, "Stage2 fixture cần receipt ký; không mở legacy bypass."
+    with tempfile.TemporaryDirectory(prefix="napas-payment-http-") as temporary, ExitStack() as stack:
+        directory = Path(temporary)
+        private = directory / "private"
+        private.mkdir(mode=0o700)
+        if os.name == "nt":
+            identity = subprocess.run(["whoami"], check=True, capture_output=True, text=True).stdout.strip()
+            subprocess.run(
+                ["icacls", str(private), "/inheritance:r", "/grant:r", identity + ":(OI)(CI)F"], check=True, capture_output=True, timeout=10
+            )
+        listeners = [stack.enter_context(socket.socket()) for _ in range(4)]
+        for listener in listeners:
+            listener.bind(("127.0.0.1", 0))
+        gateway, participants, bank, switch = [f"http://127.0.0.1:{listener.getsockname()[1]}" for listener in listeners]
+        gateway_key, participants_key, bank_key, admin_key = [secrets.token_urlsafe(32) for _ in range(4)]
+        password = secrets.token_urlsafe(24)
+        salt = secrets.token_bytes(16)
+        password_hash = salt.hex() + ":" + hashlib.scrypt(password.encode(), salt=salt, n=32768, r=8, p=3, maxmem=64 * 1024 * 1024).hex()
+        # 1. Chỉ cấu hình kho tạm và khóa ngẫu nhiên; chặn mọi .env/KMS của môi trường đang dùng.
+        environment = {key: value for key, value in os.environ.items() if not key.startswith(("NAPAS_", "BANK_DEMO_"))}
+        environment.update(
+            {
+                "PYTHONIOENCODING": "utf-8",
+                "NAPAS_DATABASE_URL": f"sqlite:///{(directory / 'central.db').as_posix()}",
+                "NAPAS_HOST": "127.0.0.1",
+                "NAPAS_PORT": gateway.rsplit(":", 1)[1],
+                "NAPAS_INTERNAL_KEY": gateway_key,
+                "NAPAS_LOCAL_SIGNED_INGRESS": "false",
+                "NAPAS_SWITCHING_REQUIRE_SIGNED_INGRESS": "false",
+                "NAPAS_SWITCHING_URL": switch,
+                "NAPAS_PARTICIPANTS_HOST": "127.0.0.1",
+                "NAPAS_PARTICIPANTS_PORT": participants.rsplit(":", 1)[1],
+                "NAPAS_PARTICIPANTS_ADMIN_KEY": participants_key,
+                "NAPAS_PARTICIPANTS_KEY_DELIVERY_SECRET": base64.b64encode(secrets.token_bytes(32)).decode(),
+                "NAPAS_PARTICIPANTS_ALLOW_ADMIN_KEY_EXPORT": "false",
+                "BANK_DEMO_HOST": "127.0.0.1",
+                "BANK_DEMO_PORT": bank.rsplit(":", 1)[1],
+                "BANK_DEMO_DATABASE_PATH": str(directory / "bank.db"),
+                "BANK_DEMO_GATEWAY_URL": gateway,
+                "BANK_DEMO_SWITCH_KEY": bank_key,
+                "BANK_DEMO_SECURE_COOKIE": "false",
+                "NAPAS_SWITCHING_HOST": "127.0.0.1",
+                "NAPAS_SWITCHING_PORT": switch.rsplit(":", 1)[1],
+                "NAPAS_SWITCHING_LOCAL_DEMO_ENABLED": "true",
+                "NAPAS_SWITCHING_ADMIN_KEY": admin_key,
+                "NAPAS_SWITCHING_GATEWAY_URL": gateway,
+                "NAPAS_SWITCHING_GATEWAY_KEY": gateway_key,
+                "NAPAS_SWITCHING_PARTICIPANTS_URL": participants,
+                "NAPAS_SWITCHING_PARTICIPANTS_KEY": participants_key,
+                "NAPAS_SWITCHING_BANK_DEMO_URL": bank,
+                "NAPAS_SWITCHING_BANK_DEMO_KEY": bank_key,
+                "NAPAS_SWITCHING_OPERATOR_USERNAME": "isolated-operator",
+                "NAPAS_SWITCHING_OPERATOR_PASSWORD_HASH": password_hash,
+                "NAPAS_SWITCHING_OPERATOR_ORIGIN": "http://127.0.0.1:3000",
+                "NAPAS_SWITCHING_SECURE_COOKIES": "false",
+            }
+        )
+        if signed:
+            environment.pop("NAPAS_PARTICIPANTS_KEY_DELIVERY_SECRET")
+            environment.update(
+                {
+                    "NAPAS_LOCAL_SIGNED_INGRESS": "true",
+                    "NAPAS_PARTICIPANTS_URL": participants,
+                    "NAPAS_PARTICIPANTS_KEY": participants_key,
+                    "NAPAS_PARTICIPANTS_ALLOW_ADMIN_KEY_EXPORT": "true",
+                    "NAPAS_SWITCHING_REQUIRE_SIGNED_INGRESS": "true",
+                    "BANK_DEMO_SIGNING_KEY_FILES": json.dumps({code: str(private / (code + ".pem")) for code in ["BANK_A", "BANK_B"]}),
+                }
+            )
+        if automatic:
+            environment["NAPAS_SWITCHING_HANDOFF_WORKER_ENABLED"] = "true"
+        lost_response = threading.Event()
+        if response_loss:
+            # Proxy chỉ trong test: ngân hàng commit trước khi cố ý đóng response đầu tiên.
+            class ResponseLossHandler(BaseHTTPRequestHandler):
+                def log_message(self, *_):
+                    pass
+
+                def forward(self):
+                    if self.path not in {"/internal/switch/executions", "/internal/switch/ready"}:
+                        self.send_error(404)
+                        return
+                    size = int(self.headers.get("Content-Length", "0"))
+                    if not 0 <= size <= 4096:
+                        self.send_error(413)
+                        return
+                    response = httpx.request(
+                        self.command,
+                        bank + self.path,
+                        content=self.rfile.read(size),
+                        headers={"X-Switch-Key": self.headers.get("X-Switch-Key", ""), "Content-Type": "application/json"},
+                        timeout=10,
+                        trust_env=False,
+                    )
+                    if self.path == "/internal/switch/executions" and response.status_code == 200 and not lost_response.is_set():
+                        lost_response.set()
+                        self.close_connection = True
+                        return
+                    self.send_response(response.status_code)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(response.content)))
+                    self.end_headers()
+                    self.wfile.write(response.content)
+
+                do_GET = forward
+                do_POST = forward
+
+            proxy = ThreadingHTTPServer(("127.0.0.1", 0), ResponseLossHandler)
+            thread = threading.Thread(target=proxy.serve_forever, daemon=True)
+            thread.start()
+            stack.callback(proxy.server_close)
+            stack.callback(proxy.shutdown)
+            environment["NAPAS_SWITCHING_BANK_DEMO_URL"] = f"http://127.0.0.1:{proxy.server_port}"
+        subprocess.run(
+            [sys.executable, "-m", "alembic", "-c", "database/alembic.ini", "upgrade", "head"],
+            cwd=ROOT,
+            env=environment,
+            check=True,
+            capture_output=True,
+            timeout=30,
+        )
+        subprocess.run([sys.executable, "main.py", "--seed"], cwd=ROOT / "src_demo", env=environment, check=True, capture_output=True, timeout=20)
+        for listener in listeners:
+            listener.close()
+        processes = []
+
+        def start_server(folder: str, url: str, probe: str):
+            log = stack.enter_context((directory / (Path(folder).name + ".log")).open("a", encoding="utf-8"))
+            config_module = "config" if folder == "src_demo" else "core.settings"
+            command = (
+                f"import {config_module} as config; config.get_settings=lambda: config.Settings(_env_file=None); "
+                "import main, uvicorn; settings=config.get_settings(); uvicorn.run(main.app, host=settings.host, port=settings.port)"
+            )
+            process = subprocess.Popen([sys.executable, "-c", command], cwd=ROOT / folder, env=environment, stdout=log, stderr=log)
+            processes.append(process)
+            wait_for_server(url + probe, process)
+
+        def start_worker(*, once: bool = False):
+            log = stack.enter_context((directory / "worker.log").open("a", encoding="utf-8"))
+            command = "from core import settings; settings.get_settings=lambda: settings.Settings(_env_file=None); "
+            command += "from modules.payments.services.handoff_worker import run_once; run_once()" if once else "import worker; worker.main()"
+            process = subprocess.Popen([sys.executable, "-c", command], cwd=ROOT / "services/switching", env=environment, stdout=log, stderr=log)
+            processes.append(process)
+            return process
+
+        try:
+            for folder, url, probe in [
+                ("services/gateway", gateway, "/health"),
+                ("services/participants", participants, "/health"),
+                ("src_demo", bank, "/"),
+                ("services/switching", switch, "/health"),
+            ]:
+                start_server(folder, url, probe)
+            with httpx.Client(timeout=10, trust_env=False) as client, httpx.Client(base_url=switch, timeout=10, trust_env=False) as operator:
+
+                def sender_status(receipt_id: str) -> dict:
+                    payload = json.dumps({"receipt_id": receipt_id}, separators=(",", ":")).encode("ascii")
+                    timestamp, nonce = str(int(time.time() * 1000)), uuid4().hex
+                    envelope = "\n".join(
+                        ["NAPAS-LOCAL-ED25519-V1", "POST", "/v1/gateway/status", "BANK_A", timestamp, nonce, hashlib.sha256(payload).hexdigest()]
+                    ).encode("ascii")
+                    key = serialization.load_pem_private_key((private / "BANK_A.pem").read_bytes(), password=None)
+                    response = client.post(
+                        gateway + "/v1/gateway/status",
+                        content=payload,
+                        headers={
+                            "Content-Type": "application/json",
+                            "X-Participant-ID": "BANK_A",
+                            "X-Timestamp": timestamp,
+                            "X-Nonce": nonce,
+                            "X-Signature": base64.b64encode(key.sign(envelope)).decode("ascii"),
+                        },
+                    )
+                    assert response.status_code == 200, response.text
+                    assert response.headers["cache-control"] == "no-store"
+                    return response.json()
+
+                # 2. Tạo hai thành viên ACTIVE qua API thật; không dùng fixture giả phản hồi upstream.
+                for code in ["BANK_A", "BANK_B"]:
+                    headers = {"X-Admin-Key": participants_key}
+                    created = client.post(
+                        participants + "/v1/membership-applications",
+                        headers=headers,
+                        json={
+                            "legal_name": code,
+                            "registration_number": code,
+                            "representative_name": "Demo",
+                            "technical_contact_name": "Demo",
+                            "technical_contact_email": "demo@example.test",
+                            "document_refs": ["demo-only"],
+                        },
+                    )
+                    assert created.status_code == 201
+                    approved = client.post(
+                        participants + f"/v1/membership-applications/{created.json()['id']}/approve",
+                        headers=headers,
+                        json={"participant_code": code, "reason": "Kiểm thử local"},
+                    )
+                    assert approved.status_code == 201
+                    if signed:
+                        key_path = private / (code + ".pem")
+                        key_path.write_text(approved.json()["private_key"], encoding="ascii")
+                        key_path.chmod(0o600)
+                    else:
+                        assert approved.json()["private_key"] is None
+                    assert (
+                        client.patch(
+                            participants + f"/v1/participants/{code}/status", headers=headers, json={"status": "ACTIVE", "reason": "Kiểm thử local"}
+                        ).status_code
+                        == 200
+                    )
+                login = client.post(bank + "/api/login", json={"bank": "BANK_A", "username": "alice", "password": "Demo@12345"})
+                assert client.get(gateway + "/ready").status_code == 200
+                assert client.get(switch + "/ready").status_code == 200
+                assert login.status_code == 200
+                transfer = client.post(
+                    bank + "/api/transfers",
+                    headers={"X-CSRF-Token": login.json()["csrf"]},
+                    json={
+                        "request_id": str(uuid4()),
+                        "account_id": 1,
+                        "destination_bank": "BANK_B",
+                        "destination_number": "200001",
+                        "amount": 250000,
+                        "memo": "Kiểm thử thanh toán local",
+                    },
+                ).json()
+                assert transfer["status"] == "RECEIVED"
+                if signed:
+                    receipt = client.get(gateway + f"/v1/gateway/receipts/{transfer['receipt_id']}", headers={"X-Internal-Key": gateway_key})
+                    assert receipt.status_code == 200 and receipt.json()["local_security_profile"] == "LOCAL_ED25519_V1"
+                assert client.get(bank + "/api/accounts").json()[0]["held"] == 250000
+                # 3. Operator cookie có Origin; xử lý thật và retry không ghi nợ lần hai.
+                operator.headers["Origin"] = environment["NAPAS_SWITCHING_OPERATOR_ORIGIN"]
+                assert operator.post("/v1/operator/login", json={"username": "isolated-operator", "password": password}).status_code == 200
+                assert operator.get("/v1/operator/me").json()["role"] == "LOCAL_OPERATOR"
+                if automatic:
+                    # Chỉ khởi động worker sau receipt đã commit; không gọi POST payment để tạo lệnh.
+                    if response_loss:
+                        first_worker = start_worker(once=True)
+                        assert first_worker.wait(timeout=30) == 0
+                        assert lost_response.is_set()
+                        first_payment = operator.get("/v1/payments").json()[0]
+                        assert first_payment["processing_state"] == "UNKNOWN"
+                        with closing(sqlite3.connect(directory / "bank.db")) as connection:
+                            assert connection.execute("SELECT COUNT(*) FROM switch_executions").fetchone()[0] == 1
+                            assert connection.execute("SELECT balance FROM accounts WHERE id=1").fetchone()[0] == 9750000
+                        start_worker()
+                    else:
+                        start_worker()
+                    deadline = time.monotonic() + 30
+                    while time.monotonic() < deadline:
+                        delivery = client.get(gateway + f"/v1/gateway/handoffs/{transfer['receipt_id']}", headers={"X-Internal-Key": gateway_key})
+                        if delivery.status_code == 200 and delivery.json()["state"] == "DELIVERED":
+                            break
+                        time.sleep(0.2)
+                    else:
+                        raise AssertionError("Worker không hoàn tất bàn giao receipt ký local.")
+                    existing = operator.get("/v1/payments").json()
+                    assert len(existing) == 1 and existing[0]["processing_state"] == "ACCEPTED"
+                    if response_loss:
+                        assert existing[0]["id"] == first_payment["id"]
+                        assert delivery.json()["attempts"] == 2
+                data = {"receipt_id": transfer["receipt_id"], "local_demo_authorized": True}
+                response = operator.post("/v1/payments", json=data)
+                assert response.status_code == 200, response.text
+                payment = response.json()
+                assert (payment["processing_state"], payment["settlement_state"]) == ("ACCEPTED", "PENDING"), payment
+                if signed:
+                    status = sender_status(transfer["receipt_id"])
+                    assert (status["processing_state"], status["settlement_state"]) == ("ACCEPTED", "PENDING")
+                assert operator.post("/v1/payments", json=data).json()["id"] == payment["id"]
+                assert operator.post(f"/v1/payments/{payment['id']}/reconcile").json()["processing_state"] == "ACCEPTED"
+                account = client.get(bank + "/api/accounts").json()[0]
+                assert (account["balance"], account["held"]) == (9750000, 0)
+                with closing(sqlite3.connect(directory / "bank.db")) as connection:
+                    assert connection.execute("SELECT balance FROM accounts WHERE number='200001'").fetchone()[0] == 5250000
+                    assert connection.execute("SELECT COUNT(*) FROM switch_executions").fetchone()[0] == 1
+                    assert connection.execute("SELECT SUM(balance) FROM accounts").fetchone()[0] == 18000000
+                batch = None
+                if not switching_only:
+                    # 4. Chốt kỳ, thiếu nguồn phải rollback, nạp và quyết toán local giữ sổ cân bằng.
+                    batch_data = {"request_id": str(uuid4()), "business_date": "2026-12-13"}
+                    batch = operator.post("/v1/clearing/batches", json=batch_data).json()
+                    assert batch["positions"] == {"BANK_A": -250000, "BANK_B": 250000}
+                    assert operator.post("/v1/clearing/batches", json=batch_data).json()["id"] == batch["id"]
+                    path = f"/v1/clearing/batches/{batch['id']}/settle-local"
+                    assert operator.post(path).status_code == 409
+                    assert operator.get("/v1/settlement/accounts").json() == []
+                    assert operator.get("/v1/settlement/entries").json() == []
+                    funding = {"request_id": str(uuid4()), "bank": "BANK_A", "amount": 250000}
+                    assert operator.post("/v1/settlement/fundings", json=funding).status_code == 200
+                    assert operator.post("/v1/settlement/fundings", json=funding).status_code == 200
+                    assert operator.post(path).json()["state"] == "SETTLED_LOCAL"
+                    assert operator.post(path).json()["state"] == "SETTLED_LOCAL"
+                    assert operator.get(f"/v1/payments/{payment['id']}").json()["settlement_state"] == "SETTLED_LOCAL"
+                    if signed:
+                        assert sender_status(transfer["receipt_id"])["settlement_state"] == "SETTLED_LOCAL"
+                    entries = operator.get("/v1/settlement/entries").json()
+                    assert len(entries) == 4 and sum(entry["amount"] for entry in entries) == 0
+                    assert operator.get("/v1/settlement/reconciliation").json()["balanced"] is True
+                with closing(sqlite3.connect(directory / "central.db")) as connection:
+                    assert connection.execute("SELECT verification_status FROM ingress_receipts").fetchone()[0] == "PENDING"
+                unknown_state = {}
+                if unknown:
+                    # Chỉ dừng tiến trình ngân hàng của fixture sau khi đã có receipt ký; không thêm fault route vào sản phẩm.
+                    second = client.post(
+                        bank + "/api/transfers",
+                        headers={"X-CSRF-Token": login.json()["csrf"]},
+                        json={
+                            "request_id": str(uuid4()),
+                            "account_id": 1,
+                            "destination_bank": "BANK_B",
+                            "destination_number": "200001",
+                            "amount": 120000,
+                            "memo": "UNKNOWN local fixture",
+                        },
+                    ).json()
+                    assert second["status"] == "RECEIVED"
+                    stop_server(processes[2])
+                    pending = operator.post("/v1/payments", json={"receipt_id": second["receipt_id"], "local_demo_authorized": True}).json()
+                    assert pending["processing_state"] == "UNKNOWN"
+                    start_server("src_demo", bank, "/")
+                    unknown_state = {"unknown_receipt_id": second["receipt_id"], "unknown_payment_id": pending["id"]}
+                    print(f"UNKNOWN_RECEIPT_ID={second['receipt_id']}; UNKNOWN_PAYMENT_ID={pending['id']}", flush=True)
+                if switching_only:
+                    with closing(sqlite3.connect(directory / "central.db")) as connection:
+                        for table in ["switch_clearing_batches", "switch_fundings", "switch_settlement_accounts", "switch_ledger_entries"]:
+                            assert connection.execute("SELECT COUNT(*) FROM " + table).fetchone()[0] == 0
+                assert operator.post("/v1/operator/logout").status_code == 200
+                assert operator.get("/v1/payments").status_code == 401
+                print(
+                    "PASS: stage2-only payment/UNKNOWN and logout; no clearing/funding/settlement."
+                    if switching_only
+                    else "PASS: 4 HTTP services; debit/credit once, clearing, settlement rollback, balanced ledger and operator logout."
+                )
+                print(f"SIGNATURE_PROFILE={'LOCAL_ED25519_V1' if signed else 'LEGACY_MANUAL'}", flush=True)
+                if automatic:
+                    print(f"AUTO_HANDOFF=PASS; POST_COMMIT_RESPONSE_LOSS_RESTART={'PASS' if response_loss else 'not_requested'}", flush=True)
+                if serve:
+                    # 5. Bàn giao fixture chỉ cho tài khoản hiện tại; không ghi khóa/mật khẩu vào source hoặc stdout.
+                    fresh = None
+                    if switching_only and not automatic:
+                        fresh = client.post(
+                            bank + "/api/transfers",
+                            headers={"X-CSRF-Token": login.json()["csrf"]},
+                            json={
+                                "request_id": str(uuid4()),
+                                "account_id": 1,
+                                "destination_bank": "BANK_B",
+                                "destination_number": "200001",
+                                "amount": 90000,
+                                "memo": "Fresh stage2 receipt",
+                            },
+                        ).json()
+                        assert fresh["status"] == "RECEIVED"
+                    state = {
+                        "switching_url": switch,
+                        "gateway_url": gateway,
+                        "participants_url": participants,
+                        "bank_url": bank,
+                        "origin": environment["NAPAS_SWITCHING_OPERATOR_ORIGIN"],
+                        "username": "isolated-operator",
+                        "password": password,
+                        "receipt_id": transfer["receipt_id"],
+                        "payment_id": payment["id"],
+                        "batch_id": batch["id"] if batch else None,
+                        "stage2_only": switching_only,
+                        "worker_mode": "automatic" if automatic else "manual",
+                        "fresh_receipt_id": fresh["receipt_id"] if fresh else None,
+                        **unknown_state,
+                    }
+                    path = private / "frontend-state.json"
+                    path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+                    path.chmod(0o600)
+                    print(f"FIXTURE_STATE_PATH={path}", flush=True)
+                    if fresh:
+                        print(f"FRESH_RECEIPT_ID={fresh['receipt_id']}", flush=True)
+                    print(f"SWITCHING_URL={switch}; OPERATOR_ORIGIN={state['origin']}; Ctrl+C để dọn fixture.", flush=True)
+                    while True:
+                        time.sleep(1)
+        finally:
+            for process in processes:
+                stop_server(process)
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--serve", action="store_true")
+    parser.add_argument("--signed", action="store_true")
+    parser.add_argument("--unknown", action="store_true")
+    parser.add_argument("--automatic", action="store_true")
+    parser.add_argument("--response-loss", action="store_true")
+    parser.add_argument("--switching-only", action="store_true")
+    arguments = parser.parse_args()
+    try:
+        run(
+            serve=arguments.serve,
+            signed=arguments.signed,
+            unknown=arguments.unknown,
+            automatic=arguments.automatic,
+            response_loss=arguments.response_loss,
+            switching_only=arguments.switching_only,
+        )
+    except KeyboardInterrupt:
+        pass

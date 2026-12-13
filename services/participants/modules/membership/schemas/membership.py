@@ -11,10 +11,6 @@ type ApplicationStatus = Literal["PENDING", "APPROVED", "REJECTED"]
 type ParticipantStatus = Literal["INACTIVE", "ACTIVE", "SUSPENDED", "TERMINATED"]
 
 
-class ParticipantLookupResult(BaseModel):
-    status: ParticipantStatus | Literal["UNKNOWN"]
-
-
 class ApplicationCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -63,8 +59,6 @@ class ParticipantResult(BaseModel):
     created_at: datetime
     updated_at: datetime
     public_key: str | None
-    key_registered_at: datetime | None
-    key_registration_required: bool
 
 
 class ApprovalResult(ParticipantResult):

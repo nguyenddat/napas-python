@@ -1,0 +1,97 @@
+import { NextRequest } from "next/server";
+
+const noStore = {
+  "Cache-Control": "no-store",
+  Pragma: "no-cache",
+  "X-Content-Type-Options": "nosniff",
+};
+
+async function forward(
+  request: NextRequest,
+  context: { params: Promise<{ action: string }> },
+) {
+  const { action } = await context.params;
+  if (
+    !(request.method === "GET" && action === "me") &&
+    !(
+      request.method === "POST" &&
+      ["login", "logout", "private-key"].includes(action)
+    )
+  ) {
+    return Response.json(
+      { detail: { message: "Không tìm thấy yêu cầu." } },
+      { status: 404, headers: noStore },
+    );
+  }
+  const origin = process.env.MEMBER_ORIGIN ?? "http://localhost:3000";
+  if (
+    request.method === "POST" &&
+    (request.headers.get("origin") !== origin ||
+      request.headers.get("sec-fetch-site") === "cross-site")
+  ) {
+    return Response.json(
+      { detail: { message: "Nguồn yêu cầu không hợp lệ." } },
+      { status: 403, headers: noStore },
+    );
+  }
+  const headers = new Headers({
+    "Content-Type": "application/json",
+    Origin: origin,
+  });
+  const session = request.cookies.get("napas_member_session");
+  if (session)
+    headers.set(
+      "Cookie",
+      `napas_member_session=${encodeURIComponent(session.value)}`,
+    );
+  const body = request.method === "POST" ? await request.text() : undefined;
+  if (body && body.length > 4096) {
+    return Response.json(
+      { detail: { message: "Yêu cầu quá lớn." } },
+      { status: 413, headers: noStore },
+    );
+  }
+  if (action === "private-key" && (body || request.nextUrl.search)) {
+    return Response.json(
+      {
+        detail: { message: "Yêu cầu nhận khóa không nhận mã thành viên đích." },
+      },
+      { status: 422, headers: noStore },
+    );
+  }
+  try {
+    const response = await fetch(
+      `${process.env.PARTICIPANTS_URL ?? "http://127.0.0.1:8001"}/v1/member/${action}`,
+      {
+        method: request.method,
+        headers,
+        body: body || undefined,
+        cache: "no-store",
+        redirect: "error",
+        signal: AbortSignal.timeout(15000),
+      },
+    );
+    const outgoing = new Headers(noStore);
+    for (const name of ["content-type", "content-disposition", "set-cookie"]) {
+      const value = response.headers.get(name);
+      if (value) outgoing.set(name, value);
+    }
+    return new Response(response.body, {
+      status: response.status,
+      headers: outgoing,
+    });
+  } catch {
+    return Response.json(
+      {
+        detail: {
+          message:
+            "Chưa kết nối được dịch vụ. Nếu đang nhận khóa, hãy kiểm tra trạng thái trước khi thử lại.",
+        },
+      },
+      { status: 502, headers: noStore },
+    );
+  }
+}
+
+export const GET = forward;
+export const POST = forward;

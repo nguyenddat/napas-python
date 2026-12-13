@@ -1,0 +1,66 @@
+@startuml
+title Xử lý thủ công theo mã tiếp nhận · Mô phỏng cục bộ
+hide footbox
+autonumber
+skinparam sequenceMessageAlign center
+actor "Nhân viên vận hành" as U
+participant "Trình duyệt" as B
+participant "Next.js" as N
+participant "Switching" as S
+database "DB trung tâm" as D
+participant Gateway as G
+participant Participants as P
+participant "Ngân hàng demo" as A
+database "SQLite ngân hàng" as L
+note over U,G: Gateway đã trả RECEIVED. Tiếp nhận chưa phải kết quả thanh toán.
+U -> B: Nhập receipt_id
+B -> N: POST /api/operator/payments\n{receipt_id, local_demo_authorized: true}
+N -> S: POST /v1/payments\nCookie vận hành, Origin và cùng body
+S -> D: Kiểm tra digest, hạn phiên và phiên bản tài khoản
+S -> S: Kiểm tra Origin của POST
+S -> D: Tra lệnh theo receipt_id
+break Đã có lệnh
+  S --> N: 200 Payment hiện tại, không gọi ngân hàng
+  N --> B: Hiển thị trạng thái
+end
+S -> G: GET /v1/gateway/receipts/{receipt_id}\nX-Internal-Key của kết nối gateway
+G --> S: Hồ sơ, XML mã hóa Base64 và digest
+S -> S: Kiểm tra ID, digest, XML và LOCAL_ED25519_V1 nếu bắt buộc
+break Thiếu bằng chứng ký khi cấu hình yêu cầu
+  S --> N: 409 INGRESS_NOT_AUTHENTICATED
+  N --> B: 409, chưa tạo lệnh
+end
+loop Ngân hàng gửi và nhận
+  S -> P: GET /v1/participants/{bank}\nX-Admin-Key của Participants
+  P --> S: Hồ sơ thành viên, yêu cầu ACTIVE
+end
+break Thành viên chưa đăng ký hoặc chưa hoạt động
+  S --> N: 409 PARTICIPANT_NOT_ACTIVE
+  N --> B: 409, không gọi ngân hàng
+end
+note over S,P: Các khóa gọi nội bộ do Switching giữ. Không chuyển qua Next.js.
+S -> D: Khóa ghi, kiểm tra lại receipt_id và ngân hàng gửi + MsgId
+alt Trùng nhưng fingerprint khác
+  S -> D: ROLLBACK
+  S --> N: 409 PAYMENT_IDEMPOTENCY_CONFLICT
+else Trùng cùng nội dung
+  S --> N: 200 Payment hiện có
+else Lệnh mới
+  S -> D: Ghi PROCESSING, COMMIT ý định
+  S -> D: Đọc lại lệnh, đóng transaction trước HTTP
+  S -> A: POST /internal/switch/executions\nX-Switch-Key, payment_id và chỉ thị
+  A -> L: Đối chiếu lệnh gốc và chống trùng\nNếu chấp nhận, ghi nợ và ghi có cùng bằng chứng
+  L --> A: COMMIT riêng hoặc kết quả đã lưu
+  alt Phản hồi hợp lệ
+    A --> S: payment_id, message_id, reference, reason\nstatus = ACCEPTED hoặc REJECTED
+  else Timeout, lỗi HTTP hoặc phản hồi sai
+    A ->x S: Không có bằng chứng hợp lệ
+    S -> S: UNKNOWN, không tự giải phóng tiền
+  end
+  S -> D: Nếu còn PROCESSING hoặc UNKNOWN, ghi kết quả\nCOMMIT riêng tại trung tâm
+  S --> N: 200 Payment
+end
+N --> B: Giữ mã HTTP và nội dung, no-store
+B --> U: Hiển thị lỗi hoặc tách processing_state và settlement_state
+note over B,S: ACCEPTED có thể còn PENDING. Worker tùy chọn chạy độc lập với thao tác này.
+@enduml

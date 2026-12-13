@@ -1,0 +1,55 @@
+@startuml
+title Bàn giao khóa riêng một lần: commit trước HTTP
+hide footbox
+autonumber
+skinparam shadowing false
+skinparam maxMessageSize 260
+actor "Client thành viên đã đăng nhập" as C
+participant "Participants route" as R
+participant "MemberAccessService" as S
+database "DB toàn cục\nmember_sessions / participants" as D
+participant "Giải mã escrow\nOpenBao Transit hoặc AES local" as K
+
+C -> R: POST /v1/member/private-key\nOrigin + cookie; không body/query/Transfer-Encoding
+R -> R: Origin chính xác, không cross-site; kiểm tra request rỗng
+break Request không hợp lệ
+  R --> C: 403 Origin / 422 UNEXPECTED_TARGET
+end
+R -> S: claim_key(token)
+S -> D: BEGIN; tìm member từ digest phiên\nexpiry còn hiệu lực, chưa TERMINATED
+break Không có phiên hoặc envelope
+  S -> D: ROLLBACK
+  R <-- S: Lỗi phiên / không có khóa chờ
+  R --> C: 401 / 409; không trả PEM
+end
+S -> K: decrypt_key(envelope, member UUID); kiểm tra AEAD và Ed25519
+K --> S: PEM hợp lệ hoặc lỗi/timeout
+alt Giải mã/KMS/cấu hình lỗi
+  S -> D: ROLLBACK; giữ envelope
+  R <-- S: MEMBERSHIP_KEY_GENERATION_FAILED
+  R --> C: 503; không fallback hoặc sinh khóa mới
+else Giải mã hợp lệ
+  S -> D: UPDATE có điều kiện: envelope vẫn đúng, chưa claim,\nmember chưa TERMINATED, cùng phiên còn hiệu lực
+  alt Không cập nhật được
+    S -> D: Kiểm tra lại phiên
+    S -> D: ROLLBACK
+    R <-- S: 401 nếu phiên mất; 409 nếu tranh chấp claim/envelope
+    R --> C: Lỗi; không trả PEM
+  else Cập nhật được
+    S -> D: Xóa envelope; đặt key_claimed_at; COMMIT
+    alt Commit lỗi
+      S -> D: ROLLBACK; envelope còn nguyên
+      R <-- S: Lỗi lưu trữ
+      R --> C: 503; không trả PEM
+    else Commit thành công
+      R <-- S: PEM bytes trong bộ nhớ
+      alt Response đến client
+        R --> C: 200 application/octet-stream; no-store
+      else Response mất / client không lưu tệp
+        R --x C: Không có transaction xuyên HTTP
+        note over C,D: DB đã CLAIMED; không tải lại và không tự retry.\nCLAIMED không chứng minh client đã lưu tệp.
+      end
+    end
+  end
+end
+@enduml

@@ -1,8 +1,12 @@
 # Hành vi và tài liệu API
 
 **Trạng thái:** đã có `GET /health`, `GET /ready` và `POST /v1/gateway/message` cho validation đầu vào.
-Đã ghi hồ sơ vào DB; chưa xác thực ngân hàng, chuyển tiếp message hoặc xử lý thanh toán. Health dùng JSON theo clone;
+Đã xác thực signature/ACTIVE/current key local mặc định trước khi ghi receipt; không khẳng định profile ngân hàng thật. Health dùng JSON theo clone;
 lỗi đường dẫn/method dùng response mặc định của FastAPI.
+
+**Cập nhật 13/12/2026:** đã có [tra cứu receipt nội bộ](modules/ingress/api-tra-cuu-receipt.md)
+và [ký local mặc định](modules/ingress/profile-local-ed25519.md) với freshness/nonce/idempotency.
+Chưa có đặc tả xác thực ngân hàng/NAPAS thật. Legacy UNSIGNED chỉ khi opt-out false rõ ràng; RECEIVED/PENDING giữ nguyên.
 
 Xem [luồng health và readiness](modules/health/api-health.md).
 
@@ -65,7 +69,7 @@ Ví dụ `ReceiptNotFoundException(NotFoundException)` có mã `RECEIPT_NOT_FOUN
 
 Ingress hiện dùng `MessageValidationError(ValidationException)` và `ReceiptStorageError(StorageException)`.
 Route chuyển `AppException` thành HTTP với `detail.code` và `detail.message`; không trả exception DB/XML gốc.
-Chưa có API tra cứu hồ sơ nên `ReceiptNotFoundException` mới là loại exception để dùng khi triển khai bước đó.
+API tra cứu receipt nội bộ dùng `ReceiptNotFoundException` khi UUID chưa tồn tại.
 `AuthException` chưa được dùng để xác thực ngân hàng ở bước hiện tại.
 Lỗi header tự động của FastAPI/Pydantic vẫn giữ định dạng validation mặc định.
 

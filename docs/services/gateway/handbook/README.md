@@ -20,7 +20,7 @@ xác thực nguồn gửi, chống phát lại và chuyển tiếp tới thành 
 | Module | Trạng thái | Tài liệu |
 | --- | --- | --- |
 | `health` | Đã triển khai `GET /health` và `GET /ready` | [Tổng quan](modules/health/README.md), [Luồng API](modules/health/api-health.md) |
-| `ingress` | Đã có API validation và ghi hồ sơ DB; chưa xác thực nguồn gửi/xử lý thanh toán | [Quyết định và phạm vi](modules/ingress/README.md), [Luồng API](modules/ingress/api-nhan-message.md), [Schema](modules/ingress/schema-pacs008.md), [So sánh phiên bản](modules/ingress/so-sanh-phien-ban-pacs008.md) |
+| `ingress` | Xác thực ký local mặc định, validation, replay và ghi receipt; chưa chứng nhận rail thật | [Quyết định và phạm vi](modules/ingress/README.md), [Luồng API](modules/ingress/api-nhan-message.md), [Schema](modules/ingress/schema-pacs008.md), [So sánh phiên bản](modules/ingress/so-sanh-phien-ban-pacs008.md) |
 
 Khi có module hoặc API, thêm tài liệu trong handbook này và cập nhật mục lục.
 Áp dụng [quy ước chung](../../../handbook/quy-uoc-code.md).

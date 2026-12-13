@@ -1,0 +1,64 @@
+@startuml
+title Tra cứu và đối soát lệnh · Chuyển mạch cục bộ
+hide footbox
+autonumber
+actor "Nhân viên vận hành" as U
+participant "Trình duyệt" as B
+participant "Next.js" as N
+participant Switching as S
+database "DB trung tâm" as D
+participant "Ngân hàng demo" as A
+database "SQLite ngân hàng" as L
+note over B,S
+  Next.js chỉ chuyển napas_operator_session và Origin cấu hình.
+  Switching xác thực phiên trước nghiệp vụ. POST còn kiểm tra Origin ở cả hai lớp.
+end note
+opt Mất phản hồi khi tạo lệnh, chưa biết payment_id
+  B --> U: Giữ receipt_id, không tự gửi lại
+  U -> B: Thử lại với cùng mã tiếp nhận
+  B -> N: POST /api/operator/payments\n{receipt_id, local_demo_authorized: true}
+  N -> S: POST /v1/payments
+  S -> D: Tra theo receipt_id trước khi tạo lệnh
+  S --> N: Trả lệnh đã có hoặc xử lý theo luồng tạo mới
+  N --> B: 200 Payment nếu có kết quả, kể cả UNKNOWN
+end
+loop Mỗi lần người dùng tra cứu hoặc cập nhật
+  U -> B: Chọn payment_id
+  B -> N: GET /api/operator/payments/{id}
+  N -> S: GET /v1/payments/{id}
+  S -> D: Đọc lệnh theo ID, không gọi ngân hàng
+  D --> S: Trạng thái hiện tại hoặc không tìm thấy
+  alt Có phản hồi
+    S --> N: 200 Payment hoặc 404
+    N --> B: no-store, giữ mã HTTP
+    B --> U: Hiển thị kết quả hoặc báo không tìm thấy
+  else Mất kết nối hoặc quá thời hạn
+    S ->x N: Không xác nhận được kết quả đọc
+    N --> B: 502 hoặc lỗi mạng
+    B --> U: Giữ ID và ghi rõ dữ liệu cũ nếu có cùng ID\nKhông tự chuyển trạng thái thành UNKNOWN
+  end
+end
+opt Lệnh đang PROCESSING hoặc UNKNOWN
+  U -> B: Đối soát lại với ngân hàng
+  B -> N: POST /api/operator/payments/{id}/reconcile\nKhông body
+  N -> S: POST /v1/payments/{id}/reconcile
+  S -> D: Đọc lại lệnh và kết thúc transaction đọc
+  alt Đã có ACCEPTED hoặc REJECTED
+    S --> N: 200 Payment, không gửi lại
+  else Còn PROCESSING hoặc UNKNOWN
+    S -> A: POST /internal/switch/executions\nX-Switch-Key, cùng payment_id và chỉ thị đã lưu
+    A -> L: Tra bằng chứng chống trùng\nChỉ thực hiện nếu chưa ghi nhận
+    L --> A: Bằng chứng cũ hoặc COMMIT riêng
+    alt Bằng chứng hợp lệ
+      A --> S: ACCEPTED hoặc REJECTED, reference và reason
+    else Timeout, lỗi HTTP hoặc sai định danh
+      A ->x S: Thiếu bằng chứng hợp lệ
+      S -> S: UNKNOWN, không tự giải phóng tiền
+    end
+    S -> D: Khóa ghi, chỉ cập nhật nếu vẫn PROCESSING hoặc UNKNOWN\nCOMMIT, không ghi đè kết quả cuối
+    S --> N: 200 Payment cùng ID
+  end
+  N --> B: Payment hoặc lỗi kết nối
+  B --> U: Đọc processing_state. Nếu mất phản hồi, tra lại cùng ID
+end
+@enduml

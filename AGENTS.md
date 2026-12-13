@@ -11,13 +11,17 @@ cấu hình/migration nằm tại `database/` cùng cấp `services/`, đã có 
 Service participants sở hữu hồ sơ đăng ký, phê duyệt/từ chối, thành viên và lịch sử trạng thái; revision `a10d00000003` nối head `.02`.
 Đọc `docs/services/participants/handbook/README.md` và setup/API/dữ liệu liên quan khi sửa service này.
 API nghiệp vụ participants chỉ dành cho quản trị, xác thực `X-Admin-Key` với `NAPAS_PARTICIPANTS_ADMIN_KEY`; thiếu cấu hình phải từ chối.
+Lookup status-only `/internal/v1/participants/{code}/status` dùng `X-Gateway-Key` riêng với `NAPAS_PARTICIPANTS_GATEWAY_LOOKUP_KEY`,
+không mở quyền quản trị; xem `docs/services/participants/handbook/modules/membership/api-tra-cuu-noi-bo.md`.
 Ngoại lệ đã triển khai: `/v1/member/login|me|logout|private-key` dùng phiên HttpOnly riêng, kiểm tra Origin cho mutation;
 `PUT /v1/member/credentials/{code}` vẫn chỉ dành cho quản trị. Xem tài liệu `api-cong-thanh-vien.md` trong module membership.
-API thành viên dùng phiên riêng; migration head `.05` thêm phiên/hash/bản mã khóa chờ giao. Frontend không thuộc bản phát hành KMS này.
+API thành viên dùng phiên riêng; head `.06` thêm proof sở hữu khóa một lần và gate kích hoạt. Frontend không thuộc bản phát hành KMS này.
 Escrow dev có OpenBao Transit; đọc `docs/services/participants/handbook/kms-local.md` trước khi vận hành.
 Không có OpenBao/AES mặc định từ chối duyệt; admin PEM cần opt-in riêng, không fallback khi KMS lỗi.
 Token/CA chỉ ở directory private ngoài source, app mount read-only và đọc token mỗi thao tác; không reset volume hoặc restore DB cũ để chữa claim.
-Phê duyệt tạo thành viên `INACTIVE`; kích hoạt thủ công, chưa kiểm tra HSM và chưa kết nối gateway. Không mô tả hai phần này như đã triển khai.
+Phê duyệt tạo thành viên `INACTIVE`; quản trị kích hoạt sau proof Ed25519 bằng challenge theo phiên, trừ ngoại lệ dữ liệu ACTIVE/SUSPENDED cũ ở `.06`.
+Chưa kiểm tra HSM. Gateway tra cứu trạng thái qua HTTP nội bộ/credential riêng,
+chỉ ghi receipt khi mã debtor/creditor Othr/Id của mọi giao dịch ACTIVE và debtor bằng claim header; chưa xác thực danh tính/chữ ký.
 Không import trực tiếp package của service khác. Chỉ thêm member khi có code thực sự cần dùng.
 Phân tích module theo nghiệp vụ trước khi quyết định cách chia service và công nghệ.
 
@@ -64,7 +68,7 @@ Phân tích module theo nghiệp vụ trước khi quyết định cách chia se
 - Không tự thêm framework, database hoặc hạ tầng chỉ vì repository tham khảo đã dùng.
 - Đã chốt ISO 20022 làm chuẩn thông điệp thanh toán nhận tại ingress, phiên bản đầu tiên là `pacs.008.001.08` (FIToFICustomerCreditTransferV08).
   Ingress dùng `POST /v1/gateway/message`, XML trực tiếp và header theo clone; validation và ghi hồ sơ; trả HTTP 201/`RECEIVED`, verification `PENDING` sau commit.
-  Profile kết nối, nội dung được ký và xử lý ID/khóa chưa chốt; xem `docs/services/gateway/handbook/modules/ingress/README.md`.
+  Đã có profile mã participant hẹp; nội dung được ký và xử lý khóa chưa chốt; xem `docs/services/gateway/handbook/modules/ingress/README.md`.
   Chỉ hỗ trợ V08 khi triển khai ban đầu; không tự đổi namespace hoặc tự nhận nhiều phiên bản khi chưa có yêu cầu.
   Không coi JSON envelope hoặc XML placeholder của clone là đặc tả ISO 20022 đã hợp lệ.
 

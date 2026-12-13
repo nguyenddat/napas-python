@@ -596,6 +596,7 @@ version = "0.1.0"
 source = { virtual = "services/gateway" }
 dependencies = [
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "lxml" },
     { name = "napas-database" },
     { name = "pydantic-settings" },
@@ -607,6 +608,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.166.0" },
+    { name = "httpx", specifier = ">=0.29.0" },
     { name = "lxml", specifier = ">=6.2.1" },
     { name = "napas-database", editable = "." },
     { name = "pydantic-settings", specifier = ">=2.16.4" },

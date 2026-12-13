@@ -40,7 +40,12 @@ uv run --locked --directory services/gateway python main.py
 
 Chạy demo ở terminal khác. Cấu hình mặc định gọi gateway tại `http://127.0.0.1:8000`.
 Không có API giả thay cho gateway; gateway chưa chạy thì lệnh được ghi `UNKNOWN` và giữ tiền.
-Chưa cần chạy service participants vì ingress hiện chưa tra cứu thành viên. BANK_A/BANK_B là mã demo, không tự đăng ký/kích hoạt ở trung tâm.
+Phải chạy participants, cấu hình URL/credential lookup riêng phía gateway, đăng ký BANK_A/BANK_B ở trung tâm,
+xác minh sở hữu khóa qua phiên thành viên rồi yêu cầu quản trị kích hoạt.
+Demo không tự đăng ký/kích hoạt khi seed. Xem [setup gateway](../docs/services/gateway/handbook/setup.md)
+và [API thành viên quản trị](../docs/services/participants/handbook/modules/membership/api-quan-ly-thanh-vien.md).
+Cả sender/receiver phải ACTIVE; 422 từ profile/lookup làm REJECTED/giải phóng giữ chỗ,
+503 do participants không sẵn sàng làm UNKNOWN/tiếp tục giữ tiền. Chữ ký vẫn chưa được kiểm tra.
 
 Có thể sao chép `.env.example` thành `.env` trong `src_demo/`. Biến môi trường ưu tiên hơn tệp này.
 
@@ -135,9 +140,11 @@ uv run --locked python -m compileall -q database services src_demo
 tiền/đầu vào, retry/conflict, cạnh tranh cùng lệnh và tranh chấp số dư, giữ tiền khi crash/unknown và seed lặp.
 Kiểm thử HTTP gateway client có mock cho timeout/5xx/sai response; không coi chúng là tích hợp thật.
 
-`tests/integration_local.py` đã chạy HTTP thật với hai tiến trình bank demo và gateway hiện có:
-seed/migrate **chỉ hai DB tạm**, XML qua XSD thật, DB gateway có đúng một receipt sau retry,
-trạng thái `RECEIVED/PENDING`, giữ tiền đúng; sau đó dừng gateway kiểm tra `UNKNOWN`.
+`tests/integration_local.py` chạy HTTP thật với ba tiến trình bank demo, gateway và participants:
+seed/migrate **chỉ hai DB tạm**, tạo hai participant bằng admin key giả riêng, không dùng OpenBao.
+Kiểm tra kích hoạt trước proof bị từ chối, ký challenge bằng phiên thành viên, từ chối proof lặp rồi kích hoạt hai bên.
+XML qua XSD/profile thật, DB gateway có đúng một receipt sau retry, trạng thái `RECEIVED/PENDING`, giữ tiền đúng;
+receiver SUSPENDED làm REJECTED/giải phóng giữ chỗ; dừng participants rồi gateway kiểm tra UNKNOWN/giữ tiền, không thêm receipt.
 Script tự dọn tiến trình/kho tạm; `--serve` giữ UI sau kiểm tra để xem bằng browser, Ctrl+C để dọn.
 Đã xem UI bằng Orca browser: đăng nhập, số dư/giữ chỗ, lịch sử tiếp nhận, tạo lệnh khi gateway mất kết nối và cập nhật đúng số dư.
-Chưa kiểm tra ngân hàng thật, HSM, xác minh thành viên, thanh toán, quyết toán hoặc triển khai nhiều máy.
+Chưa kiểm tra ngân hàng thật, HSM, danh tính/chữ ký giao dịch, thanh toán, quyết toán hoặc triển khai nhiều máy.

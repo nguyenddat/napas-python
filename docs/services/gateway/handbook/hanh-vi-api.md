@@ -11,7 +11,8 @@ Xem [luồng health và readiness](modules/health/api-health.md).
 **Đã chốt ngày 10/12/2026:** ingress nhận thông điệp thanh toán theo ISO 20022.
 Loại thông điệp đầu tiên là `pacs.008.001.08` (FIToFICustomerCreditTransferV08).
 Quyết định này áp dụng cho thông điệp thanh toán; các endpoint health tiếp tục trả JSON như hiện tại.
-API nhận XML trực tiếp (`application/xml` hoặc `text/xml`) cùng header theo clone. Profile nghiệp vụ và chữ ký chưa chốt.
+API nhận XML trực tiếp (`application/xml` hoặc `text/xml`) cùng header theo clone. Đã có profile hẹp yêu cầu mã Othr/Id
+của debtor/creditor trong mọi giao dịch, debtor khớp claim header và cả hai bên ACTIVE; chữ ký chưa triển khai.
 Xem [so sánh phiên bản và quyết định V08](modules/ingress/so-sanh-phien-ban-pacs008.md).
 Đã có [schema XSD cơ sở](modules/ingress/schema-pacs008.md) trong `modules/ingress/schemas/`;
 đã tích hợp parser và validation XSD vào [API nhận message](modules/ingress/api-nhan-message.md).

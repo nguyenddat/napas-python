@@ -36,6 +36,31 @@ Các phiên chỉ lưu SHA-256 token digest, UUID thành viên, hạn dùng và 
 Thành viên cũ giữ public key/trạng thái, hash/bản mã null, số lần sai mặc định 0. Không khôi phục khóa cũ đã loại bỏ.
 Downgrade `.05` mất mọi phiên/hash/bản mã chờ giao. Xem [transaction và bảo mật portal](api-cong-thanh-vien.md).
 
+## Đăng ký sở hữu khóa và dữ liệu cũ
+
+Revision `.06` nối `.05`, giữ một head chung. Không thêm bảng: participants thêm `key_registered_at` nullable,
+`key_registration_public_key` Text nullable và `key_registration_required` boolean mặc định true.
+`member_sessions` thêm `key_challenge` String(512) và `key_challenge_expires_at` nullable.
+Challenge gắn với phiên nên logout/login mới/reset password tự thu hồi; không lưu chữ ký hoặc private material.
+Bản public key đã kiểm chứng giúp gate từ chối nếu public key bị đổi sau proof; chưa có quy trình xoay khóa/đăng ký lại.
+
+**Quyết định tương thích:** migration chỉ đặt `key_registration_required=false` cho các hàng đang ACTIVE hoặc SUSPENDED tại thời điểm upgrade.
+Theo bảng chuyển trạng thái hiện có, SUSPENDED là thành viên đã từng ACTIVE. Ngoại lệ này giữ khả năng tiếp tục hoạt động/mở lại;
+không đổi status/public key/audit, không tạo timestamp hoặc bản public key chứng minh giả. Không có route cấp ngoại lệ.
+Hàng INACTIVE hiện có và mọi phê duyệt mới có required=true. Hàng TERMINATED giữ nguyên và không thể mở lại.
+Operator cần kiểm kê các hàng miễn bằng `WHERE key_registration_required=false`; miễn không đồng nghĩa đã chứng minh.
+Không suy diễn tồn tại proof từ lịch sử ACTIVE, ngày claim hoặc public key. Chưa kiểm kê DB thật trong thay đổi này.
+
+Thành viên INACTIVE cũ hoặc mới nhận qua nhánh admin PEM có thể chứng minh bằng phiên/challenge/chữ ký riêng dù không có claim marker,
+chỉ khi hiện bật `ALLOW_ADMIN_KEY_EXPORT=true` và không có escrow chờ giao. Không đánh dấu claim giả, không thêm cột hoặc miễn gate.
+Hàng cũ còn private key/public key hợp lệ được áp dụng cùng chính sách opt-in; không suy diễn họ đã chứng minh chỉ vì không còn escrow.
+Nếu thiếu public/private key thì cần quyết định phục hồi/đổi khóa riêng có kiểm soát; không tự sinh lại hoặc đánh dấu proven.
+Không áp dụng migration trên live DB/OpenBao trong quá trình phát triển. Trước triển khai: backup, dừng bên ghi,
+kiểm kê ACTIVE/SUSPENDED được miễn và INACTIVE thiếu khóa hoặc cần bàn giao ngoài escrow, rồi chốt phương án với chủ hệ thống.
+Downgrade `.06` mất proof/challenge/ngoại lệ; nếu upgrade lại, các ACTIVE/SUSPENDED khi đó sẽ trở thành miễn.
+Vì vậy không dùng downgrade/upgrade như cách reset đăng ký; cần kế hoạch phục hồi giữ bằng chứng và ngừng ghi khi thay phiên bản.
+Kiểm thử dùng DB tạm đối chiếu toàn bộ cột cũ trước/sau, mọi trạng thái, một head, offline SQL, alembic check và downgrade.
+
 ## Transaction và audit
 
 Phê duyệt cập nhật hồ sơ, tạo thành viên, gắn public key và sự kiện `INACTIVE` trong cùng transaction.

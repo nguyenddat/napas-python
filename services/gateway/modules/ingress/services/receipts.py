@@ -14,7 +14,7 @@ from ..schemas.messages import IngressHeaders, IngressReceiptResult
 
 
 def create_receipt(payload: bytes, headers: IngressHeaders, received_at: datetime, message_id: str) -> IngressReceiptResult:
-    # 2. Ghi hồ sơ tiếp nhận; nguồn gửi vẫn chưa được xác thực.
+    # 3. Ghi hồ sơ tiếp nhận; nguồn gửi vẫn chưa được xác thực.
     try:
         with Session(get_engine()) as session, session.begin():
             receipt = IngressReceiptRepository(session).add(

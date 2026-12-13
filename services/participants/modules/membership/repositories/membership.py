@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session
 
 from common.base_repository import BaseRepository
@@ -40,9 +40,18 @@ class ParticipantRepository(BaseRepository[Participant]):
     def get_by_code(self, code: str) -> Participant | None:
         return self.session.scalar(select(self.model).where(self.model.code == code))
 
+    def get_status_by_code(self, code: str) -> str | None:
+        return self.session.scalar(select(self.model.status).where(self.model.code == code))
+
     def change_status(self, identifier: UUID, previous_status: str, status: str, actor: str) -> bool:
+        proof = or_(
+            self.model.key_registration_required.is_(False),
+            and_(self.model.key_registered_at.is_not(None), self.model.key_registration_public_key == self.model.public_key),
+        )
         result = self.session.execute(
-            update(self.model).where(self.model.id == identifier, self.model.status == previous_status).values(status=status, updated_by=actor)
+            update(self.model)
+            .where(self.model.id == identifier, self.model.status == previous_status, proof if status == "ACTIVE" else True)
+            .values(status=status, updated_by=actor)
         )
         return result.rowcount == 1
 

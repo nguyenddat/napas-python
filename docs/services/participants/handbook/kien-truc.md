@@ -7,6 +7,9 @@ Phê duyệt mới sinh Ed25519, lưu public key và mã hóa private key chờ 
 Thiếu cấu hình mặc định từ chối duyệt; nhánh admin PEM cần opt-in riêng. Xem [hợp đồng](modules/membership/api-cong-thanh-vien.md)
 và [runbook KMS local](kms-local.md); đây không phải HSM phần cứng hoặc tích hợp xác thực gateway.
 Hồ sơ tiếp nhận thông điệp `ingress_receipts` tiếp tục thuộc gateway; hai loại hồ sơ có vòng đời khác nhau.
+Sau claim hoặc nhận PEM qua admin opt-in, thành viên ký challenge ngẫu nhiên theo phiên để đăng ký sở hữu một lần;
+admin chỉ kích hoạt khi proof khớp public key.
+Revision `.06` giữ ngoại lệ cho ACTIVE/SUSPENDED cũ mà không ghi bằng chứng giả; xem [dữ liệu](modules/membership/du-lieu.md).
 
 ```text
 services/participants/
@@ -34,8 +37,9 @@ Các bản base hiện nhỏ; khi thay đổi quy ước chung cần đối chi�
 Database vẫn dùng chung, thông qua package workspace `napas-database`. Alembic đăng ký hai metadata độc lập tại
 `database/metadata.py`, không import HTTP app hoặc settings của service. Revision nằm trong `database/migrations/versions/participants/membership/`.
 
-**Dự kiến:** gateway tra cứu điều kiện tham gia qua hợp đồng HTTP/thông điệp; dịch vụ bảo mật/HSM quản lý khóa gắn với thành viên đã duyệt.
-Hiện chưa có kết nối giữa những thành phần này, chưa quản lý quyền theo từng dịch vụ thanh toán.
+**Đã triển khai:** gateway tra cứu trạng thái qua HTTP nội bộ, credential chuyên dụng chỉ đọc;
+mọi mã ngân hàng tự khai phải ACTIVE trước ghi receipt. **Chưa triển khai:** xác thực chữ ký hoặc đăng ký khóa ký trong KMS/HSM.
+Chưa có kết nối HSM, chưa quản lý quyền theo từng dịch vụ thanh toán.
 
 Khóa quản trị chung bảo vệ toàn bộ API nghiệp vụ, kể cả danh sách và chi tiết chứa thông tin hồ sơ.
 Audit xác định vai trò `participants.admin`, chưa xác định danh tính từng cán bộ. Xem [giới hạn API](modules/membership/api-quan-ly-thanh-vien.md).

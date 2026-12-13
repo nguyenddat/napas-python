@@ -14,3 +14,13 @@ class ReceiptStorageError(StorageException):
 class ReceiptNotFoundException(NotFoundException):
     code = "RECEIPT_NOT_FOUND"
     default_message = "Không tìm thấy hồ sơ tiếp nhận."
+
+
+class ParticipantUnacceptableError(ValidationException):
+    code = "PARTICIPANT_UNACCEPTABLE"
+    default_message = "Thông tin thành viên không được chấp nhận."
+
+
+class ParticipantLookupUnavailableError(StorageException):
+    code = "PARTICIPANT_LOOKUP_UNAVAILABLE"
+    default_message = "Chưa thể kiểm tra điều kiện thành viên."

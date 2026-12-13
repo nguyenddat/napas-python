@@ -74,6 +74,15 @@ Tệp được đọc bằng UTF-8; các khóa trong `.env` không thuộc `Sett
 | `NAPAS_HOST` | Địa chỉ bind khi chạy `python main.py` | `127.0.0.1` |
 | `NAPAS_PORT` | Số nguyên từ 1 đến 65535 | `8000` |
 | `NAPAS_INGRESS_MAX_BODY_BYTES` | Số nguyên dương, giới hạn byte body XML thực nhận | `1048576` |
+| `NAPAS_PARTICIPANTS_URL` | Base URL nội bộ, HTTPS ngoài loopback, không userinfo/path/query/fragment | Không có |
+| `NAPAS_PARTICIPANTS_LOOKUP_KEY` | Secret riêng 32–512 ký tự, khớp `NAPAS_PARTICIPANTS_GATEWAY_LOOKUP_KEY` phía participants | Không có |
+| `NAPAS_PARTICIPANTS_TIMEOUT_SECONDS` | Deadline tổng mọi mã trong request, lớn hơn 0 và tối đa 10 giây | `3` |
+
+Trước khi gọi ingress, chạy participants và cấp mã hai ngân hàng ACTIVE bằng API quản trị hiện có.
+Secret lookup phải sinh ngẫu nhiên, khác admin key, đặt ngoài Git; gateway không nhận quyền quản trị hoặc credential OpenBao.
+Không expose route `/internal/v1/participants/{code}/status` qua proxy thành viên. Ngoài loopback dùng HTTPS với CA được tin cậy.
+Thiếu URL/secret hoặc participants lỗi làm ingress trả 503 và không lưu receipt; health/readiness không chứng minh lookup sẵn sàng.
+Xem [hợp đồng và các lỗi](modules/ingress/api-nhan-message.md).
 
 Thứ tự ưu tiên cho các nguồn đang dùng: tham số khởi tạo `Settings(...)` → biến môi trường hệ thống → `.env` → mặc định.
 Giá trị không hợp lệ gây `pydantic.ValidationError` khi khởi tạo cấu hình.

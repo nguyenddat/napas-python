@@ -35,7 +35,8 @@ Service mới chỉ được tạo khi có code thực sự cần triển khai.
 
 Gateway hiện có FastAPI/Uvicorn, health, ingress validation/ghi hồ sơ và ORM bảng `ingress_receipts`.
 [Participants](../services/participants/handbook/README.md) sở hữu hồ sơ đăng ký, phê duyệt/từ chối, thành viên và lịch sử trạng thái.
-Service này chạy riêng cổng 8001, cùng cấu trúc ứng dụng phẳng. Chưa có client/event nối participants với gateway hoặc HSM.
+Service này chạy riêng cổng 8001, cùng cấu trúc ứng dụng phẳng. Gateway đã có client HTTP đọc trạng thái qua credential chuyên dụng,
+chỉ ghi receipt khi mã sender/receiver tự khai đều ACTIVE; chưa có xác thực chữ ký hoặc HSM.
 Escrow dev dùng [OpenBao Transit local](../services/participants/handbook/kms-local.md) qua HTTPS để bảo vệ PEM chờ bàn giao,
 giữ AES tương thích; không phải HSM phần cứng, không thêm dịch vụ ký/xác thực gateway hoặc schema database riêng.
 Chuyển mạch chưa có member uv hoặc code triển khai.
@@ -52,7 +53,8 @@ Gateway dùng FastAPI/Uvicorn; database production và broker chưa được ch�
 **Đã chốt:** một database toàn cục cho các service, không yêu cầu database hoặc tài khoản riêng theo service.
 Giữ một lịch sử migration và một head chung để các service không áp dụng schema mâu thuẫn.
 Alembic và baseline `a10d00000001` nằm trong `database/`; `.02` tạo `ingress_receipts`, `.03` thêm hồ sơ và thành viên,
-`.04` thêm public key, head `.05` thêm phiên thành viên và bản mã khóa chờ giao; chưa chốt DBMS production.
+`.04` thêm public key, `.05` thêm phiên thành viên và bản mã khóa chờ giao; head `.06` thêm proof Ed25519 theo challenge và gate kích hoạt.
+ACTIVE/SUSPENDED có sẵn được miễn gate rõ ràng, không được ghi proven; chưa chốt DBMS production.
 API thành viên hỗ trợ tích hợp proxy cùng origin tại `/api/member/*`; frontend được phát hành riêng.
 Không khởi tạo thêm baseline độc lập trên cùng database khi thêm service.
 

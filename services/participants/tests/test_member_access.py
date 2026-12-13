@@ -40,7 +40,11 @@ class MemberAccessTests(unittest.IsolatedAsyncioTestCase):
             secure_cookies=False,
         )
         self.settings = settings
-        for target in ["modules.membership.services.member_security.get_settings", "modules.membership.routes.member_access.get_settings"]:
+        for target in [
+            "modules.membership.services.member_security.get_settings",
+            "modules.membership.services.member_access.get_settings",
+            "modules.membership.routes.member_access.get_settings",
+        ]:
             mock = patch(target, return_value=settings)
             mock.start()
             self.addCleanup(mock.stop)
@@ -90,6 +94,8 @@ class MemberAccessTests(unittest.IsolatedAsyncioTestCase):
                 "public_key",
                 "approval_status",
                 "key_status",
+                "key_registered_at",
+                "key_registration_required",
             },
         )
         self.assertNotIn("password", me.text)
@@ -272,7 +278,7 @@ class MemberAccessTests(unittest.IsolatedAsyncioTestCase):
     async def test_all_cookie_mutations_require_origin_and_reject_cross_site(self):
         await self.create_account()
         await self.sign_in()
-        for path in ["login", "logout", "private-key"]:
+        for path in ["login", "logout", "private-key", "key-registration/challenge", "key-registration"]:
             for headers in [{"Origin": ""}, {"Origin": "null"}, {"Sec-Fetch-Site": "cross-site"}]:
                 response = await self.member.post(
                     f"/v1/member/{path}", headers=headers, **({"json": {"code": "BANK-A", "password": self.password}} if path == "login" else {})

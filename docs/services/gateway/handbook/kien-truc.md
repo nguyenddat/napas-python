@@ -16,6 +16,7 @@ services/gateway/
 │       ├── routes/messages.py
 │       ├── schemas/
 │       ├── services/validation.py
+│       ├── services/participants.py
 │       ├── services/receipts.py
 │       ├── models/receipt.py
 │       └── repositories/receipts.py
@@ -32,6 +33,8 @@ Alembic toàn cục nằm tại `database/` cùng cấp `services/`, giữ basel
 Ingress đã có [route nhận và validation message](modules/ingress/api-nhan-message.md), schema header/response và parser theo XSD V08.
 Đã có `models/receipt.py`, `repositories/receipts.py`, `services/receipts.py`.
 Validation và transaction DB chạy trong thread pool; service sở hữu commit/rollback, repository chỉ flush.
+Client HTTP bất đồng bộ trong `services/participants.py` tra cứu trạng thái mọi mã ngân hàng trước khi mở transaction receipt;
+deadline tổng, response giới hạn và credential chỉ đọc riêng, không dùng admin key. Đây chưa phải xác thực danh tính.
 Base model/audit/repository, formatter và các nhóm app exception nằm trong `services/gateway/common/`; shared engine trong `database/` đọc cấu hình DB toàn cục.
 Model dùng đường dẫn import đầy đủ theo source workspace để metadata thống nhất giữa API và Alembic.
 

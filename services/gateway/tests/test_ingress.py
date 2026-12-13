@@ -1,7 +1,8 @@
+import asyncio
 import tempfile
 import unittest
 from copy import deepcopy
-from datetime import UTC
+from datetime import UTC, timedelta
 from hashlib import sha256
 from pathlib import Path
 from unittest.mock import patch
@@ -15,7 +16,7 @@ from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from core.settings import get_settings
+from core.settings import Settings, get_settings
 from database.settings import DatabaseNotConfiguredError
 from main import app
 from modules.ingress.repositories.receipts import IngressReceiptRepository
@@ -45,6 +46,35 @@ class IngressTests(unittest.IsolatedAsyncioTestCase):
         engine_patch.start()
         self.addCleanup(engine_patch.stop)
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://gateway.test")
+        self.lookup_requests = []
+        self.lookup_statuses = {}
+        self.lookup_override = None
+        self.lookup_delay = 0
+        self.lookup_settings = Settings(
+            _env_file=None, participants_url="http://127.0.0.1:8001", participants_lookup_key="test-only-gateway-key-with-at-least-32-chars"
+        )
+
+        async def lookup(request):
+            self.lookup_requests.append(request)
+            await asyncio.sleep(self.lookup_delay)
+            if isinstance(self.lookup_override, Exception):
+                raise self.lookup_override
+            if self.lookup_override is not None:
+                return self.lookup_override
+            code = request.url.path.split("/")[-2]
+            return httpx.Response(200, json={"status": self.lookup_statuses.get(code, "ACTIVE")})
+
+        client_type = httpx.AsyncClient
+        for target, options in [
+            ("modules.ingress.services.participants.get_settings", {"return_value": self.lookup_settings}),
+            (
+                "modules.ingress.services.participants.httpx.AsyncClient",
+                {"side_effect": lambda **kwargs: client_type(transport=httpx.MockTransport(lookup), **kwargs)},
+            ),
+        ]:
+            mock = patch(target, **options)
+            mock.start()
+            self.addCleanup(mock.stop)
 
     async def asyncTearDown(self) -> None:
         await self.client.aclose()
@@ -197,6 +227,11 @@ class IngressTests(unittest.IsolatedAsyncioTestCase):
     async def test_repository_does_not_commit_and_audit_updates(self) -> None:
         response = await self.client.post(ENDPOINT, content=EXAMPLE, headers=HEADERS)
         identifier = UUID(response.json()["receipt_id"])
+        # Mốc cũ giúp kiểm tra onupdate không phụ thuộc độ phân giải đồng hồ Windows.
+        with Session(self.engine) as session, session.begin():
+            receipt = IngressReceiptRepository(session).get_by_id(identifier)
+            receipt.created_at -= timedelta(seconds=1)
+            receipt.updated_at -= timedelta(seconds=1)
         with Session(self.engine) as session:
             receipt = IngressReceiptRepository(session).get_by_id(identifier)
             created_at = receipt.created_at
@@ -221,6 +256,191 @@ class IngressTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("application/xml", operation["requestBody"]["content"])
         required = {item["name"] for item in operation["parameters"] if item["required"]}
         self.assertEqual(required, {"x-participant-id", "x-nonce", "x-timestamp"})
+
+    def assert_no_receipts(self) -> None:
+        with Session(self.engine) as session:
+            self.assertEqual(session.scalar(select(func.count()).select_from(IngressReceipt)), 0)
+
+    async def test_both_parties_checked_with_dedicated_credential_and_trimmed_claim(self) -> None:
+        response = await self.client.post(ENDPOINT, content=EXAMPLE, headers={**HEADERS, "X-Participant-ID": " DEMO-BANK-A "})
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual([request.url.path.split("/")[-2] for request in self.lookup_requests], ["DEMO-BANK-A", "DEMO-BANK-B"])
+        for request in self.lookup_requests:
+            self.assertEqual(request.headers["X-Gateway-Key"], self.lookup_settings.participants_lookup_key.get_secret_value())
+            self.assertNotIn("X-Admin-Key", request.headers)
+        self.assertEqual(response.json()["verification_status"], "PENDING")
+
+    async def test_duplicate_participant_headers_rejected_before_lookup_or_receipt(self) -> None:
+        for second in ["OTHER-BANK", HEADERS["X-Participant-ID"]]:
+            for name in ["X-Participant-ID", "x-participant-id"]:
+                headers = [*HEADERS.items(), (name, second)]
+                response = await self.client.post(ENDPOINT, content=EXAMPLE, headers=headers)
+                self.assertEqual(response.status_code, 422, response.text)
+                self.assertEqual(response.json()["detail"]["code"], "PARTICIPANT_UNACCEPTABLE")
+                self.assertNotIn(second, response.text)
+                self.assertEqual(self.lookup_requests, [])
+                self.assert_no_receipts()
+
+    async def test_schema_valid_charge_agent_rejected_before_lookup_or_receipt(self) -> None:
+        namespace = {"m": "urn:iso:std:iso:20022:tech:xsd:pacs.008.001.08"}
+        schema = etree.XMLSchema(etree.parse(str(Path(__file__).resolve().parents[1] / "modules/ingress/schemas/pacs.008.001.08.xsd")))
+        for code in ["NOT-ACTIVE", "DEMO-BANK-A"]:
+            charge = (
+                b'<ChrgsInf><Amt Ccy="VND">0</Amt><Agt><FinInstnId><Othr><Id>' + code.encode("ascii") + b"</Id></Othr></FinInstnId></Agt></ChrgsInf>"
+            )
+            body = EXAMPLE.replace(b"</ChrgBr>", b"</ChrgBr>" + charge)
+            document = etree.fromstring(body)
+            schema.assertValid(document)
+            self.assertEqual(len(document.findall(".//m:ChrgsInf/m:Agt", namespace)), 1)
+            self.lookup_statuses = {"NOT-ACTIVE": "INACTIVE"}
+            response = await self.client.post(ENDPOINT, content=body, headers=HEADERS)
+            self.assertEqual(response.status_code, 422, response.text)
+            self.assertEqual(response.json()["detail"]["code"], "PARTICIPANT_UNACCEPTABLE")
+            self.assertEqual(self.lookup_requests, [])
+            self.assert_no_receipts()
+
+    async def test_comments_and_processing_instructions_before_message_preserve_receipt(self) -> None:
+        for prefix in [b"<!-- comment -->", b"<?example value?>", b"<!-- comment --><?example value?>"]:
+            body = EXAMPLE.replace(b"<FIToFICstmrCdtTrf>", prefix + b"<FIToFICstmrCdtTrf>")
+            response = await self.client.post(ENDPOINT, content=body, headers=HEADERS)
+            self.assertEqual(response.status_code, 201, response.text)
+            self.assertEqual(response.json()["message_id"], "DEMO-MSG-001")
+            self.assertEqual(response.json()["verification_status"], "PENDING")
+            with Session(self.engine) as session:
+                receipt = IngressReceiptRepository(session).get_by_id(UUID(response.json()["receipt_id"]))
+                self.assertEqual(receipt.payload, body)
+                self.assertEqual(receipt.payload_sha256, sha256(body).hexdigest())
+
+    async def test_bank_identity_requires_simple_text_before_lookup_or_receipt(self) -> None:
+        for party in ["DbtrAgt", "CdtrAgt"]:
+            for annotation in [etree.Comment("note"), etree.ProcessingInstruction("note", "example")]:
+                document = etree.fromstring(EXAMPLE)
+                identifier = document.find(f"{{*}}FIToFICstmrCdtTrf/{{*}}CdtTrfTxInf/{{*}}{party}/{{*}}FinInstnId/{{*}}Othr/{{*}}Id")
+                annotation.tail = " "
+                identifier.append(annotation)
+                response = await self.client.post(ENDPOINT, content=etree.tostring(document), headers=HEADERS)
+                self.assertEqual(response.status_code, 422)
+                self.assertEqual(response.json()["detail"]["code"], "PARTICIPANT_UNACCEPTABLE")
+                self.assertEqual(self.lookup_requests, [])
+                self.assert_no_receipts()
+
+    async def test_either_party_unacceptable_has_same_error_and_no_receipt(self) -> None:
+        bodies = []
+        for code in ["DEMO-BANK-A", "DEMO-BANK-B"]:
+            for status in ["INACTIVE", "SUSPENDED", "TERMINATED", "UNKNOWN"]:
+                self.lookup_requests.clear()
+                self.lookup_statuses = {code: status}
+                response = await self.client.post(ENDPOINT, content=EXAMPLE, headers=HEADERS)
+                self.assertEqual(response.status_code, 422)
+                bodies.append(response.json())
+                self.assertEqual(len(self.lookup_requests), 1 if code.endswith("A") else 2)
+                self.assert_no_receipts()
+        for claim in [None, "", "   ", "bank-a", "BANK/A", "x" * 65]:
+            headers = {key: value for key, value in HEADERS.items() if key != "X-Participant-ID"}
+            if claim is not None:
+                headers["X-Participant-ID"] = claim
+            self.lookup_requests.clear()
+            response = await self.client.post(ENDPOINT, content=EXAMPLE, headers=headers)
+            self.assertEqual(response.status_code, 422)
+            bodies.append(response.json())
+            self.assertEqual(self.lookup_requests, [])
+            self.assert_no_receipts()
+        self.assertTrue(all(body == bodies[0] for body in bodies))
+        self.assertEqual(bodies[0]["detail"]["code"], "PARTICIPANT_UNACCEPTABLE")
+
+    async def test_dependency_errors_invalid_responses_and_deadline_do_not_persist(self) -> None:
+        for result in [
+            httpx.ReadTimeout("sensitive internal detail"),
+            httpx.ConnectError("sensitive internal detail"),
+            httpx.Response(503, text="sensitive internal detail"),
+            httpx.Response(401),
+            httpx.Response(302, headers={"Location": "https://other.test"}),
+            httpx.Response(404),
+            httpx.Response(200, text="invalid JSON"),
+            httpx.Response(200, json={"status": "BOGUS"}),
+            httpx.Response(200, json={"status": []}),
+            httpx.Response(200, json={"status": "ACTIVE", "public_key": "secret"}),
+            httpx.Response(200, json=[]),
+            httpx.Response(200, content=b"x" * 1025),
+        ]:
+            self.lookup_override = result
+            response = await self.client.post(ENDPOINT, content=EXAMPLE, headers=HEADERS)
+            self.assertEqual(response.status_code, 503, response.text)
+            self.assertEqual(response.json()["detail"]["code"], "PARTICIPANT_LOOKUP_UNAVAILABLE")
+            self.assertNotIn("sensitive", response.text)
+            self.assertNotIn("receipt_id", response.text)
+            self.assert_no_receipts()
+        self.lookup_override = None
+        self.lookup_delay = 0.1
+        self.lookup_settings.participants_timeout_seconds = 0.02
+        response = await self.client.post(ENDPOINT, content=EXAMPLE, headers=HEADERS)
+        self.assertEqual(response.status_code, 503)
+        self.assert_no_receipts()
+        self.lookup_requests.clear()
+        self.lookup_delay = 0.03
+        self.lookup_settings.participants_timeout_seconds = 0.05
+        response = await self.client.post(ENDPOINT, content=EXAMPLE, headers=HEADERS)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["detail"]["code"], "PARTICIPANT_LOOKUP_UNAVAILABLE")
+        self.assertNotIn("receipt_id", response.json())
+        self.assert_no_receipts()
+
+    async def test_unconfigured_lookup_does_not_persist(self) -> None:
+        for changes in [{"participants_url": None}, {"participants_lookup_key": None}]:
+            settings = self.lookup_settings.model_copy(update=changes)
+            with patch("modules.ingress.services.participants.get_settings", return_value=settings):
+                response = await self.client.post(ENDPOINT, content=EXAMPLE, headers=HEADERS)
+            self.assertEqual(response.status_code, 503)
+            self.assert_no_receipts()
+
+    async def test_restricted_profile_and_header_binding_before_lookup(self) -> None:
+        for body in [
+            EXAMPLE.replace(b"DEMO-BANK-A", b"OTHER-BANK"),
+            EXAMPLE.replace(b"DEMO-BANK-B", b"bank-b"),
+            EXAMPLE.replace(b"<Othr><Id>DEMO-BANK-B</Id></Othr>", b""),
+            EXAMPLE.replace(b"<Othr><Id>DEMO-BANK-B</Id></Othr>", b"<BICFI>DEMOUS33</BICFI>"),
+            EXAMPLE.replace(b"<Othr><Id>DEMO-BANK-B</Id></Othr>", b"<ClrSysMmbId><MmbId>DEMO-BANK-B</MmbId></ClrSysMmbId>"),
+            EXAMPLE.replace(b"<Othr><Id>DEMO-BANK-B</Id></Othr>", b"<LEI>12345678901234567890</LEI>"),
+            EXAMPLE.replace(b"<Othr><Id>DEMO-BANK-B</Id></Othr>", b"<Othr><Id>DEMO-BANK-B</Id><Issr>OTHER</Issr></Othr>"),
+            EXAMPLE.replace(b"</CdtrAgt>", b"<BrnchId><Id>OTHER</Id></BrnchId></CdtrAgt>"),
+            EXAMPLE.replace(
+                b"</SttlmInf>",
+                b"<InstgRmbrsmntAgt><FinInstnId><Othr><Id>OTHER</Id></Othr></FinInstnId></InstgRmbrsmntAgt></SttlmInf>",
+            ),
+            EXAMPLE.replace(b"<Dbtr><Nm>", b"<InstgAgt><FinInstnId><Othr><Id>DEMO-BANK-A</Id></Othr></FinInstnId></InstgAgt><Dbtr><Nm>"),
+            EXAMPLE.replace(b"<Othr><Id>DEMO-BANK-B</Id></Othr>", b"<BICFI>DEMOUS33</BICFI><Othr><Id>DEMO-BANK-B</Id></Othr>"),
+            EXAMPLE.replace(b"</GrpHdr>", b"<InstgAgt><FinInstnId><Othr><Id>DEMO-BANK-A</Id></Othr></FinInstnId></InstgAgt></GrpHdr>"),
+        ]:
+            response = await self.client.post(ENDPOINT, content=body, headers=HEADERS)
+            self.assertEqual(response.status_code, 422, response.text)
+            self.assertEqual(response.json()["detail"]["code"], "PARTICIPANT_UNACCEPTABLE")
+            self.assertEqual(self.lookup_requests, [])
+            self.assert_no_receipts()
+
+    async def test_all_transactions_checked_and_distinct_codes_looked_up_once(self) -> None:
+        document = etree.fromstring(EXAMPLE)
+        transfer = document[0]
+        second = deepcopy(transfer[1])
+        second.find("{*}CdtrAgt/{*}FinInstnId/{*}Othr/{*}Id").text = "DEMO-BANK-C"
+        transfer.append(second)
+        transfer[0].find("{*}NbOfTxs").text = "2"
+        self.lookup_statuses = {"DEMO-BANK-C": "INACTIVE"}
+        response = await self.client.post(ENDPOINT, content=etree.tostring(document), headers=HEADERS)
+        self.assertEqual(response.status_code, 422)
+        self.assert_no_receipts()
+        self.assertEqual(len(self.lookup_requests), 3)
+        self.lookup_requests.clear()
+        self.lookup_statuses.clear()
+        response = await self.client.post(ENDPOINT, content=etree.tostring(document), headers=HEADERS)
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(len(self.lookup_requests), 3)
+        self.lookup_requests.clear()
+        second.find("{*}DbtrAgt/{*}FinInstnId/{*}Othr/{*}Id").text = "OTHER-BANK"
+        with patch("modules.ingress.routes.messages.create_receipt") as persist:
+            response = await self.client.post(ENDPOINT, content=etree.tostring(document), headers=HEADERS)
+            self.assertEqual(response.status_code, 422)
+            persist.assert_not_called()
+        self.assertEqual(self.lookup_requests, [])
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@
 
 ## Phạm vi
 
-Một hồ sơ tương ứng một lần gọi ingress có header/XML qua validation.
+Một hồ sơ tương ứng một lần gọi ingress có header/XML qua validation/profile và mọi mã sender/receiver tự khai được tra cứu ACTIVE.
 Đây là bằng chứng gateway đã nhận và lưu message; không phải hồ sơ lệnh chuyển tiền hoặc xác nhận ngân hàng gửi đã được xác thực.
 Message có thể chứa nhiều giao dịch theo XSD V08; vẫn tạo một hồ sơ cho toàn message.
 Request sai định dạng không tạo hồ sơ ở bước này.
@@ -61,12 +61,17 @@ Giữ base model và base repository tại `gateway/common/` theo vị trí ngư
 
 ## Transaction và pipeline
 
-Route thể hiện rõ pipeline; `services/receipts.py:create_receipt()` chịu trách nhiệm bước 2:
+Route thể hiện rõ pipeline; `services/receipts.py:create_receipt()` chịu trách nhiệm bước 3:
 
 1. Route gọi validation service để kiểm tra XML/XSD, lấy `MsgId`; chưa mở DB.
-2. Route gọi `create_receipt()` với XML/header đã kiểm tra và `MsgId`.
+2. Kiểm tra profile hai ngân hàng, debtor khớp claim header; lookup mọi mã khác nhau qua HTTP nội bộ, chỉ ACTIVE tiếp tục.
+   Không lưu raw XML/receipt nếu profile/thành viên không được chấp nhận (422) hoặc dependency lỗi (503).
+3. Route gọi `create_receipt()` với XML/header đã kiểm tra và `MsgId`.
    Service mở session/transaction; tạo hồ sơ với source verification `PENDING`, ghi qua repository và flush.
-3. Commit transaction trước khi trả HTTP 201 kèm `receipt_id`.
+4. Commit transaction trước khi trả HTTP 201 kèm `receipt_id`.
+
+Không thêm cột hoặc migration trong bước lookup: `claimed_participant_id` vẫn là claim chưa xác thực, verification vẫn PENDING.
+Trạng thái ACTIVE là ảnh chụp từ service participants trước transaction receipt; không đảm bảo không thay đổi giữa lookup và commit.
 
 Service sở hữu transaction; repository không commit. Lỗi flush/commit làm rollback và trả HTTP 503,
 không trả ID của bản ghi chưa được commit và không lộ SQL/payload trong response lỗi.

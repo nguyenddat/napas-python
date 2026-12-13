@@ -16,6 +16,8 @@ uv run --locked --directory services/gateway python main.py
 
 Lệnh chạy mở HTTP server FastAPI/Uvicorn tại `http://127.0.0.1:8000`, có `GET /health`, `GET /ready` và `POST /v1/gateway/message` cho validation XML/header.
 Xem [luồng ingress](docs/services/gateway/handbook/modules/ingress/api-nhan-message.md); đã lưu hồ sơ tiếp nhận sau validation; chưa xác thực nguồn gửi, chuyển tiếp hoặc xử lý thanh toán. Chạy migration trước khi gọi ingress để tạo bảng hồ sơ; xem [database](database/README.md).
+Ingress yêu cầu participants sẵn sàng, URL/credential lookup riêng và mã sender/receiver trong mọi giao dịch đều ACTIVE.
+Xem [cấu hình gateway](docs/services/gateway/handbook/setup.md); trạng thái ACTIVE của mã tự khai chưa xác thực người gửi.
 Chỉ tạo thư mục và package khi bắt đầu viết code thực sự cần dùng, không setup trước các module rỗng.
 
 Cấu hình chung nằm tại `services/gateway/core/settings.py`, sử dụng `pydantic-settings` và `python-dotenv`.

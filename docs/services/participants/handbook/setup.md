@@ -4,6 +4,12 @@
 
 ## Cấu hình
 
+Gateway dùng `NAPAS_PARTICIPANTS_GATEWAY_LOOKUP_KEY` (32–512 ký tự) riêng cho
+[tra cứu trạng thái nội bộ](modules/membership/api-tra-cuu-noi-bo.md), không dùng khóa admin.
+Sinh secret ngẫu nhiên ngoài Git, cấp cùng giá trị cho `NAPAS_PARTICIPANTS_LOOKUP_KEY` phía gateway;
+không đưa vào frontend hoặc proxy thành viên, HTTPS ngoài loopback. Thiếu cấu hình thì lookup trả 503.
+Nếu lookup key bằng admin key, khởi tạo Settings thất bại; phải cấp hai secret khác nhau trước khi chạy.
+
 Python 3.12, dependency khóa chung trong `uv.lock`; không thêm framework mới ngoài các dependency đã có trong workspace.
 Service dùng `cryptography` để sinh cặp khóa ký Ed25519 khi phê duyệt; `uv sync` cài phiên bản đã khóa.
 

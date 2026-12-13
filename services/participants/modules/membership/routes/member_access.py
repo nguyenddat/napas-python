@@ -5,7 +5,7 @@ from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
 from core.security import require_admin
 from core.settings import get_settings
 
-from ..schemas.member_access import MemberCredential, MemberLogin, MemberProfile
+from ..schemas.member_access import KeyChallenge, KeyProof, MemberCredential, MemberLogin, MemberProfile
 from ..schemas.membership import ParticipantCode
 from ..services import member_access
 
@@ -57,3 +57,16 @@ def claim_key(request: Request, token: Token = "") -> Response:
 def provision(code: ParticipantCode, data: MemberCredential) -> dict[str, bool]:
     member_access.provision(code, data.password.get_secret_value())
     return {"provisioned": True}
+
+
+@router.post("/key-registration/challenge", response_model=KeyChallenge, dependencies=[Depends(require_origin)])
+def key_challenge(request: Request, token: Token = "") -> KeyChallenge:
+    if request.query_params or request.headers.get("content-length", "0") != "0" or "transfer-encoding" in request.headers:
+        raise HTTPException(422, detail={"code": "UNEXPECTED_TARGET", "message": "Yêu cầu challenge không nhận dữ liệu đích."})
+    return member_access.request_key_challenge(token)
+
+
+@router.post("/key-registration", dependencies=[Depends(require_origin)])
+def register_key(data: KeyProof, token: Token = "") -> dict[str, bool]:
+    member_access.prove_key(token, data)
+    return {"registered": True}

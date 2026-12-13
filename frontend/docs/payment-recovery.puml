@@ -7,8 +7,8 @@ participant "Trình duyệt" as B
 participant "Next.js" as N
 participant Switching as S
 database "DB trung tâm" as D
-participant "Ngân hàng demo" as A
-database "SQLite ngân hàng" as L
+participant "Ngân hàng nhận\n(adapter riêng)" as A
+database "SQLite ngân hàng nhận" as L
 note over B,S
   Next.js chỉ chuyển napas_operator_session và Origin cấu hình.
   Switching xác thực phiên trước nghiệp vụ. POST còn kiểm tra Origin ở cả hai lớp.
@@ -46,7 +46,7 @@ opt Lệnh đang PROCESSING hoặc UNKNOWN
   alt Đã có ACCEPTED hoặc REJECTED
     S --> N: 200 Payment, không gửi lại
   else Còn PROCESSING hoặc UNKNOWN
-    S -> A: POST /internal/switch/executions\nX-Switch-Key, cùng payment_id và chỉ thị đã lưu
+    S -> A: POST /internal/switch/credits\nkhóa riêng ngân hàng nhận, cùng payment_id và chỉ thị đã lưu
     A -> L: Tra bằng chứng chống trùng\nChỉ thực hiện nếu chưa ghi nhận
     L --> A: Bằng chứng cũ hoặc COMMIT riêng
     alt Bằng chứng hợp lệ

@@ -1,5 +1,5 @@
 @startuml
-title Payment và UNKNOWN: dùng cùng định danh để đối soát local
+title Payment liên ngân hàng: ghi có tại ngân hàng nhận, ngân hàng gửi chốt qua status ký
 hide footbox
 autonumber
 skinparam shadowing false
@@ -8,28 +8,30 @@ actor "Operator có quyền / worker đã opt-in" as C
 participant "Switching payment service" as S
 database "DB toàn cục\nswitch_payments" as D
 participant "Gateway HTTP" as G
-participant "Participants HTTP" as P
-participant "Bank demo HTTP" as B
-database "Kho ngân hàng giả\nSQLite riêng" as K
+participant "Participants HTTP\n/internal lookup" as P
+participant "Ngân hàng nhận\n(adapter riêng)" as R
+database "Kho ngân hàng nhận" as RK
+participant "Ngân hàng gửi\n(reconciler)" as A
+database "Kho ngân hàng gửi" as AK
 
 note over C,S: HTTP operator kiểm tra demo + admin key hoặc phiên operator/Origin.\nWorker gọi service trong cùng tiến trình, không gọi route nội bộ.
 C -> S: process(receipt_id, local_demo_authorized=true)
 S -> D: BEGIN đọc payment theo receipt; kết thúc transaction
 alt Receipt đã có payment
-  S --> C: Trạng thái hiện tại; process không tự gửi lại bank
+  S --> C: Trạng thái hiện tại; process không tự gửi lại ngân hàng
 else Chưa có
-  S -> G: GET /v1/gateway/receipts/{id} + key nội bộ
+  S -> G: GET /v1/gateway/receipts/{id} + X-Internal-Key
   G --> S: Receipt + hash/bytes + proof local hoặc lỗi
   S -> S: Đối chiếu receipt/hash/XML/profile; nếu require_signed_ingress thì cần proof
   break Receipt/proof/profile không hợp lệ hoặc upstream lỗi
-    S --> C: 404 / 409 / 422 / 503; chưa tạo ý định
+    S --> C: 404 / 409 / 422 / 503; chưa tạo payment
   end
-  loop Hai ngân hàng gửi và nhận
-    S -> P: GET /v1/participants/{bank} + key backend
-    P --> S: ACTIVE và đúng code hoặc lỗi
+  loop Ngân hàng gửi rồi ngân hàng nhận
+    S -> P: GET /internal/v1/participants/{bank} + X-Switching-Key (chỉ đọc)
+    P --> S: {status, public_key} hoặc lỗi
   end
-  break Thành viên không ACTIVE hoặc upstream lỗi
-    S --> C: 409 / 503; chưa gọi bank
+  break Participants lỗi / credential sai
+    S --> C: 503 PARTICIPANTS_UNAVAILABLE; chưa tạo payment, worker RETRY
   end
   S -> D: BEGIN IMMEDIATE; kiểm tra lại receipt hoặc sender+MsgId
   alt Đã có, fingerprint khác
@@ -38,32 +40,31 @@ else Chưa có
   else Đã có, fingerprint trùng
     S -> D: COMMIT không tạo mới
     S --> C: Payment gốc
+  else Một bên không ACTIVE hoặc ngân hàng nhận chưa có trong danh bạ kết nối
+    S -> D: INSERT REJECTED + reason SOURCE_NOT_ACTIVE / RECEIVER_NOT_ACTIVE / RECEIVER_NOT_CONNECTED; COMMIT
+    S --> C: REJECTED cuối cùng; không gọi ngân hàng nào
   else Ý định mới
     S -> D: INSERT PROCESSING + instruction; COMMIT trước HTTP
-    S -> B: POST /internal/switch/executions\nkey + payment ID + instruction
-    B -> K: BEGIN IMMEDIATE; khớp lệnh/hold, kiểm tra execution
-    alt Đã có cùng ID/fingerprint
-      K --> B: Bằng chứng cũ; không ghi tiền thêm
-    else Lệnh hợp lệ, đủ tiền/giới hạn
-      B -> K: Debit người gửi + credit người nhận + ACCEPTED evidence
-    else Lệnh xác định bị từ chối do tiền/giới hạn
-      B -> K: REJECTED evidence; không đổi số dư sổ
+    S -> R: POST {bank_endpoints[nhận]}/internal/switch/credits\nX-Switch-Key riêng của ngân hàng nhận + payment ID + instruction
+    R -> RK: BEGIN IMMEDIATE; tra payment_id hoặc sender+MsgId
+    alt Đã có cùng fingerprint
+      RK --> R: Bằng chứng cũ; không ghi có thêm
+    else Đã có, nội dung khác
+      R --> S: 409; switching coi là UNKNOWN chờ đối soát
+    else Tài khoản nhận tồn tại, trong hạn mức
+      R -> RK: Ghi có + incoming_credits ACCEPTED
+    else Không có tài khoản / vượt hạn mức
+      R -> RK: incoming_credits REJECTED; không đổi số dư
     end
-    B -> K: COMMIT trước HTTP response
+    R -> RK: COMMIT trước HTTP response
     alt Response hợp lệ tới switching
-      B --> S: ACCEPTED / REJECTED + reference
-    else Timeout / lỗi HTTP / response sai
-      B --x S: Caller chưa rõ bank đã commit hay chưa
+      R --> S: ACCEPTED / REJECTED + reference
+    else Timeout / ngân hàng nhận sập / response sai
+      R --x S: Chưa rõ ngân hàng nhận đã commit hay chưa
       S -> S: Kết quả UNKNOWN; không tự giải phóng tiền
     end
-    S -> D: BEGIN IMMEDIATE; chỉ đổi PROCESSING/UNKNOWN; flush
-    alt DB/commit lỗi
-      S -> D: ROLLBACK; ý định trước HTTP vẫn còn
-      S --> C: 503; cần tra cứu trước khi tạo ý định mới
-    else Commit bằng chứng
-      S -> D: COMMIT
-      S --> C: Payment; ACCEPTED vẫn settlement PENDING
-    end
+    S -> D: BEGIN IMMEDIATE; chỉ đổi PROCESSING/UNKNOWN; COMMIT
+    S --> C: Payment; ACCEPTED vẫn settlement PENDING
   end
 end
 
@@ -71,10 +72,26 @@ end
 C -> S: dispatch(cùng payment_id)\nHTTP operator: POST /v1/payments/{id}/reconcile
 S -> D: BEGIN đọc instruction/trạng thái; kết thúc transaction
 alt Payment đã ACCEPTED/REJECTED
-  S --> C: Trả trạng thái cũ, không gọi bank
+  S --> C: Trả trạng thái cũ, không gọi ngân hàng
 else PROCESSING/UNKNOWN
-  ref over S,K: Gọi bank cùng ID/instruction và lưu bằng chứng như trên;\nexecution chống trùng, UNKNOWN không đủ điều kiện clearing
+  ref over S,RK: Gọi lại ngân hàng nhận cùng payment ID/instruction;\nadapter chống trùng nên không ghi có hai lần
   S --> C: Payment sau commit hoặc lỗi an toàn
 end
-note over D,K: Hai ngân hàng demo chung một kho giả, không chứng minh xử lý hai core độc lập.\nLỗi bank không xác định duy nhất lệnh gốc để UNKNOWN, không được suy thành REJECTED.
+
+== Ngân hàng gửi chốt ghi nợ (tiến trình reconciler của ngân hàng gửi) ==
+loop Mỗi vài giây, lệnh RECEIVED chưa có kết quả cuối
+  A -> G: POST /v1/gateway/status {receipt_id}\nký LOCAL_ED25519_V1 bằng khóa của ngân hàng gửi
+  G -> G: Xác thực chữ ký + ACTIVE; chỉ receipt thuộc chính ngân hàng gửi
+  G -> S: GET /internal/payments/receipts/{id} + X-Internal-Key
+  S --> G: processing_state, payment_id
+  G --> A: Trạng thái
+  alt ACCEPTED
+    A -> AK: BEGIN IMMEDIATE; trừ sổ đúng số đã giữ chỗ + transfer_outcomes; COMMIT
+  else REJECTED
+    A -> AK: BEGIN IMMEDIATE; transfer_outcomes REJECTED (giải phóng giữ chỗ); COMMIT
+  else PROCESSING / UNKNOWN / chưa có payment / lỗi mạng
+    A -> A: Giữ nguyên giữ chỗ, tra cứu lại vòng sau
+  end
+end
+note over A,AK: Lệnh SUBMITTING/UNKNOWN chưa có receipt không được tự giải phóng;\nlegacy unsigned không có status ký nên ngân hàng gửi giữ chỗ tới khi đối soát ngoài hệ thống.
 @enduml

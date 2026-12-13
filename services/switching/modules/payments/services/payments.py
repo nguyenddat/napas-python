@@ -2,6 +2,8 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from core.settings import get_settings
+
 from ..exceptions import failure
 from ..models.payments import ClearingBatch, Payment
 from ..repositories.payments import PaymentRepository, transaction
@@ -46,12 +48,19 @@ def process(data: ProcessReceipt) -> PaymentResult:
         if existing:
             return result(session, existing)
 
-    # 2. Đọc hồ sơ qua HTTP và kiểm tra hai thành viên; quyền local không phải xác thực chữ ký ISO.
+    # 2. Đọc hồ sơ qua HTTP; quyền local không phải xác thực chữ ký ISO.
     instruction, fingerprint = clients.load_instruction(data.receipt_id)
-    for bank in [instruction.source_bank, instruction.destination_bank]:
-        clients.require_active(bank)
 
-    # 3. Khóa ghi, chống trùng theo ngân hàng gửi/MsgId và commit ý định trước HTTP.
+    # 2.1. Thành viên không còn ACTIVE hoặc ngân hàng nhận chưa kết nối là từ chối nghiệp vụ cuối cùng, không gọi ngân hàng.
+    rejection = None
+    for role, bank in [("SOURCE", instruction.source_bank), ("RECEIVER", instruction.destination_bank)]:
+        if clients.participant_status(bank) != "ACTIVE":
+            rejection = f"{role}_NOT_ACTIVE"
+            break
+    if rejection is None and instruction.destination_bank not in get_settings().bank_endpoints:
+        rejection = "RECEIVER_NOT_CONNECTED"
+
+    # 3. Khóa ghi, chống trùng theo ngân hàng gửi/MsgId và commit ý định (hoặc từ chối cuối) trước HTTP.
     with transaction(write=True) as session:
         repository = PaymentRepository(session)
         existing = repository.find(data.receipt_id, instruction.source_bank, instruction.message_id)
@@ -69,22 +78,27 @@ def process(data: ProcessReceipt) -> PaymentResult:
                 currency=instruction.currency,
                 fingerprint=fingerprint,
                 instruction=instruction.model_dump(),
+                processing_state="REJECTED" if rejection else "PROCESSING",
+                reason=rejection,
             )
         )
+        if rejection:
+            return result(session, payment)
         identifier = payment.id
     return dispatch(identifier)
 
 
 def dispatch(identifier: UUID) -> PaymentResult:
-    # 4. Gửi cùng định danh tới ngân hàng demo có chống trùng bền vững; không giữ khóa DB khi chờ HTTP.
+    # 4. Gửi cùng định danh tới adapter ngân hàng nhận có chống trùng bền vững; không giữ khóa DB khi chờ HTTP.
     with transaction() as session:
         payment = PaymentRepository(session).get(identifier)
         if payment.processing_state not in {"PROCESSING", "UNKNOWN"}:
             return result(session, payment)
-        instruction = payment.instruction
-    bank_result = clients.execute_bank(identifier, instruction)
+        destination_bank, instruction = payment.destination_bank, payment.instruction
+    bank_result = clients.credit_receiver(identifier, destination_bank, instruction)
 
-    # 5. Lưu bằng chứng sau phản hồi; UNKNOWN không được đưa vào bù trừ hoặc tự giải phóng tiền.
+    # 5. Lưu bằng chứng sau phản hồi; ngân hàng gửi đọc kết quả qua status ký để chốt ghi nợ hoặc giải phóng giữ chỗ.
+    # UNKNOWN không được đưa vào bù trừ hoặc tự giải phóng tiền.
     with transaction(write=True) as session:
         payment = PaymentRepository(session).get(identifier)
         if payment.processing_state in {"PROCESSING", "UNKNOWN"}:

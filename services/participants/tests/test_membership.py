@@ -24,6 +24,7 @@ from services.participants.modules.membership.models.membership import Membershi
 
 ADMIN_KEY = "test-only-admin-key-with-at-least-32-chars"
 LOOKUP_KEY = "test-only-lookup-key-with-at-least-32-chars"
+SWITCHING_KEY = "test-only-switching-lookup-key-with-32-chars"
 APPLICATION = {
     "legal_name": "Ngân hàng thử nghiệm A",
     "registration_number": "DEMO-REG-001",
@@ -49,7 +50,10 @@ class MembershipTests(unittest.IsolatedAsyncioTestCase):
         for target, value in [
             ("modules.membership.services.membership.get_engine", self.engine),
             ("modules.health.routes.get_engine", self.engine),
-            ("core.security.get_settings", Settings(_env_file=None, admin_key=SecretStr(ADMIN_KEY), gateway_lookup_key=LOOKUP_KEY)),
+            (
+                "core.security.get_settings",
+                Settings(_env_file=None, admin_key=SecretStr(ADMIN_KEY), gateway_lookup_key=LOOKUP_KEY, switching_lookup_key=SWITCHING_KEY),
+            ),
             ("modules.health.routes.get_settings", Settings(_env_file=None, admin_key=SecretStr(ADMIN_KEY))),
             ("modules.membership.services.member_security.get_settings", Settings(_env_file=None, allow_admin_key_export=True)),
         ]:
@@ -349,6 +353,25 @@ class MembershipTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await client.post(APPLICATIONS, json=APPLICATION)).status_code, 401)
             self.assertEqual((await client.post(path)).status_code, 405)
 
+    async def test_switching_lookup_uses_own_header_and_rejects_mixed_credentials(self) -> None:
+        identifier = await self.submit()
+        await self.approve(identifier)
+        path = "/internal/v1/participants/BANK-A"
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://participants.test") as client:
+            self.assertEqual((await client.get(path, headers={"X-Switching-Key": SWITCHING_KEY})).json()["status"], "INACTIVE")
+            for headers in [
+                {"X-Switching-Key": LOOKUP_KEY},
+                {"X-Gateway-Key": SWITCHING_KEY},
+                {"X-Switching-Key": ADMIN_KEY},
+                {"X-Gateway-Key": LOOKUP_KEY, "X-Switching-Key": SWITCHING_KEY},
+            ]:
+                self.assertEqual((await client.get(path, headers=headers)).status_code, 401)
+            self.assertEqual((await client.get("/v1/participants/BANK-A", headers={"X-Switching-Key": SWITCHING_KEY})).status_code, 401)
+            only_gateway = Settings(_env_file=None, admin_key=ADMIN_KEY, gateway_lookup_key=LOOKUP_KEY)
+            with patch("core.security.get_settings", return_value=only_gateway):
+                self.assertEqual((await client.get(path, headers={"X-Switching-Key": SWITCHING_KEY})).status_code, 401)
+                self.assertEqual((await client.get(path, headers={"X-Gateway-Key": LOOKUP_KEY})).status_code, 200)
+
     async def test_lookup_is_read_only_and_storage_error_is_safe(self) -> None:
         identifier = await self.submit()
         await self.approve(identifier)
@@ -379,6 +402,9 @@ class LookupSettingsTests(unittest.TestCase):
             with self.assertRaises(ValidationError) as failure:
                 Settings(_env_file=None, admin_key=secret, gateway_lookup_key=secret)
             self.assertNotIn(ADMIN_KEY, str(failure.exception))
+        for changes in [{"switching_lookup_key": ADMIN_KEY}, {"switching_lookup_key": LOOKUP_KEY}]:
+            with self.assertRaises(ValidationError):
+                Settings(_env_file=None, admin_key=ADMIN_KEY, gateway_lookup_key=LOOKUP_KEY, **changes)
         settings = Settings(_env_file=None, admin_key=ADMIN_KEY, gateway_lookup_key=LOOKUP_KEY)
         self.assertNotEqual(settings.admin_key.get_secret_value(), settings.gateway_lookup_key.get_secret_value())
 

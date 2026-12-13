@@ -10,8 +10,8 @@ participant "Switching" as S
 database "DB trung tâm" as D
 participant Gateway as G
 participant Participants as P
-participant "Ngân hàng demo" as A
-database "SQLite ngân hàng" as L
+participant "Ngân hàng nhận\n(adapter riêng)" as A
+database "SQLite ngân hàng nhận" as L
 note over U,G: Gateway đã trả RECEIVED. Tiếp nhận chưa phải kết quả thanh toán.
 U -> B: Nhập receipt_id
 B -> N: POST /api/operator/payments\n{receipt_id, local_demo_authorized: true}
@@ -31,12 +31,12 @@ break Thiếu bằng chứng ký khi cấu hình yêu cầu
   N --> B: 409, chưa tạo lệnh
 end
 loop Ngân hàng gửi và nhận
-  S -> P: GET /v1/participants/{bank}\nX-Admin-Key của Participants
-  P --> S: Hồ sơ thành viên, yêu cầu ACTIVE
+  S -> P: GET /internal/v1/participants/{bank}\nX-Switching-Key chỉ đọc
+  P --> S: status, public_key
 end
-break Thành viên chưa đăng ký hoặc chưa hoạt động
-  S --> N: 409 PARTICIPANT_NOT_ACTIVE
-  N --> B: 409, không gọi ngân hàng
+break Participants lỗi
+  S --> N: 503 PARTICIPANTS_UNAVAILABLE
+  N --> B: 503, chưa tạo lệnh
 end
 note over S,P: Các khóa gọi nội bộ do Switching giữ. Không chuyển qua Next.js.
 S -> D: Khóa ghi, kiểm tra lại receipt_id và ngân hàng gửi + MsgId
@@ -45,11 +45,14 @@ alt Trùng nhưng fingerprint khác
   S --> N: 409 PAYMENT_IDEMPOTENCY_CONFLICT
 else Trùng cùng nội dung
   S --> N: 200 Payment hiện có
+else Một bên không ACTIVE hoặc ngân hàng nhận chưa kết nối
+  S -> D: Ghi REJECTED kèm lý do, COMMIT
+  S --> N: 200 Payment REJECTED, không gọi ngân hàng
 else Lệnh mới
   S -> D: Ghi PROCESSING, COMMIT ý định
   S -> D: Đọc lại lệnh, đóng transaction trước HTTP
-  S -> A: POST /internal/switch/executions\nX-Switch-Key, payment_id và chỉ thị
-  A -> L: Đối chiếu lệnh gốc và chống trùng\nNếu chấp nhận, ghi nợ và ghi có cùng bằng chứng
+  S -> A: POST /internal/switch/credits\nkhóa riêng ngân hàng nhận, payment_id và chỉ thị
+  A -> L: Chống trùng, kiểm tra tài khoản nhận\nNếu chấp nhận, ghi có cùng bằng chứng
   L --> A: COMMIT riêng hoặc kết quả đã lưu
   alt Phản hồi hợp lệ
     A --> S: payment_id, message_id, reference, reason\nstatus = ACCEPTED hoặc REJECTED
@@ -62,5 +65,5 @@ else Lệnh mới
 end
 N --> B: Giữ mã HTTP và nội dung, no-store
 B --> U: Hiển thị lỗi hoặc tách processing_state và settlement_state
-note over B,S: ACCEPTED có thể còn PENDING. Worker tùy chọn chạy độc lập với thao tác này.
+note over B,S: ACCEPTED có thể còn PENDING. Ngân hàng gửi tự trừ sổ khi đọc status ký. Worker tùy chọn chạy độc lập.
 @enduml

@@ -5,6 +5,7 @@ Tài liệu riêng của service nằm tại `docs/services/<ten-service>/handbo
 
 - [Kiến trúc workspace](kien-truc.md).
 - [Setup workspace](setup.md).
+- [Môi trường Docker dev: NAPAS + hai ngân hàng](docker-local.md).
 - [Dữ liệu và migration toàn cục](du-lieu-va-migration.md).
 - [Quy ước viết mã và tài liệu](quy-uoc-code.md).
 - [Luồng 1 — xác thực ngân hàng tại gateway](luong-1-xac-thuc-thanh-vien.md).

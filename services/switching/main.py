@@ -62,8 +62,12 @@ def ready() -> dict:
                 settings.gateway_key,
                 404,
             ),
-            (settings.participants_url.rstrip("/") + "/v1/participants?limit=1", "X-Admin-Key", settings.participants_key, 200),
-            (settings.bank_demo_url.rstrip("/") + "/internal/switch/ready", "X-Switch-Key", settings.bank_demo_key, 200),
+            (
+                settings.participants_url.rstrip("/") + "/internal/v1/participants/READINESS-PROBE",
+                "X-Switching-Key",
+                settings.participants_lookup_key,
+                200,
+            ),
         ]:
             if upstream_request("GET", url, header, key).status_code != expected:
                 raise ValueError

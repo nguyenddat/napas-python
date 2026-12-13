@@ -5,6 +5,7 @@ from hashlib import sha256
 from uuid import UUID
 
 import httpx
+from fastapi import HTTPException
 from lxml import etree
 from pydantic import SecretStr, ValidationError
 
@@ -62,7 +63,8 @@ def load_instruction(receipt_id: UUID) -> tuple[Instruction, str]:
         if not amount.is_finite() or amount != amount.to_integral_value() or not 0 < amount <= 999_999_999_999:
             raise ValueError
         memo_nodes = transaction.findall("p:RmtInf/p:Ustrd", ns)
-        if len(memo_nodes) > 1:
+        debtor_nodes = transaction.findall("p:Dbtr/p:Nm", ns)
+        if len(memo_nodes) > 1 or len(debtor_nodes) > 1:
             raise ValueError
         instruction = Instruction(
             message_id=message.findtext("p:GrpHdr/p:MsgId", namespaces=ns),
@@ -73,6 +75,7 @@ def load_instruction(receipt_id: UUID) -> tuple[Instruction, str]:
             amount=int(amount),
             currency="VND",
             memo=(memo_nodes[0].text or "") if memo_nodes else "",
+            debtor_name=(debtor_nodes[0].text or "") if debtor_nodes else "",
         )
         if (
             instruction.source_bank != receipt["claimed_participant_id"]
@@ -92,32 +95,33 @@ def load_instruction(receipt_id: UUID) -> tuple[Instruction, str]:
         ) from error
 
 
-def require_active(bank: str) -> None:
+def participant_status(bank: str) -> str:
+    # Tra cứu chỉ đọc bằng credential riêng của switching; không giữ admin key participants.
     settings = get_settings()
     try:
-        response = request("GET", settings.participants_url.rstrip("/") + f"/v1/participants/{bank}", "X-Admin-Key", settings.participants_key)
-        if response.status_code == 404:
-            raise failure(409, "PARTICIPANT_NOT_ACTIVE", "Thành viên chưa đăng ký hoặc chưa hoạt động.")
+        response = request(
+            "GET", settings.participants_url.rstrip("/") + f"/internal/v1/participants/{bank}", "X-Switching-Key", settings.participants_lookup_key
+        )
         response.raise_for_status()
-        participant = response.json()
-        if participant["code"] != bank:
+        status = response.json()["status"]
+        if status not in {"UNKNOWN", "INACTIVE", "ACTIVE", "SUSPENDED", "TERMINATED"}:
             raise ValueError
-        if participant["status"] != "ACTIVE":
-            raise failure(409, "PARTICIPANT_NOT_ACTIVE", "Thành viên chưa hoạt động.")
+        return status
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
         raise failure(503, "PARTICIPANTS_UNAVAILABLE", "Không kiểm tra được tư cách thành viên.") from error
 
 
-def execute_bank(payment_id: UUID, instruction: dict) -> dict:
+def require_active(bank: str) -> None:
+    if participant_status(bank) != "ACTIVE":
+        raise failure(409, "PARTICIPANT_NOT_ACTIVE", "Thành viên chưa đăng ký hoặc chưa hoạt động.")
+
+
+def credit_receiver(payment_id: UUID, destination_bank: str, instruction: dict) -> dict:
+    # Gửi lệnh ghi có tới adapter của chính ngân hàng nhận; lỗi mạng/hợp đồng giữ UNKNOWN để đối soát cùng payment_id.
     settings = get_settings()
     try:
-        response = request(
-            "POST",
-            settings.bank_demo_url.rstrip("/") + "/internal/switch/executions",
-            "X-Switch-Key",
-            settings.bank_demo_key,
-            json={"payment_id": str(payment_id), **instruction},
-        )
+        url = settings.bank_endpoints[destination_bank].rstrip("/") + "/internal/switch/credits"
+        response = request("POST", url, "X-Switch-Key", settings.bank_keys[destination_bank], json={"payment_id": str(payment_id), **instruction})
         response.raise_for_status()
         result = response.json()
         if (
@@ -131,5 +135,5 @@ def execute_bank(payment_id: UUID, instruction: dict) -> dict:
         ):
             raise ValueError
         return result
-    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, HTTPException):
         return {"status": "UNKNOWN", "reference": None, "reason": "BANK_RESULT_UNKNOWN"}

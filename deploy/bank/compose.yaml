@@ -1,0 +1,63 @@
+# Deployment của MỘT ngân hàng thành viên; chạy nhiều lần với env file khác nhau (bank-a.env, bank-b.env).
+# Ngân hàng có network, kho dữ liệu và kho khóa riêng; chỉ gọi NAPAS qua cổng publish (gateway, cổng thành viên).
+# Cổng ${BANK_PORT} vừa là giao diện khách hàng vừa là adapter /internal/switch để NAPAS gửi lệnh ghi có.
+name: ${BANK_PROJECT:?Dùng --env-file deploy/bank/bank-x.env}
+
+x-image: &image
+  build:
+    context: ../..
+    dockerfile: deploy/bank/Dockerfile
+  image: napas-bank-demo:dev
+  restart: unless-stopped
+  extra_hosts: ["host.docker.internal:host-gateway"]
+  volumes: [bank-data:/data, bank-keys:/keys]
+  environment: &bank-env
+    BANK_DEMO_BANK_CODE: ${BANK_DEMO_BANK_CODE}
+    BANK_DEMO_BANK_NAME: ${BANK_DEMO_BANK_NAME}
+    BANK_DEMO_COUNTERPARTY_BANKS: '["BANK_A", "BANK_B"]'
+    BANK_DEMO_DATABASE_PATH: /data/bank.db
+    BANK_DEMO_SIGNING_KEY_FILE: /keys/${BANK_DEMO_BANK_CODE}.pem
+    BANK_DEMO_SWITCH_KEY: ${BANK_DEMO_SWITCH_KEY}
+    BANK_DEMO_GATEWAY_URL: http://host.docker.internal:38000
+    BANK_DEMO_PORTAL_URL: http://host.docker.internal:38030
+    BANK_DEMO_PORTAL_ORIGIN: http://localhost:38030
+    BANK_DEMO_MEMBER_PASSWORD: ${BANK_DEMO_MEMBER_PASSWORD}
+    BANK_DEMO_HOST: 0.0.0.0
+    BANK_DEMO_PORT: "8010"
+    BANK_DEMO_SECURE_COOKIE: "false"
+
+services:
+  seed:
+    <<: *image
+    restart: "no"
+    command: ["python", "main.py", "--seed"]
+
+  onboard:
+    <<: *image
+    profiles: ["tools"]
+    restart: "no"
+    command: ["python", "onboard.py"]
+
+  bank:
+    <<: *image
+    command: ["python", "main.py"]
+    ports:
+      - "127.0.0.1:${BANK_PORT}:8010"
+      - "${HOST_BRIDGE_IP:?Chạy deploy/up.sh hoặc đặt HOST_BRIDGE_IP}:${BANK_PORT}:8010"
+    depends_on:
+      seed: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/api/bank', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  reconciler:
+    <<: *image
+    command: ["python", "reconciler.py"]
+    depends_on:
+      bank: {condition: service_healthy}
+
+volumes:
+  bank-data:
+  bank-keys:

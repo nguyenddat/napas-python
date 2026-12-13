@@ -14,13 +14,14 @@ uv run --locked alembic -c database/alembic.ini upgrade head
 
 Các tiến trình gateway, participants, switching dùng cùng NAPAS_DATABASE_URL tuyệt đối/chuẩn hóa từ gốc workspace.
 `src_demo` dùng BANK_DEMO_DATABASE_PATH riêng, chạy seed lặp không reset dữ liệu.
-Chọn bốn khóa ngẫu nhiên khác nhau ở server, không đưa vào frontend:
+Chọn các khóa ngẫu nhiên khác nhau ở server, không đưa vào frontend:
 
 | Cặp cấu hình phải khớp | Mục đích |
 | --- | --- |
 | Gateway `NAPAS_INTERNAL_KEY` / switching `NAPAS_SWITCHING_GATEWAY_KEY` | Đọc receipt chứa XML |
-| Participants `NAPAS_PARTICIPANTS_ADMIN_KEY` / switching `NAPAS_SWITCHING_PARTICIPANTS_KEY` | Kiểm tra thành viên |
-| Demo `BANK_DEMO_SWITCH_KEY` / switching `NAPAS_SWITCHING_BANK_DEMO_KEY` | Thực thi kho tiền giả |
+| Participants `NAPAS_PARTICIPANTS_SWITCHING_LOOKUP_KEY` / switching `NAPAS_SWITCHING_PARTICIPANTS_LOOKUP_KEY` | Tra cứu thành viên chỉ đọc; khác admin key và lookup key của gateway |
+| Mỗi ngân hàng `BANK_DEMO_SWITCH_KEY` / switching `NAPAS_SWITCHING_BANK_KEYS[mã]` | Gửi lệnh ghi có tới adapter của ngân hàng đó |
+| Switching `NAPAS_SWITCHING_BANK_ENDPOINTS[mã]` | Base URL adapter từng ngân hàng (không phải secret) |
 | Switching `NAPAS_SWITCHING_ADMIN_KEY` | CLI vận hành; frontend dùng phiên operator riêng |
 
 Đặt `NAPAS_SWITCHING_LOCAL_DEMO_ENABLED=true`, URL upstream đúng cổng và các khóa tối thiểu 32 ký tự;
@@ -44,12 +45,16 @@ Chạy mỗi lệnh trong terminal riêng:
 ```powershell
 uv run --locked --directory services/gateway python main.py
 uv run --locked --directory services/participants python main.py
+uv run --locked --directory services/switching python main.py
+# Mỗi ngân hàng một bộ biến BANK_DEMO_* riêng (mã, cổng, kho, khóa ký, khóa switch); xem src_demo/README.md.
 uv run --locked --directory src_demo python main.py --seed
 uv run --locked --directory src_demo python main.py
-uv run --locked --directory services/switching python main.py
+uv run --locked --directory src_demo python reconciler.py
 ```
 
-Health ở /health; readiness ở /ready kiểm tra mọi bảng switching và ba upstream qua key, không ghi tiền.
+Cách dựng đầy đủ bằng Docker, NAPAS và từng ngân hàng là deployment riêng: [môi trường Docker dev](../../../handbook/docker-local.md).
+Health ở /health; readiness ở /ready kiểm tra mọi bảng switching, gateway và lookup participants qua key, không ghi tiền;
+không phụ thuộc ngân hàng thành viên nào.
 Probe không xác nhận private key signer, mọi bảng participants, hạn mức hoặc khả năng quyết toán rail thật.
 Ngân hàng demo gửi lệnh, giữ tiền, trả receipt; operator dùng receipt để xử lý rồi chốt kỳ/nạp/settle.
 Đọc [hợp đồng API, trạng thái và phục hồi](../../../handbook/backend-frontend-integration.md).
@@ -70,10 +75,11 @@ uv run --locked ruff format --check .
 uv run --locked python -m compileall -q database services src_demo
 ```
 
-Unit test dùng SQLite tạm. Integration khởi động bốn HTTP process với cổng động, vô hiệu .env
-của service, khóa ngẫu nhiên, một DB trung tâm tạm và một DB ngân hàng tạm.
+Unit test dùng SQLite tạm. Integration khởi động năm HTTP process (gateway, participants, switching, BANK_A, BANK_B) với cổng động,
+vô hiệu .env của service, khóa ngẫu nhiên, một DB trung tâm tạm và một DB riêng cho mỗi ngân hàng.
 Tạo thành viên thật qua HTTP với AES escrow tạm, không chạm OpenBao; tạo lệnh qua XML/XSD gateway,
-kiểm tra debit/credit đúng một lần, rollback thiếu nguồn, ledger cân bằng và operator login/logout.
+kiểm tra ngân hàng nhận ghi có đúng một lần, ngân hàng gửi (chế độ ký, có reconciler) trừ sổ đúng một lần,
+tổng tiền hai kho bảo toàn, rollback thiếu nguồn, ledger cân bằng và operator login/logout.
 Các process/DB tạm tự dọn, không xóa volume hoặc dừng service đang dùng.
 
 `--signed` bật profile LOCAL_ED25519_V1 và secured switching; chỉ fixture này opt-in admin PEM với khóa ngẫu nhiên
@@ -99,5 +105,5 @@ Worker chỉ đưa receipt ký vào xử lý và phục hồi cùng payment ID; 
 Lease, retry, FAILED và requeue theo receipt ID được mô tả tại
 [bàn giao tự động](../../gateway/handbook/modules/ingress/api-ban-giao-tu-dong.md).
 FAILED delivery không bỏ hold/khẳng định REJECTED. Không requeue bằng payment ID mới khi lỗi mạng.
-`--automatic --response-loss` dùng proxy chỉ trong test để bank commit rồi mất response;
-tiến trình worker mới phục hồi cùng ID, một execution/debit/credit và ledger vẫn cân bằng.
+`--automatic --response-loss` dùng proxy chỉ trong test để ngân hàng nhận commit ghi có rồi mất response;
+tiến trình worker mới phục hồi cùng ID, một lần ghi có/trừ sổ và ledger vẫn cân bằng.

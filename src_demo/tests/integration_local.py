@@ -45,7 +45,7 @@ def run(*, serve: bool = False) -> None:
         lookup_key = uuid4().hex + uuid4().hex
         admin_key = uuid4().hex + uuid4().hex
         environment = {
-            **{key: value for key, value in os.environ.items() if not key.startswith("NAPAS_PARTICIPANTS_")},
+            **{key: value for key, value in os.environ.items() if not key.startswith(("NAPAS_", "BANK_DEMO_"))},
             "PYTHONIOENCODING": "utf-8",
             "NAPAS_DATABASE_URL": f"sqlite:///{(directory / 'gateway.db').as_posix()}",
             "NAPAS_HOST": "127.0.0.1",
@@ -59,6 +59,7 @@ def run(*, serve: bool = False) -> None:
             "NAPAS_PARTICIPANTS_ALLOW_ADMIN_KEY_EXPORT": "true",
             "NAPAS_PARTICIPANTS_HOST": "127.0.0.1",
             "NAPAS_PARTICIPANTS_PORT": str(participants_port),
+            "BANK_DEMO_BANK_CODE": "BANK_A",
             "BANK_DEMO_DATABASE_PATH": str(directory / "bank.db"),
             "BANK_DEMO_GATEWAY_URL": f"http://127.0.0.1:{gateway_port}",
             "BANK_DEMO_GATEWAY_TIMEOUT": "3",
@@ -125,7 +126,7 @@ def run(*, serve: bool = False) -> None:
 
             # 3. Đăng nhập và chuyển tiền qua HTTP thật tới gateway thật.
             with httpx.Client(base_url=base_url, timeout=10, trust_env=False) as client:
-                login = client.post("/api/login", json={"bank": "BANK_A", "username": "alice", "password": "Demo@12345"})
+                login = client.post("/api/login", json={"username": "alice", "password": "Demo@12345"})
                 assert login.status_code == 200, login.text
                 client.headers["X-CSRF-Token"] = login.json()["csrf"]
                 data = {
@@ -133,6 +134,7 @@ def run(*, serve: bool = False) -> None:
                     "account_id": 1,
                     "destination_bank": "BANK_B",
                     "destination_number": "200001",
+                    "recipient_name": "Trần Bình",
                     "amount": 250000,
                     "memo": "Chuyển thử qua gateway thật",
                 }

@@ -1,5 +1,5 @@
 @startuml
-title Phục hồi sau bank commit hoặc mất ack — tiền giả local
+title Phục hồi sau khi ngân hàng nhận commit hoặc mất ack — tiền giả local
 hide footbox
 autonumber
 skinparam shadowing false
@@ -7,17 +7,17 @@ skinparam maxMessageSize 85
 participant "Worker A / payment service" as A
 participant "Gateway handoff HTTP" as G
 database "DB trung tâm\noutbox / payment (khác chủ sở hữu module)" as D
-participant "Bank demo HTTP" as B
-database "Kho tiền giả\nSQLite riêng" as K
+participant "Ngân hàng nhận HTTP\n(adapter riêng)" as B
+database "Kho ngân hàng nhận\nSQLite riêng" as K
 participant "Worker B / payment service\ntiến trình khởi động lại" as N
 
 A -> G: Claim bằng key nội bộ
 G -> D: BEGIN IMMEDIATE; lease token A; COMMIT
 G --> A: Receipt + token A
 A -> D: BEGIN IMMEDIATE; lưu payment PROCESSING; COMMIT ý định
-A -> B: POST /internal/switch/executions\nkey + cùng payment ID
-B -> K: BEGIN IMMEDIATE; kiểm tra lệnh/hold/idempotency
-B -> K: Debit/credit + bằng chứng execution cùng COMMIT
+A -> B: POST /internal/switch/credits\nkhóa riêng ngân hàng nhận + cùng payment ID
+B -> K: BEGIN IMMEDIATE; kiểm tra tài khoản nhận/idempotency
+B -> K: Ghi có + bằng chứng incoming_credits cùng COMMIT
 alt Response mất sau bank commit
   B --x A: Timeout / kết nối mất; không có bằng chứng ở caller
   A -> D: Nếu còn chạy: COMMIT UNKNOWN; không bỏ hold tùy tiện

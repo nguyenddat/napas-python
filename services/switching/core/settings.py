@@ -1,8 +1,9 @@
 import re
 from functools import lru_cache
 from pathlib import Path
+from typing import Self
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -27,9 +28,10 @@ class Settings(BaseSettings):
     gateway_url: str = "http://127.0.0.1:8000"
     gateway_key: SecretStr | None = Field(default=None, min_length=32, max_length=512)
     participants_url: str = "http://127.0.0.1:8001"
-    participants_key: SecretStr | None = Field(default=None, min_length=32, max_length=512)
-    bank_demo_url: str = "http://127.0.0.1:8010"
-    bank_demo_key: SecretStr | None = Field(default=None, min_length=32, max_length=512)
+    participants_lookup_key: SecretStr | None = Field(default=None, min_length=32, max_length=512)
+    # Danh bạ kết nối tới từng ngân hàng thành viên: mã ngân hàng -> base URL adapter nhận lệnh và khóa riêng của ngân hàng đó.
+    bank_endpoints: dict[str, str] = Field(default_factory=dict)
+    bank_keys: dict[str, SecretStr] = Field(default_factory=dict)
     timeout: float = Field(default=5, gt=0, le=60)
 
     @field_validator("operator_password_hash")
@@ -38,6 +40,16 @@ class Settings(BaseSettings):
         if value is not None and re.fullmatch(r"[0-9a-f]{32}:[0-9a-f]{128}", value.get_secret_value()) is None:
             raise ValueError("Hash mật khẩu vận hành phải có dạng scrypt salt:digest.")
         return value
+
+    @model_validator(mode="after")
+    def validate_bank_directory(self) -> Self:
+        for code, url in self.bank_endpoints.items():
+            if re.fullmatch(r"[A-Z0-9][A-Z0-9_-]{0,63}", code) is None or not url.startswith(("http://", "https://")):
+                raise ValueError("Danh bạ ngân hàng cần mã hợp lệ và URL http(s).")
+            key = self.bank_keys.get(code)
+            if key is None or not 32 <= len(key.get_secret_value()) <= 512:
+                raise ValueError("Mỗi ngân hàng trong danh bạ cần khóa riêng 32-512 ký tự.")
+        return self
 
 
 @lru_cache(maxsize=1)

@@ -3,12 +3,12 @@ import secrets
 import sqlite3
 import time
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated
 from uuid import UUID
 
 import banking
 import uvicorn
-from config import DIRECTORY, get_settings
+from config import BANK_CODE_PATTERN, DIRECTORY, get_settings
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -27,7 +27,6 @@ type Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1
 
 class Login(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    bank: Literal["BANK_A", "BANK_B"]
     username: Text = Field(max_length=64)
     password: str = Field(min_length=1, max_length=128)
 
@@ -36,8 +35,9 @@ class Transfer(BaseModel):
     model_config = ConfigDict(extra="forbid")
     request_id: UUID
     account_id: StrictInt = Field(gt=0)
-    destination_bank: Literal["BANK_A", "BANK_B"]
+    destination_bank: str = Field(pattern=BANK_CODE_PATTERN)
     destination_number: Text = Field(max_length=34)
+    recipient_name: Text = Field(max_length=140)
     amount: StrictInt = Field(gt=0, le=999_999_999_999)
     memo: Annotated[str, StringConstraints(strip_whitespace=True)] = Field(default="", max_length=140)
 
@@ -63,12 +63,12 @@ def current_user(request: Request) -> dict:
     token = request.cookies.get(COOKIE, "")
     with connect() as connection:
         row = connection.execute(
-            "SELECT u.id, u.bank, u.username, u.name, s.csrf FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?",
+            "SELECT u.id, u.username, u.name, s.csrf FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?",
             (token_hash(token), int(time.time())),
         ).fetchone()
     if row is None:
         raise HTTPException(401, "Vui lòng đăng nhập.")
-    user = dict(row)
+    user = {**dict(row), "bank": get_settings().bank_code}
     if request.method != "GET" and not secrets.compare_digest(request.headers.get("X-CSRF-Token", "").encode(), user["csrf"].encode()):
         raise HTTPException(403, "Phiên gửi yêu cầu không hợp lệ.")
     return user
@@ -82,13 +82,23 @@ def index() -> FileResponse:
     return FileResponse(Path(DIRECTORY / "web/index.html"))
 
 
+@app.get("/api/bank")
+def bank() -> dict:
+    settings = get_settings()
+    return {
+        "code": settings.bank_code,
+        "name": settings.bank_name,
+        "counterparties": [b for b in settings.counterparty_banks if b != settings.bank_code],
+    }
+
+
 @app.post("/api/login")
 def login(data: Login, request: Request, response: Response) -> dict:
-    # 1. Xác minh người dùng trong đúng ngân hàng bằng mật khẩu scrypt.
+    # 1. Xác minh người dùng của chính ngân hàng này bằng mật khẩu scrypt.
     with connect(write=True) as connection:
-        row = connection.execute("SELECT * FROM users WHERE bank=? AND username=?", (data.bank, data.username)).fetchone()
+        row = connection.execute("SELECT * FROM users WHERE username=?", (data.username,)).fetchone()
         if not verify_password(data.password, row["password_hash"] if row else DUMMY_PASSWORD) or row is None:
-            raise HTTPException(401, "Ngân hàng, tên đăng nhập hoặc mật khẩu không đúng.")
+            raise HTTPException(401, "Tên đăng nhập hoặc mật khẩu không đúng.")
         # 2. Đổi phiên, lưu hash token phía server và đặt cookie HttpOnly.
         connection.execute(
             "DELETE FROM sessions WHERE token_hash=? OR expires_at<=?", (token_hash(request.cookies.get(COOKIE, "")), int(time.time()))
@@ -96,7 +106,7 @@ def login(data: Login, request: Request, response: Response) -> dict:
         token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         connection.execute("INSERT INTO sessions VALUES (?, ?, ?, ?)", (token_hash(token), row["id"], csrf, int(time.time()) + 28800))
     response.set_cookie(COOKIE, token, httponly=True, secure=get_settings().secure_cookie, samesite="strict", max_age=28800)
-    return {"id": row["id"], "bank": row["bank"], "name": row["name"], "csrf": csrf}
+    return {"id": row["id"], "bank": get_settings().bank_code, "name": row["name"], "csrf": csrf}
 
 
 @app.get("/api/session")
@@ -117,15 +127,9 @@ def accounts(user: User) -> list[dict]:
     return banking.accounts(user["id"])
 
 
-@app.get("/api/recipients")
-def recipients(user: User) -> list[dict]:
-    with connect() as connection:
-        return [
-            dict(row)
-            for row in connection.execute(
-                "SELECT a.bank, a.number, u.name FROM accounts a JOIN users u ON u.id=a.user_id WHERE a.bank<>? ORDER BY a.number", (user["bank"],)
-            )
-        ]
+@app.get("/api/incoming")
+def incoming(user: User) -> list[dict]:
+    return banking.incoming(user["id"])
 
 
 @app.get("/api/transfers")

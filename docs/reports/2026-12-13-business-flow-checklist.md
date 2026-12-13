@@ -7,7 +7,7 @@ Luồng 2 được mở để đánh giá riêng; luồng 3–4 tiếp tục ch�
 | Thứ tự | Luồng nghiệp vụ | Trạng thái đánh giá hiện tại |
 | --- | --- | --- |
 | 1 | Xác thực ngân hàng/thành viên tại gateway | **Đạt phạm vi local sau khi sửa hồi quy** (rà soát lại bên dưới); HEAD `7f7ec73` trước sửa không đạt |
-| 2 | Chuyển mạch/xử lý lệnh | **Đang đánh giá riêng** sau gate luồng 1; không suy hoàn tất từ receipt hoặc test lịch sử |
+| 2 | Chuyển mạch/xử lý lệnh | **Đã sửa, chờ người dùng duyệt gate** (rà soát bên dưới); không suy hoàn tất từ receipt hoặc test lịch sử |
 | 3 | Bù trừ | **Chờ đánh giá riêng** sau luồng 2 |
 | 4 | Quyết toán | **Chờ đánh giá riêng** sau luồng 3; không suy từ ACCEPTED hoặc bù trừ |
 
@@ -49,6 +49,42 @@ Bằng chứng Windows ở các mục dưới được tạo trên working tree 
 **Chưa kiểm chứng:** thao tác click giao diện trong trình duyệt thật (máy không có driver tự động); trình duyệt cần hỗ trợ
 WebCrypto Ed25519. DB local từng áp dụng `.06` của nhánh membership cũ không nâng cấp được bằng chuỗi hiện tại.
 Giới hạn lookup-time, chưa có xoay/thu hồi khóa có version và chưa có PKI/mTLS/HSM vẫn giữ nguyên như mục cuối.
+
+## Rà soát luồng 2 — chuyển mạch giữa hai ngân hàng độc lập
+
+**Ngày 13/12/2026, Linux, trên nhánh `fix/luong-1-hop-nhat` sau commit `1f845d5`.** Các phát hiện trước khi sửa:
+
+| Phát hiện | Bằng chứng | Hệ quả |
+| --- | --- | --- |
+| Hai ngân hàng demo dùng chung một kho, switching gọi một adapter ghi nợ + ghi có cùng transaction | `src_demo/switching.py` `/internal/switch/executions` | Không mô phỏng được hai hệ thống ngân hàng độc lập, không triển khai tách được |
+| Switching giữ admin key participants để kiểm tra ACTIVE và readiness | `clients.require_active`, `main.ready` dùng `X-Admin-Key` | Thừa quyền: switching có thể phê duyệt/đổi trạng thái thành viên |
+| Receipt bị từ chối trước khi tạo payment (bên nhận hết ACTIVE) không có trạng thái cuối | 409 → worker RETRY tới FAILED, không có payment | Tiền ngân hàng gửi bị giữ vô thời hạn |
+| Readiness switching phụ thuộc ngân hàng demo | `main.ready` gọi `/internal/switch/ready` | Một ngân hàng sập làm NAPAS mất sẵn sàng |
+
+**Người dùng chốt: triển khai như thật**, NAPAS và từng ngân hàng là deployment riêng, không chung compose/network (chuẩn bị bài toán scale).
+
+- Participants: lookup nội bộ nhận thêm `X-Switching-Key` (`NAPAS_PARTICIPANTS_SWITCHING_LOOKUP_KEY`), credential riêng, khác admin/gateway.
+- Switching: danh bạ `BANK_ENDPOINTS`/`BANK_KEYS` theo mã ngân hàng; gọi `POST /internal/switch/credits` của **ngân hàng nhận**;
+  thành viên không ACTIVE hoặc ngân hàng nhận chưa kết nối tạo payment `REJECTED` cuối với lý do, không gọi ngân hàng;
+  readiness chỉ kiểm tra bảng, gateway và lookup participants; bỏ `PARTICIPANTS_KEY`, `BANK_DEMO_URL/KEY`.
+- Bank demo: mỗi tiến trình một ngân hàng (kho, khóa ký, khóa switch riêng); adapter ghi có chống trùng; reconciler chốt ghi nợ
+  bằng status ký qua gateway; `onboard.py` nhận khóa/chứng minh sở hữu qua cổng thành viên; UI nhập ngân hàng/tài khoản/tên người nhận, xem tiền đến.
+- Gateway: cờ opt-in `NAPAS_PARTICIPANTS_ALLOW_PRIVATE_HTTP` cho mạng Docker nội bộ chưa TLS (mặc định false).
+- Deploy: `deploy/napas`, `deploy/bank` (+ `bank-a.env`, `bank-b.env`), `deploy/up.sh`/`down.sh`; công cụ quản trị `ops/napas/admin.py`.
+
+| Kiểm chứng sau sửa | Kết quả |
+| --- | --- |
+| Unit test từng service (tiến trình riêng) | gateway 38, participants 52, switching 19, demo 17, database 10: tất cả đạt |
+| `ruff check`, `ruff format --check`, `compileall database services src_demo ops`, `git diff --check` | Đạt |
+| `services/switching/tests/integration_local.py`: không cờ, `--signed`, `--signed --automatic --response-loss`, `--signed --unknown`, `--signed --switching-only` | 5/5 PASS với năm tiến trình HTTP (BANK_A, BANK_B riêng) |
+| `src_demo/tests/integration_local.py` | 4/4 PASS |
+| Docker ba deployment (`deploy/up.sh`), kịch bản E2E ngoài source | 14/14 đạt: A→B, B→A, tài khoản nhận sai, bên nhận SUSPENDED sau tiếp nhận, ngân hàng nhận sập rồi phục hồi (ghi có một lần), operator thấy lý do |
+| PlantUML `sequence-thanh-toan`, `sequence-phuc-hoi-worker`, `payment-submit`, `payment-recovery`, docker-local | `-checkonly` đạt, SVG render lại offline |
+
+**Giới hạn còn lại:** ngân hàng nhận ghi có trước khi ngân hàng gửi trừ sổ (không có transaction chung, bù bằng quyết toán luồng 3–4);
+legacy unsigned không có status ký nên ngân hàng gửi giữ chỗ tới đối soát ngoài hệ thống; chưa có pacs.002/callback, tra soát/hoàn trả;
+tư cách thành viên đánh giá tại lookup, không nguyên tử với thay đổi trạng thái; SQLite dùng chung chặn scale ngang nhiều máy.
+Chưa kiểm tra click giao diện bằng trình duyệt thật (chỉ HTTP API của chính UI).
 
 ## Luồng 1 — ranh giới và điều kiện nghiệm thu local
 

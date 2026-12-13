@@ -399,6 +399,15 @@ class IngressTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.status_code, 503)
             self.assert_no_receipts()
 
+    def test_participants_http_outside_loopback_requires_explicit_opt_in(self) -> None:
+        with self.assertRaises(ValueError):
+            Settings(_env_file=None, participants_url="http://participants:8001")
+        allowed = Settings(_env_file=None, participants_url="http://participants:8001", participants_allow_private_http=True)
+        self.assertEqual(allowed.participants_url.host, "participants")
+        self.assertEqual(Settings(_env_file=None, participants_url="https://participants:8001").participants_url.scheme, "https")
+        with self.assertRaises(ValueError):
+            Settings(_env_file=None, participants_url="http://participants:8001/path", participants_allow_private_http=True)
+
     async def test_restricted_profile_and_header_binding_before_lookup(self) -> None:
         for body in [
             EXAMPLE.replace(b"DEMO-BANK-A", b"OTHER-BANK"),

@@ -3,25 +3,25 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Ngân hàng demo · NAPAS</title>
+  <title>Ngân hàng mô phỏng · NAPAS</title>
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/app.js" defer></script>
 </head>
 <body>
-  <header><a class="brand" href="/">N<span>↗</span> BANK DEMO</a><span class="pill">MÔI TRƯỜNG BÀI TẬP</span></header>
+  <header><a class="brand" href="/">N<span>↗</span> <span id="brand-code" class="brand-code">BANK</span></a><span class="pill">MÔI TRƯỜNG BÀI TẬP</span></header>
   <main>
-    <div class="notice">Chỉ sử dụng tiền và tài khoản giả. NAPAS hiện chỉ tiếp nhận lệnh, chưa xử lý chuyển tiền hoặc quyết toán.</div>
+    <div class="notice">Chỉ sử dụng tiền và tài khoản giả. Mỗi ngân hàng có hệ thống và sổ riêng; NAPAS chuyển lệnh giữa các ngân hàng, quyết toán chỉ mô phỏng.</div>
     <p id="feedback" role="status" aria-live="polite"></p>
     <section id="login-panel" class="login-layout">
-      <div class="intro"><p class="eyebrow">NGÂN HÀNG PARTICIPANT</p><h1>Một nơi để thử.<br>Một luồng để hiểu.</h1><p>Đăng nhập, theo dõi số dư khả dụng và gửi thông điệp chuyển liên ngân hàng qua gateway NAPAS.</p><div class="demo-accounts"><strong>Tài khoản thử nghiệm</strong><p>BANK_A: alice / carol<br>BANK_B: bob<br>Mật khẩu demo: Demo@12345</p></div></div>
-      <form id="login-form" class="card"><h2>Đăng nhập ngân hàng</h2><p class="muted">Chọn ngân hàng sở hữu tài khoản của bạn.</p><label for="bank">Ngân hàng</label><select id="bank" name="bank"><option>BANK_A</option><option>BANK_B</option></select><label for="username">Tên đăng nhập</label><input id="username" name="username" autocomplete="username" required maxlength="64"><label for="password">Mật khẩu</label><input id="password" name="password" type="password" autocomplete="current-password" required maxlength="128"><button type="submit">Đăng nhập <span>→</span></button></form>
+      <div class="intro"><p class="eyebrow">NGÂN HÀNG THÀNH VIÊN NAPAS</p><h1 id="bank-title">Ngân hàng mô phỏng</h1><p>Đăng nhập, theo dõi số dư khả dụng, gửi lệnh chuyển liên ngân hàng qua gateway NAPAS và xem tiền đến.</p><div class="demo-accounts"><strong>Tài khoản thử nghiệm</strong><p>BANK_A: alice (100001) / carol (100002)<br>BANK_B: bob (200001) / dave (200002)<br>Mật khẩu demo: Demo@12345</p></div></div>
+      <form id="login-form" class="card"><h2>Đăng nhập ngân hàng</h2><p class="muted" id="login-bank">Tài khoản của ngân hàng này.</p><label for="username">Tên đăng nhập</label><input id="username" name="username" autocomplete="username" required maxlength="64"><label for="password">Mật khẩu</label><input id="password" name="password" type="password" autocomplete="current-password" required maxlength="128"><button type="submit">Đăng nhập <span>→</span></button></form>
     </section>
     <section id="dashboard" hidden>
       <div class="welcome"><div><p class="eyebrow" id="bank-name"></p><h1 id="greeting"></h1></div><button id="logout" class="secondary">Đăng xuất</button></div>
       <div id="account-cards" class="account-grid"></div>
       <div class="content-grid">
-        <form id="transfer-form" class="card"><fieldset id="transfer-fields"><p class="eyebrow">LỆNH CHUYỂN LIÊN NGÂN HÀNG</p><h2>Gửi lệnh chuyển tiền</h2><label for="source">Tài khoản gửi</label><select id="source" required></select><label for="recipient">Người nhận trong danh bạ demo</label><select id="recipient" required></select><label for="amount">Số tiền (VND, số nguyên)</label><input id="amount" type="number" min="1" step="1" max="999999999999" inputmode="numeric" required><label for="memo">Nội dung</label><input id="memo" maxlength="140" placeholder="Tối đa 140 ký tự"><p class="muted">Tiền sẽ được giữ chỗ. Người nhận chưa được ghi có khi gateway chỉ trả “Đã tiếp nhận”.</p><button type="submit">Gửi đến NAPAS <span>↗</span></button><button id="new-transfer" type="button" class="secondary">Tạo lệnh mới</button></fieldset></form>
-        <section class="card history"><div class="section-title"><div><p class="eyebrow">THEO DÕI LỆNH</p><h2>Lịch sử đã gửi</h2></div><button id="refresh" class="secondary">Tải lại</button></div><p class="muted">Tối đa 100 lệnh gần nhất của riêng bạn. Chưa có lệnh nào được coi là thanh toán hoàn tất.</p><div id="history-list"></div></section>
+        <form id="transfer-form" class="card"><fieldset id="transfer-fields"><p class="eyebrow">LỆNH CHUYỂN LIÊN NGÂN HÀNG</p><h2>Gửi lệnh chuyển tiền</h2><label for="source">Tài khoản gửi</label><select id="source" required></select><label for="destination-bank">Ngân hàng nhận</label><select id="destination-bank" required></select><label for="destination-number">Số tài khoản nhận</label><input id="destination-number" required maxlength="34" inputmode="numeric" placeholder="Ví dụ 200001"><label for="recipient-name">Tên người nhận</label><input id="recipient-name" required maxlength="140" placeholder="Ví dụ Trần Bình"><label for="amount">Số tiền (VND, số nguyên)</label><input id="amount" type="number" min="1" step="1" max="999999999999" inputmode="numeric" required><label for="memo">Nội dung</label><input id="memo" maxlength="140" placeholder="Tối đa 140 ký tự"><p class="muted">Tiền được giữ chỗ khi gửi. Ngân hàng nhận kiểm tra tài khoản khi NAPAS chuyển lệnh; sổ chỉ bị trừ sau khi NAPAS xác nhận đã ghi có.</p><button type="submit">Gửi đến NAPAS <span>↗</span></button><button id="new-transfer" type="button" class="secondary">Tạo lệnh mới</button></fieldset></form>
+        <section class="card history"><div class="section-title"><div><p class="eyebrow">THEO DÕI LỆNH</p><h2>Lịch sử đã gửi</h2></div><button id="refresh" class="secondary">Tải lại</button></div><p class="muted">Tối đa 100 lệnh gần nhất của riêng bạn. Kết quả cuối được cập nhật tự động sau khi NAPAS xử lý.</p><div id="history-list"></div><div class="section-title"><div><p class="eyebrow">TIỀN ĐẾN</p><h2>Ghi có từ ngân hàng khác</h2></div></div><div id="incoming-list"></div></section>
       </div>
     </section>
   </main>

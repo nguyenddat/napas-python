@@ -1,8 +1,8 @@
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import AnyHttpUrl, Field, SecretStr, field_validator
+from pydantic import AnyHttpUrl, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 base_directory = Path(__file__).resolve().parents[1]
@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     participants_url: AnyHttpUrl | None = None
     participants_lookup_key: SecretStr | None = Field(default=None, min_length=32, max_length=512)
     participants_timeout_seconds: float = Field(default=3, gt=0, le=10)
+    participants_allow_private_http: bool = False
     switching_url: str = "http://127.0.0.1:8002"
 
     @field_validator("participants_url")
@@ -37,9 +38,16 @@ class Settings(BaseSettings):
         if value is not None:
             if value.username or value.password or value.query or value.fragment or value.path not in {None, "/"}:
                 raise ValueError("Invalid participants endpoint")
-            if value.scheme != "https" and value.host not in {"127.0.0.1", "localhost", "[::1]"}:
-                raise ValueError("Participants endpoint requires HTTPS outside loopback")
         return value
+
+    @model_validator(mode="after")
+    def require_https_outside_loopback(self) -> Self:
+        # Mạng Docker dev nội bộ chỉ được dùng HTTP khi opt-in rõ ràng; mặc định ngoài loopback bắt buộc HTTPS.
+        value = self.participants_url
+        if value is not None and value.scheme != "https" and value.host not in {"127.0.0.1", "localhost", "[::1]"}:
+            if not self.participants_allow_private_http:
+                raise ValueError("Participants endpoint requires HTTPS outside loopback")
+        return self
 
 
 @lru_cache(maxsize=1)

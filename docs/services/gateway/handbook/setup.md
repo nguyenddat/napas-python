@@ -93,10 +93,12 @@ Tệp được đọc bằng UTF-8; các khóa trong `.env` không thuộc `Sett
 | `NAPAS_PARTICIPANTS_URL` | Base URL nội bộ, HTTPS ngoài loopback, không userinfo/path/query/fragment | Không có |
 | `NAPAS_PARTICIPANTS_LOOKUP_KEY` | Secret riêng 32–512 ký tự, khớp `NAPAS_PARTICIPANTS_GATEWAY_LOOKUP_KEY` phía participants | Không có |
 | `NAPAS_PARTICIPANTS_TIMEOUT_SECONDS` | Deadline tổng mọi mã trong request, lớn hơn 0 và tối đa 10 giây | `3` |
+| `NAPAS_PARTICIPANTS_ALLOW_PRIVATE_HTTP` | Opt-in cho HTTP tới host không phải loopback, chỉ dùng trong mạng Docker dev nội bộ | `false` |
 
 Trước khi gọi ingress, chạy participants; hai ngân hàng phải nhận khóa, chứng minh sở hữu khóa và được kích hoạt ACTIVE.
 Secret lookup phải sinh ngẫu nhiên, khác admin key, đặt ngoài Git; gateway không nhận quyền quản trị hoặc credential OpenBao.
-Không expose route `/internal/v1/participants/{code}` qua proxy thành viên. Ngoài loopback dùng HTTPS với CA được tin cậy.
+Không expose route `/internal/v1/participants/{code}` qua proxy thành viên. Ngoài loopback dùng HTTPS với CA được tin cậy;
+ngoại lệ duy nhất là [môi trường Docker dev](../../../handbook/docker-local.md) đặt rõ `NAPAS_PARTICIPANTS_ALLOW_PRIVATE_HTTP=true`.
 Thiếu URL/secret trả 503 `PARTICIPANT_LOOKUP_NOT_CONFIGURED`, participants lỗi trả 503 `PARTICIPANT_LOOKUP_UNAVAILABLE`, không lưu receipt.
 Readiness tra cứu mã thăm dò `READINESS-PROBE` để kiểm tra cấu hình/credential/kết nối; health chỉ là liveness.
 Xem [hợp đồng và các lỗi](modules/ingress/api-nhan-message.md).

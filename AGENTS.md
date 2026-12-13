@@ -22,6 +22,8 @@ Phê duyệt tạo thành viên `INACTIVE`; kích hoạt thủ công sau proof s
 Không import trực tiếp package của service khác. Chỉ thêm member khi có code thực sự cần dùng.
 Switching local tại `services/switching`, cổng 8002; payments/bù trừ/sổ giả qua HTTP, operator session riêng.
 Đọc `docs/services/switching/handbook/README.md` và `docs/handbook/backend-frontend-integration.md` khi sửa.
+Switching gọi adapter ngân hàng nhận theo danh bạ `BANK_ENDPOINTS/BANK_KEYS`, tra participants bằng lookup key riêng, không giữ admin key.
+Docker dev: NAPAS và mỗi ngân hàng là deployment riêng tại `deploy/`, không chung compose/network; đọc `docs/handbook/docker-local.md`.
 Schema `.06` thêm payments/ledger, `.07` thêm operator; chỉ SQLite local, không tuyên bố RTGS/finality.
 Revision `.08` thêm auth/nonce profile LOCAL_ED25519_V1 ở gateway; mặc định bắt buộc ký, giữ RECEIVED/PENDING,
 switching có require_signed_ingress để từ chối receipt legacy. Xem tài liệu profile ingress trước khi sửa signer.
@@ -150,4 +152,5 @@ Không thêm lại lớp package `gateway/` hoặc `src/` khi chưa có yêu c�
 `--seed` chỉ khởi tạo kho demo và không reset dữ liệu cũ, không áp dụng Alembic trung tâm vào kho này.
 Giữ đúng ngữ nghĩa gateway hiện có: `RECEIVED/PENDING` là tiếp nhận/chờ xử lý, không phải chuyển thành công.
 Tiền nguyên VND được giữ chỗ trước khi gửi; UNKNOWN/SUBMITTING không tự retry hoặc giải phóng khi chưa đối soát.
-Không import code gateway/participants vào demo. Mở rộng compileall thành `database services src_demo` và chạy tests demo trong tiến trình riêng.
+Mỗi tiến trình demo là một ngân hàng (`BANK_DEMO_BANK_CODE`), kho/khóa riêng; chỉ trừ sổ khi reconciler đọc status ký ACCEPTED.
+Không import code gateway/participants vào demo. Mở rộng compileall thành `database services src_demo ops` và chạy tests demo trong tiến trình riêng.

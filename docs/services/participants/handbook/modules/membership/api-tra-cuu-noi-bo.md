@@ -1,13 +1,21 @@
-# Tra cứu thành viên cho gateway
+# Tra cứu thành viên cho gateway và switching
 
 **Đã triển khai, cập nhật 13/12/2026.** Service `participants`, module `membership` sở hữu dữ liệu.
 
 `GET /internal/v1/participants/{code}` chỉ đọc trạng thái và public key hiện hành; không đọc escrow, mật khẩu, phiên hoặc lịch sử.
-Header `X-Gateway-Key` phải khớp `NAPAS_PARTICIPANTS_GATEWAY_LOOKUP_KEY` (32–512 ký tự).
+Mỗi bên gọi có header và credential riêng (32–512 ký tự), cùng quyền chỉ đọc:
+
+| Bên gọi | Header | Cấu hình participants | Cấu hình bên gọi |
+| --- | --- | --- | --- |
+| Gateway | `X-Gateway-Key` | `NAPAS_PARTICIPANTS_GATEWAY_LOOKUP_KEY` | `NAPAS_PARTICIPANTS_LOOKUP_KEY` |
+| Switching | `X-Switching-Key` | `NAPAS_PARTICIPANTS_SWITCHING_LOOKUP_KEY` | `NAPAS_SWITCHING_PARTICIPANTS_LOOKUP_KEY` |
+
+Gửi cả hai header, gửi credential của bên này dưới header bên kia hoặc dùng admin key đều trả 401.
+Switching dùng lookup này để kiểm tra ACTIVE trước khi tạo payment và trong readiness; switching không giữ admin key participants.
 Operator sinh secret ngẫu nhiên riêng, khác admin key, đặt ngoài Git và cấp cùng giá trị cho
 `NAPAS_PARTICIPANTS_LOOKUP_KEY` phía gateway. Credential này không có quyền quản trị hoặc thay đổi trạng thái;
 gateway không còn giữ admin key participants.
-Settings từ chối cấu hình khi lookup key bằng admin key; thông báo validation không in lại secret đầu vào.
+Settings từ chối cấu hình khi một lookup key bằng admin key hoặc hai lookup key trùng nhau; thông báo validation không in lại secret đầu vào.
 Không chuyển tiếp endpoint nội bộ qua proxy thành viên; dùng kết nối HTTPS tin cậy ngoài loopback.
 
 Mã được trim, phân biệt hoa thường, theo `[A-Z0-9][A-Z0-9_-]{0,63}` như API quản trị.
@@ -25,7 +33,7 @@ Public key không phải bí mật; không trả UUID, tên, private key hoặc 
 | HTTP / code | Tình huống |
 | --- | --- |
 | 401 `LOOKUP_AUTHENTICATION_FAILED` | Thiếu/sai credential; admin key không thay thế credential này |
-| 503 `LOOKUP_NOT_CONFIGURED` | Chưa cấu hình credential tra cứu |
+| 503 `LOOKUP_NOT_CONFIGURED` | Chưa cấu hình credential tra cứu nào |
 | 422 `VALIDATION_FAILED` | Mã/header không hợp lệ, không echo input hoặc secret |
 | 503 `MEMBERSHIP_STORAGE_UNAVAILABLE` | Thiếu DB/lỗi truy vấn hoặc kết thúc transaction, không lộ lỗi nội bộ |
 

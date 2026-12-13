@@ -1,6 +1,8 @@
+import sqlite3
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
@@ -12,7 +14,7 @@ import httpx
 from config import Settings
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from store import connect, seed
+from store import StoreMismatchError, connect, seed
 
 from main import app
 
@@ -22,7 +24,8 @@ class DemoTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory(prefix="napas-bank-demo-test-")
         self.addCleanup(directory.cleanup)
         settings = Settings(_env_file=None, database_path=Path(directory.name) / "demo.db")
-        for target in ["store.get_settings", "main.get_settings", "gateway.get_settings"]:
+        self.settings = settings
+        for target in ["store.get_settings", "main.get_settings", "gateway.get_settings", "banking.get_settings"]:
             mocked = patch(target, return_value=settings)
             mocked.start()
             self.addCleanup(mocked.stop)
@@ -31,8 +34,8 @@ class DemoTests(unittest.TestCase):
         self.addCleanup(self.client.close)
         self.user = {"id": 1, "bank": "BANK_A"}
 
-    def login(self, username: str = "alice", bank: str = "BANK_A") -> dict:
-        response = self.client.post("/api/login", json={"bank": bank, "username": username, "password": "Demo@12345"})
+    def login(self, username: str = "alice") -> dict:
+        response = self.client.post("/api/login", json={"username": username, "password": "Demo@12345"})
         self.assertEqual(response.status_code, 200, response.text)
         self.client.headers["X-CSRF-Token"] = response.json()["csrf"]
         return response.json()
@@ -43,6 +46,7 @@ class DemoTests(unittest.TestCase):
             "account_id": 1,
             "destination_bank": "BANK_B",
             "destination_number": "200001",
+            "recipient_name": "Trần Bình",
             "amount": 100000,
             "memo": "Kiểm thử <&>",
             **changes,
@@ -50,8 +54,10 @@ class DemoTests(unittest.TestCase):
 
     def test_login_bank_boundary_logout_and_session_expiry(self) -> None:
         self.assertEqual(self.client.get("/api/accounts").status_code, 401)
-        for bank, password in [("BANK_B", "Demo@12345"), ("BANK_A", "wrong")]:
-            self.assertEqual(self.client.post("/api/login", json={"bank": bank, "username": "alice", "password": password}).status_code, 401)
+        for username, password in [("bob", "Demo@12345"), ("alice", "wrong")]:
+            self.assertEqual(self.client.post("/api/login", json={"username": username, "password": password}).status_code, 401)
+        self.assertEqual(self.client.post("/api/login", json={"bank": "BANK_B", "username": "alice", "password": "x"}).status_code, 422)
+        self.assertEqual(self.client.get("/api/bank").json(), {"code": "BANK_A", "name": "Ngân hàng mô phỏng A", "counterparties": ["BANK_B"]})
         self.login()
         self.assertEqual([account["number"] for account in self.client.get("/api/accounts").json()], ["100001"])
         self.assertIn("HttpOnly", self.client.cookies.jar._cookies["testserver.local"]["/"]["bank_demo_session"]._rest)
@@ -80,7 +86,9 @@ class DemoTests(unittest.TestCase):
             ({"amount": "10"}, 422),
             ({"amount": 10000001}, 409),
             ({"destination_bank": "BANK_A"}, 422),
-            ({"destination_number": "missing"}, 422),
+            ({"destination_bank": "BANK_C"}, 422),
+            ({"destination_bank": "bank b"}, 422),
+            ({"recipient_name": ""}, 422),
             ({"status": "SUCCESS"}, 422),
         ]:
             self.assertEqual(self.client.post("/api/transfers", json=self.payload(**changes)).status_code, status, changes)
@@ -98,9 +106,9 @@ class DemoTests(unittest.TestCase):
             self.assertEqual(self.client.post("/api/transfers", json={**data, "amount": 2}).status_code, 409)
         account = self.client.get("/api/accounts").json()[0]
         self.assertEqual((account["balance"], account["held"], account["available"]), (10000000, 100000, 9900000))
-        self.login("bob", "BANK_B")
+        self.login("carol")
         self.assertEqual(self.client.get("/api/transfers").json(), [])
-        self.assertEqual(self.client.get("/api/accounts").json()[0]["balance"], 5000000)
+        self.assertEqual(self.client.get("/api/accounts").json()[0]["balance"], 3000000)
 
     def test_rejected_releases_hold_unknown_and_crash_keep_hold(self) -> None:
         for status, held in [("REJECTED", 0), ("UNKNOWN", 100000)]:
@@ -143,8 +151,18 @@ class DemoTests(unittest.TestCase):
         seed()
         self.assertEqual(banking.accounts(1)[0]["held"], 100000)
         with connect() as connection:
-            self.assertEqual(connection.execute("SELECT COUNT(*) FROM users").fetchone()[0], 3)
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM users").fetchone()[0], 2)
             self.assertTrue(connection.execute("SELECT password_hash FROM users WHERE id=1").fetchone()[0].startswith("scrypt$"))
+
+    def test_store_belongs_to_one_bank_and_rejects_legacy_layout(self) -> None:
+        other = self.settings.model_copy(update={"bank_code": "BANK_B"})
+        with patch("store.get_settings", return_value=other), self.assertRaises(StoreMismatchError):
+            seed()
+        legacy = self.settings.model_copy(update={"database_path": self.settings.database_path.with_name("legacy.db")})
+        with closing(sqlite3.connect(legacy.database_path)) as connection:
+            connection.execute("CREATE TABLE transfers (id TEXT PRIMARY KEY, destination_id INTEGER)")
+        with patch("store.get_settings", return_value=legacy), self.assertRaises(StoreMismatchError):
+            seed()
 
     def test_gateway_http_contract_timeout_error_and_xml_escaping(self) -> None:
         with patch("gateway.submit", return_value=("SUBMITTING", None, "test")):

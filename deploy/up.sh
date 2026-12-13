@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Dựng môi trường dev: hệ thống NAPAS và hai ngân hàng thành viên, mỗi bên là một deployment Docker Compose riêng.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+# 1. IP bridge của Docker trên host: ngân hàng và NAPAS gọi nhau qua cổng publish tại IP này, không lộ ra mạng ngoài.
+HOST_BRIDGE_IP="${HOST_BRIDGE_IP:-$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')}"
+export HOST_BRIDGE_IP
+napas() { docker compose -f deploy/napas/compose.yaml "$@"; }
+bank() { local env="deploy/bank/$1.env"; shift; docker compose -f deploy/bank/compose.yaml --env-file "$env" "$@"; }
+
+# 2. Hệ thống NAPAS chạy độc lập, không phụ thuộc ngân hàng nào đang sống.
+napas up -d --build --wait
+
+for code in a b; do
+  upper="BANK_${code^^}"
+  password="$(grep '^BANK_DEMO_MEMBER_PASSWORD=' "deploy/bank/bank-$code.env" | cut -d= -f2-)"
+  # 3. NAPAS phê duyệt thành viên và cấp mật khẩu cổng thành viên (bàn giao ngoài hệ thống cho ngân hàng).
+  napas run --rm admin register "$upper" --password "$password"
+  # 4. Ngân hàng dựng hệ thống riêng, tự nhận khóa qua cổng thành viên và chứng minh sở hữu khóa.
+  bank "bank-$code" up -d --build --wait bank reconciler
+  bank "bank-$code" run --rm onboard
+  # 5. NAPAS kích hoạt ACTIVE sau khi có bằng chứng sở hữu khóa.
+  napas run --rm admin activate "$upper"
+done
+
+cat <<INFO
+
+NAPAS:   gateway http://localhost:38000 · cổng thành viên http://localhost:38030 · vận hành http://localhost:38030/operator
+BANK_A:  http://localhost:38110 (alice, carol / Demo@12345)
+BANK_B:  http://localhost:38120 (bob, dave / Demo@12345)
+INFO

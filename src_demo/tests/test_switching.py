@@ -1,14 +1,21 @@
+import base64
+import json
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import banking
 import gateway
+import httpx
+import reconciler
 import switching
 from config import Settings
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from store import connect, seed
@@ -16,17 +23,98 @@ from store import connect, seed
 from main import app
 
 
-class ExecutionTests(unittest.TestCase):
+class BankStoreCase(unittest.TestCase):
+    bank_code = "BANK_A"
+
     def setUp(self) -> None:
-        temporary = tempfile.TemporaryDirectory(prefix="napas-bank-execution-")
+        temporary = tempfile.TemporaryDirectory(prefix="napas-bank-adapter-")
         self.addCleanup(temporary.cleanup)
-        settings = Settings(_env_file=None, database_path=Path(temporary.name) / "bank.db", switch_key="x" * 32)
-        for target in ["store.get_settings", "switching.get_settings"]:
-            mocked = patch(target, return_value=settings)
+        self.directory = Path(temporary.name)
+        self.settings = Settings(
+            _env_file=None,
+            bank_code=self.bank_code,
+            bank_name="Ngân hàng thử",
+            database_path=self.directory / "bank.db",
+            switch_key="x" * 32,
+        )
+        for target in ["store.get_settings", "switching.get_settings", "banking.get_settings", "gateway.get_settings", "main.get_settings"]:
+            mocked = patch(target, return_value=self.settings)
             mocked.start()
             self.addCleanup(mocked.stop)
         seed()
-        with patch("gateway.submit", return_value=("RECEIVED", str(uuid4()), "Tiếp nhận")):
+
+
+class IncomingCreditTests(BankStoreCase):
+    bank_code = "BANK_B"
+
+    def credit(self, **changes) -> switching.Credit:
+        data = {
+            "payment_id": uuid4(),
+            "message_id": "D" + uuid4().hex,
+            "source_bank": "BANK_A",
+            "source_number": "100001",
+            "destination_bank": "BANK_B",
+            "destination_number": "200001",
+            "amount": 100000,
+            "currency": "VND",
+            "memo": "Tiền đến",
+            "debtor_name": "Nguyễn An",
+        }
+        return switching.Credit(**{**data, **changes})
+
+    def balance(self, number: str) -> int:
+        with connect() as connection:
+            return connection.execute("SELECT balance FROM accounts WHERE number=?", (number,)).fetchone()[0]
+
+    def test_auth_and_wrong_bank_are_refused_before_money_moves(self) -> None:
+        data = self.credit()
+        with TestClient(app) as client:
+            self.assertEqual(client.post("/internal/switch/credits", json=data.model_dump(mode="json")).status_code, 401)
+            wrong = {"X-Switch-Key": "y" * 32}
+            self.assertEqual(client.post("/internal/switch/credits", json=data.model_dump(mode="json"), headers=wrong).status_code, 401)
+            ok = {"X-Switch-Key": "x" * 32}
+            self.assertEqual(client.get("/internal/switch/ready", headers=ok).json(), {"ready": True, "bank": "BANK_B"})
+        for changes in [{"destination_bank": "BANK_A"}, {"source_bank": "BANK_B"}]:
+            with self.assertRaises(HTTPException) as caught:
+                switching.credit(self.credit(**changes))
+            self.assertEqual(caught.exception.status_code, 422)
+        self.assertEqual(self.balance("200001"), 5000000)
+
+    def test_credit_exactly_once_under_concurrency_and_conflict(self) -> None:
+        data = self.credit()
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            results = list(pool.map(lambda _: switching.credit(data), range(5)))
+        self.assertEqual({result["status"] for result in results}, {"ACCEPTED"})
+        self.assertEqual(len({result["reference"] for result in results}), 1)
+        self.assertEqual(self.balance("200001"), 5100000)
+        for changes in [{"amount": 1}, {"payment_id": uuid4()}]:
+            with self.assertRaises(HTTPException) as caught:
+                switching.credit(data.model_copy(update=changes))
+            self.assertEqual(caught.exception.status_code, 409)
+        self.assertEqual(self.balance("200001"), 5100000)
+        incoming = banking.incoming(1)
+        self.assertEqual((incoming[0]["amount"], incoming[0]["debtor_name"], incoming[0]["status"]), (100000, "Nguyễn An", "ACCEPTED"))
+
+    def test_unknown_account_or_limit_is_final_rejection_without_credit(self) -> None:
+        missing = self.credit(destination_number="999999")
+        self.assertEqual(switching.credit(missing)["reason"], "ACCOUNT_NOT_FOUND")
+        self.assertEqual(switching.credit(missing)["status"], "REJECTED")
+        with connect(write=True) as connection:
+            connection.execute("UPDATE accounts SET balance=9000000000000000 WHERE number='200001'")
+        self.assertEqual(switching.credit(self.credit())["reason"], "ACCOUNT_LIMIT_EXCEEDED")
+        self.assertEqual(self.balance("200001"), 9000000000000000)
+
+
+class SenderFinalizationTests(BankStoreCase):
+    def setUp(self) -> None:
+        super().setUp()
+        key = Ed25519PrivateKey.generate()
+        self.public_key = key.public_key()
+        path = self.directory / "BANK_A.pem"
+        path.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+        self.settings.signing_key_file = path
+        self.receipt_id = str(uuid4())
+        with patch("gateway.submit", return_value=("RECEIVED", self.receipt_id, "Tiếp nhận")):
             self.transfer = banking.create_transfer(
                 {"id": 1, "bank": "BANK_A"},
                 {
@@ -34,55 +122,79 @@ class ExecutionTests(unittest.TestCase):
                     "account_id": 1,
                     "destination_bank": "BANK_B",
                     "destination_number": "200001",
+                    "recipient_name": "Trần Bình",
                     "amount": 100000,
-                    "memo": "Kiểm thử execution",
+                    "memo": "Kiểm thử chốt",
                 },
             )
-        self.execution = switching.Execution(
-            payment_id=uuid4(),
-            message_id=self.transfer["message_id"],
-            source_bank="BANK_A",
-            source_number="100001",
-            destination_bank="BANK_B",
-            destination_number="200001",
-            amount=100000,
-            currency="VND",
-            memo="Kiểm thử execution",
-        )
 
-    def test_auth_content_validation_and_exactly_once_concurrent_money(self) -> None:
-        with TestClient(app) as client:
-            self.assertEqual(client.post("/internal/switch/executions", json=self.execution.model_dump(mode="json")).status_code, 401)
-        with self.assertRaises(HTTPException):
-            switching.execute(self.execution.model_copy(update={"amount": 1}))
-        with ThreadPoolExecutor(max_workers=5) as pool:
-            results = list(pool.map(lambda _: switching.execute(self.execution), range(5)))
-        self.assertTrue(all(result["status"] == "ACCEPTED" for result in results))
-        with self.assertRaises(HTTPException):
-            switching.execute(self.execution.model_copy(update={"payment_id": uuid4()}))
-        with connect() as connection:
-            self.assertEqual(connection.execute("SELECT balance FROM accounts WHERE id=1").fetchone()[0], 9900000)
-            self.assertEqual(connection.execute("SELECT balance FROM accounts WHERE id=2").fetchone()[0], 5100000)
-            self.assertEqual(connection.execute("SELECT SUM(balance) FROM accounts").fetchone()[0], 18000000)
-            self.assertEqual(connection.execute("SELECT COUNT(*) FROM switch_executions").fetchone()[0], 1)
-        self.assertEqual(banking.accounts(1)[0]["held"], 0)
+    def account(self) -> dict:
+        return banking.accounts(1)[0]
 
-    def test_rejection_keeps_balances_and_releases_only_determined_hold(self) -> None:
-        with connect(write=True) as connection:
-            connection.execute("UPDATE accounts SET balance=9000000000000000 WHERE id=2")
-        self.assertEqual(switching.execute(self.execution)["status"], "REJECTED")
-        self.assertEqual(switching.execute(self.execution)["status"], "REJECTED")
-        self.assertEqual(banking.accounts(1)[0]["held"], 0)
-        with connect() as connection:
-            self.assertEqual(connection.execute("SELECT balance FROM accounts WHERE id=1").fetchone()[0], 10000000)
-            self.assertEqual(connection.execute("SELECT balance FROM accounts WHERE id=2").fetchone()[0], 9000000000000000)
+    def test_status_query_is_signed_by_sender_and_bound_to_receipt(self) -> None:
+        reply = httpx.Response(200, json={"receipt_id": self.receipt_id, "processing_state": "ACCEPTED", "payment_id": str(uuid4())})
+        client = MagicMock()
+        client.post.return_value = reply
+        with patch("gateway.httpx.Client") as factory:
+            factory.return_value.__enter__.return_value = client
+            self.assertEqual(gateway.query_status(self.receipt_id)["processing_state"], "ACCEPTED")
+            url, kwargs = client.post.call_args.args[0], client.post.call_args.kwargs
+            headers, payload = kwargs["headers"], kwargs["content"]
+            self.assertTrue(url.endswith("/v1/gateway/status"))
+            envelope = "\n".join(
+                [
+                    "NAPAS-LOCAL-ED25519-V1",
+                    "POST",
+                    "/v1/gateway/status",
+                    "BANK_A",
+                    headers["X-Timestamp"],
+                    headers["X-Nonce"],
+                    sha256(payload).hexdigest(),
+                ]
+            )
+            self.public_key.verify(base64.b64decode(headers["X-Signature"]), envelope.encode("ascii"))
+            self.assertEqual(json.loads(payload), {"receipt_id": self.receipt_id})
+            client.post.return_value = httpx.Response(200, json={"receipt_id": str(uuid4()), "processing_state": "ACCEPTED"})
+            self.assertIsNone(gateway.query_status(self.receipt_id))
+            client.post.side_effect = httpx.ReadTimeout("timeout")
+            self.assertIsNone(gateway.query_status(self.receipt_id))
+        self.settings.signing_key_file = None
+        with patch("gateway.httpx.Client") as factory:
+            self.assertIsNone(gateway.query_status(self.receipt_id))
+            factory.assert_not_called()
+
+    def test_accepted_debits_once_and_releases_hold(self) -> None:
+        self.assertEqual((self.account()["balance"], self.account()["held"]), (10000000, 100000))
+        payment_id = str(uuid4())
+        status = {"receipt_id": self.receipt_id, "processing_state": "ACCEPTED", "payment_id": payment_id}
+        with patch("gateway.query_status", return_value=status) as query:
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                counts = list(pool.map(lambda _: reconciler.reconcile_once(), range(4)))
+            self.assertEqual(sum(counts), 1)
+            self.assertEqual(reconciler.reconcile_once(), 0)
+        self.assertGreaterEqual(query.call_count, 1)
+        self.assertEqual((self.account()["balance"], self.account()["held"], self.account()["available"]), (9900000, 0, 9900000))
+        transfer = banking.transfers(1)[0]
+        self.assertEqual((transfer["payment_status"], transfer["payment_id"]), ("ACCEPTED", payment_id))
+
+    def test_rejected_releases_hold_and_pending_or_unknown_keep_it(self) -> None:
+        for state in [None, {"receipt_id": self.receipt_id}, {"receipt_id": self.receipt_id, "processing_state": "UNKNOWN", "payment_id": "p"}]:
+            with patch("gateway.query_status", return_value=state):
+                self.assertEqual(reconciler.reconcile_once(), 0)
+            self.assertEqual(self.account()["held"], 100000)
+        rejected = {"receipt_id": self.receipt_id, "processing_state": "REJECTED", "payment_id": str(uuid4())}
+        with patch("gateway.query_status", return_value=rejected):
+            self.assertEqual(reconciler.reconcile_once(), 1)
+        self.assertEqual((self.account()["balance"], self.account()["held"]), (10000000, 0))
+        self.assertEqual(banking.transfers(1)[0]["payment_status"], "REJECTED")
 
     def test_configured_signer_failure_does_not_send_unsigned(self) -> None:
-        settings = Settings(_env_file=None, signing_key_files={"BANK_A": Path("missing-isolated-signer.pem")})
-        with patch("gateway.get_settings", return_value=settings), patch("httpx.Client.post") as send:
+        self.settings.signing_key_file = self.directory / "missing.pem"
+        with patch("httpx.Client.post") as send:
             self.assertEqual(gateway.submit(self.transfer)[0], "UNKNOWN")
+            self.assertIsNone(gateway.query_status(self.receipt_id))
             send.assert_not_called()
-        self.assertEqual(banking.accounts(1)[0]["held"], 100000)
+        self.assertEqual(self.account()["held"], 100000)
 
 
 if __name__ == "__main__":

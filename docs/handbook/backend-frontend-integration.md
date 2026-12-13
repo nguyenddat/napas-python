@@ -1,7 +1,7 @@
 # Hợp đồng backend cho frontend
 
 **Ngày cập nhật:** 13/12/2026. **Phạm vi:** mô phỏng local, tiền và dữ liệu giả.
-Service switching cổng `8002`; participants `8001`; gateway `8000`; ngân hàng demo `8010`.
+Service switching cổng `8002`; participants `8001`; gateway `8000`; mỗi ngân hàng demo một tiến trình riêng (mặc định `8010`).
 Không có xác nhận kết nối NAPAS, ngân hàng thật hoặc NHNN/RTGS.
 
 ## Quyền và cách gọi
@@ -47,12 +47,15 @@ Login lỗi không tiết lộ username có tồn tại; logout lặp hợp lệ
 
 ## Luồng local có tác động tiền thật trong kho giả
 
-1. Ngân hàng demo đăng nhập, tạo lệnh ở `POST /api/transfers`. Ngân hàng giữ tiền; gateway lưu XML V08 và trả `RECEIVED/PENDING`.
+1. Khách hàng ngân hàng gửi tạo lệnh ở `POST /api/transfers` (nhập ngân hàng nhận, số tài khoản, tên người nhận).
+   Ngân hàng gửi giữ chỗ tiền; gateway lưu XML V08 và trả `RECEIVED/PENDING`.
 2. Quản trị gọi `POST /v1/payments` ở switching, chỉ rõ quyền xử lý local; hoặc worker opt-in lấy receipt ký từ outbox.
-   Switching đọc hồ sơ gateway qua HTTP, kiểm tra profile local và hai thành viên ACTIVE qua HTTP participants.
-3. Switching lưu `PROCESSING`, gọi HTTP ngân hàng demo. Demo đối chiếu lệnh gốc/tiền giữ,
-   ghi nợ người gửi, ghi có người nhận và bằng chứng chống trùng **trong cùng transaction SQLite riêng**.
+   Switching đọc hồ sơ gateway qua HTTP, kiểm tra profile local và hai thành viên qua lookup chỉ đọc của participants.
+   Một bên không ACTIVE hoặc ngân hàng nhận chưa kết nối: payment `REJECTED` cuối, không gọi ngân hàng.
+3. Switching lưu `PROCESSING`, gọi adapter **của ngân hàng nhận**. Ngân hàng nhận kiểm tra tài khoản trong sổ riêng,
+   ghi có và lưu bằng chứng chống trùng trong cùng transaction SQLite của nó.
 4. Switching nhận bằng chứng `ACCEPTED` hoặc `REJECTED`. Mất phản hồi là `UNKNOWN`; không tự giải phóng tiền.
+   Ngân hàng gửi tra status có chữ ký qua gateway: ACCEPTED trừ sổ đúng số đã giữ chỗ, REJECTED giải phóng giữ chỗ.
 5. Quản trị chốt kỳ: chỉ các lệnh `ACCEPTED` chưa có kỳ được tính ròng. Kỳ `CLEARED` chưa quyết toán.
 6. Nạp tiền giả vào tài khoản quyết toán; gọi `settle-local`. Chỉ commit sổ cân bằng và cập nhật kỳ khi đủ nguồn.
    Trạng thái `SETTLED_LOCAL` xác nhận sổ giả local, không phải settlement finality pháp lý.
@@ -158,15 +161,14 @@ Trả `receipt_id`, `message_id`, `claimed_participant_id`, `verification_status
 không trả chữ ký đã cung cấp. Nội dung XML nhạy cảm chỉ dành cho backend có quyền, `no-store`.
 401 sai khóa; 503 `INTERNAL_ACCESS_NOT_CONFIGURED`; 404 `RECEIPT_NOT_FOUND`.
 
-Ngân hàng demo bổ sung `POST /internal/switch/executions`, cần `X-Switch-Key` khớp `BANK_DEMO_SWITCH_KEY`.
-Body gồm `payment_id`, `message_id`, `source_bank`, `source_number`, `destination_bank`, `destination_number`,
-`amount`, `currency:"VND"`, `memo`; phải khớp lệnh đã có/giữ tiền của demo.
-Trả `payment_id`, `message_id`, `status:ACCEPTED|REJECTED`, `reference`, `reason`.
-Cùng ID và khác nội dung trả 409; không tìm thấy lệnh gốc cũng trả 409, switching giữ UNKNOWN để đối soát.
-`GET /api/transfers` của demo thêm `payment_status:null|ACCEPTED|REJECTED`;
-`status` cũ vẫn phản ánh gateway. Tiền giữ của execution đã xác định kết quả được bỏ khỏi held;
-ACCEPTED đã trừ số dư sổ và ghi có, REJECTED không đổi số dư sổ.
-`GET /internal/switch/ready` của demo dùng cùng X-Switch-Key, kiểm tra schema execution/accounts/transfers.
+Mỗi ngân hàng demo có adapter `POST /internal/switch/credits`, cần `X-Switch-Key` khớp `BANK_DEMO_SWITCH_KEY` của chính ngân hàng đó.
+Body gồm `payment_id`, `message_id`, `source_bank`, `source_number`, `destination_bank` (phải là ngân hàng này), `destination_number`,
+`amount`, `currency:"VND"`, `memo`, `debtor_name`. Trả `payment_id`, `message_id`, `status:ACCEPTED|REJECTED`, `reference`, `reason`
+(`CREDITED_LOCAL`, `ACCOUNT_NOT_FOUND`, `ACCOUNT_LIMIT_EXCEEDED`). Cùng payment ID hoặc cùng ngân hàng gửi/MsgId với nội dung khác trả 409;
+switching giữ UNKNOWN để đối soát. Sai ngân hàng nhận trả 422.
+`GET /api/transfers` của ngân hàng gửi có `payment_status:null|ACCEPTED|REJECTED` và `payment_id` sau khi reconciler chốt;
+`status` cũ vẫn phản ánh gateway. `GET /api/incoming` liệt kê tiền đến của người dùng tại ngân hàng nhận.
+`GET /internal/switch/ready` dùng cùng X-Switch-Key, kiểm tra schema incoming_credits/accounts; switching không phụ thuộc probe này.
 Readiness không xác nhận private key signer, mọi bảng participants hay khả năng thanh toán thực tế.
 
 | Biến switching | Giá trị / mục đích |
@@ -176,8 +178,9 @@ Readiness không xác nhận private key signer, mọi bảng participants hay k
 | `NAPAS_SWITCHING_HANDOFF_WORKER_ENABLED` | `false` mặc định; true cho phép khởi động `python worker.py` riêng khi local/signed cùng bật |
 | `NAPAS_SWITCHING_ADMIN_KEY` | Khóa quản trị switching, tối thiểu 32 ký tự |
 | `NAPAS_SWITCHING_GATEWAY_URL`, `NAPAS_SWITCHING_GATEWAY_KEY` | Base URL gateway, khóa khớp `NAPAS_INTERNAL_KEY` |
-| `NAPAS_SWITCHING_PARTICIPANTS_URL`, `NAPAS_SWITCHING_PARTICIPANTS_KEY` | Base URL participants, khóa khớp `NAPAS_PARTICIPANTS_ADMIN_KEY` |
-| `NAPAS_SWITCHING_BANK_DEMO_URL`, `NAPAS_SWITCHING_BANK_DEMO_KEY` | Base URL demo, khóa khớp `BANK_DEMO_SWITCH_KEY` |
+| `NAPAS_SWITCHING_PARTICIPANTS_URL`, `NAPAS_SWITCHING_PARTICIPANTS_LOOKUP_KEY` | Base URL participants, khóa chỉ đọc khớp `NAPAS_PARTICIPANTS_SWITCHING_LOOKUP_KEY` (không dùng admin key) |
+| `NAPAS_SWITCHING_BANK_ENDPOINTS` | JSON mã ngân hàng → base URL adapter, ví dụ `{"BANK_A":"http://127.0.0.1:8010","BANK_B":"http://127.0.0.1:8020"}` |
+| `NAPAS_SWITCHING_BANK_KEYS` | JSON mã ngân hàng → khóa riêng 32–512 ký tự, khớp `BANK_DEMO_SWITCH_KEY` của từng ngân hàng; thiếu khóa cho endpoint thì từ chối khởi động |
 | `NAPAS_SWITCHING_TIMEOUT` | Mặc định 5 giây, tối đa 60, áp dụng mỗi thao tác HTTP |
 | `NAPAS_SWITCHING_HOST`, `NAPAS_SWITCHING_PORT` | `127.0.0.1`, `8002` |
 | `NAPAS_DATABASE_URL` | Cùng database toàn cục của gateway/participants, demo switching chỉ hỗ trợ SQLite |
@@ -203,7 +206,8 @@ Sổ local có cặp đối ứng funding `$FUNDING`; settlement entry theo vị
 **Chưa triển khai:** xác thực theo profile ngân hàng/NAPAS thật, real bank adapter, callback pacs.002,
 broker, auto-clearing/lịch nghiệp vụ, hạn mức nghĩa vụ chưa quyết toán, phí/FX,
 hoàn trả/đảo/tra soát theo rail thật, RTGS, settlement finality, IAM quản trị và chứng nhận production.
-Hai ngân hàng demo dùng chung một kho giả nên debit/credit nguyên tử; không chứng minh xử lý lỗi hai core độc lập.
+Hai ngân hàng demo có kho riêng: ngân hàng nhận ghi có trước, ngân hàng gửi trừ sổ khi đọc status ký; giữa hai bước không có transaction chung.
+Legacy unsigned không có status ký nên ngân hàng gửi giữ chỗ tới khi đối soát ngoài hệ thống.
 Tư cách thành viên được kiểm tra trước khi tạo payment mới, không có khóa nguyên tử với thay đổi trạng thái participants;
 reconcile dùng ý định đã phê duyệt để lấy lại kết quả. Không dùng thiết kế này để khẳng định an toàn production.
 

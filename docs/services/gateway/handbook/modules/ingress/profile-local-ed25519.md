@@ -94,8 +94,8 @@ không dùng mô hình này để khẳng định production an toàn.
 
 ## Signer ngân hàng demo và kiểm chứng
 
-`BANK_DEMO_SIGNING_KEY_FILES` là JSON map code → đường dẫn PEM riêng phía server; ví dụ đường dẫn giả
-`{"BANK_A":"C:/private/BANK_A.pem","BANK_B":"C:/private/BANK_B.pem"}`.
+Mỗi tiến trình ngân hàng demo là một ngân hàng; `BANK_DEMO_SIGNING_KEY_FILE` là đường dẫn PEM riêng phía server của chính ngân hàng đó,
+ví dụ đường dẫn giả `C:/private/BANK_A.pem`. Cùng khóa dùng cho gửi lệnh và cho reconciler tra cứu status ký để chốt ghi nợ.
 Chỉ dùng PEM đã nhận hợp lệ từ quy trình thành viên, file quyền riêng, không đưa vào source/browser/log.
 Key được đọc lại mỗi lần, giới hạn 4096 byte; lỗi signer giữ UNKNOWN và không gửi unsigned.
 Không có cấu hình signer vẫn unsigned để giữ demo legacy; signed gateway sẽ từ chối, tiền giữ để đối soát.
@@ -103,6 +103,6 @@ Không có cấu hình signer vẫn unsigned để giữ demo legacy; signed gat
 
 `services/gateway/tests/test_local_auth.py` kiểm tra đổi bytes/headers, khóa thiếu/sai, inactive,
 stale/future, nonce/MsgId conflict, concurrent retry và rollback receipt/auth/nonce khi commit lỗi.
-`services/switching/tests/integration_local.py --signed` đã chạy bốn HTTP process thật với key ngẫu nhiên trong
+`services/switching/tests/integration_local.py --signed` đã chạy năm HTTP process thật (hai ngân hàng) với key ngẫu nhiên trong
 file riêng có ACL, đăng ký thành viên thật và gateway kiểm tra qua HTTP, sau đó payment/clearing/settlement.
 Test opt-in admin PEM **chỉ trong kho tạm**; không thay KMS cấu hình thật. Xem [setup switching](../../../../switching/handbook/setup.md).

@@ -37,6 +37,7 @@ class Instruction(BaseModel):
     amount: Money
     currency: Literal["VND"]
     memo: str = Field(max_length=140)
+    debtor_name: str = Field(default="", max_length=140)
 
 
 class PaymentResult(BaseModel):

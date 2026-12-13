@@ -1,87 +1,98 @@
 import json
+from datetime import UTC, datetime
 from hashlib import sha256
 from secrets import compare_digest
 from typing import Annotated, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
-import banking
-from config import get_settings
+from config import BANK_CODE_PATTERN, get_settings
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from store import connect
 
-router = APIRouter(prefix="/internal/switch", tags=["local-demo"])
+router = APIRouter(prefix="/internal/switch", tags=["napas-adapter"])
+MAX_BALANCE = 9_000_000_000_000_000
 
 
 def require_switch(x_switch_key: Annotated[str | None, Header(max_length=512)] = None) -> None:
     key = get_settings().switch_key
     if key is None:
-        raise HTTPException(503, "Chưa cấu hình khóa switching của demo.")
+        raise HTTPException(503, "Chưa cấu hình khóa kết nối NAPAS của ngân hàng.")
     if x_switch_key is None or not compare_digest(x_switch_key.encode(), key.get_secret_value().encode()):
-        raise HTTPException(401, "Khóa switching không hợp lệ.")
+        raise HTTPException(401, "Khóa kết nối NAPAS không hợp lệ.")
 
 
-class Execution(BaseModel):
+class Credit(BaseModel):
     model_config = ConfigDict(extra="forbid")
     payment_id: UUID
     message_id: str = Field(min_length=1, max_length=35)
-    source_bank: str = Field(min_length=1, max_length=64)
+    source_bank: str = Field(pattern=BANK_CODE_PATTERN)
     source_number: str = Field(min_length=1, max_length=34)
-    destination_bank: str = Field(min_length=1, max_length=64)
+    destination_bank: str = Field(pattern=BANK_CODE_PATTERN)
     destination_number: str = Field(min_length=1, max_length=34)
     amount: StrictInt = Field(gt=0, le=999_999_999_999)
     currency: Literal["VND"]
     memo: str = Field(max_length=140)
+    debtor_name: str = Field(default="", max_length=140)
+
+
+def outcome(row) -> dict:
+    return {key: row[key] for key in ["payment_id", "message_id", "status", "reference", "reason"]}
 
 
 @router.get("/ready", dependencies=[Depends(require_switch)])
 def ready() -> dict:
     with connect() as connection:
-        connection.execute("SELECT payment_id FROM switch_executions LIMIT 0")
+        connection.execute("SELECT payment_id FROM incoming_credits LIMIT 0")
         connection.execute("SELECT id FROM accounts LIMIT 0")
-        connection.execute("SELECT id FROM transfers LIMIT 0")
-    return {"ready": True, "mode": "LOCAL_DEMO"}
+    return {"ready": True, "bank": get_settings().bank_code}
 
 
-@router.post("/executions", dependencies=[Depends(require_switch)])
-def execute(data: Execution) -> dict:
-    # 1. Khóa ghi và nhận diện cùng lệnh; chỉ thực hiện trên kho tiền giả của ngân hàng demo.
+@router.post("/credits", dependencies=[Depends(require_switch)])
+def credit(data: Credit) -> dict:
+    bank_code = get_settings().bank_code
+    # 1. Chỉ nhận lệnh ghi có liên ngân hàng gửi tới đúng ngân hàng này.
+    if data.destination_bank != bank_code or data.source_bank == bank_code:
+        raise HTTPException(422, "Lệnh ghi có không thuộc ngân hàng nhận này.")
     fingerprint = sha256(json.dumps(data.model_dump(mode="json"), sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     with connect(write=True) as connection:
+        # 2. Chống trùng bền vững: cùng payment_id hoặc cùng ngân hàng gửi/MsgId trả lại kết quả cũ, khác nội dung trả 409.
         existing = connection.execute(
-            "SELECT * FROM switch_executions WHERE payment_id=? OR message_id=?", (str(data.payment_id), data.message_id)
-        ).fetchone()
+            "SELECT * FROM incoming_credits WHERE payment_id=? OR (source_bank=? AND message_id=?)",
+            (str(data.payment_id), data.source_bank, data.message_id),
+        ).fetchall()
         if existing:
-            if existing["fingerprint"] != fingerprint:
-                raise HTTPException(409, "Lệnh đã có với nội dung hoặc payment_id khác.")
-            return {key: existing[key] for key in ["payment_id", "message_id", "status", "reference", "reason"]}
-        rows = connection.execute(banking.TRANSFER_QUERY + "WHERE t.message_id=?", (data.message_id,)).fetchall()
-        if len(rows) != 1:
-            raise HTTPException(409, "Không xác định duy nhất lệnh đã giữ tiền; cần đối soát.")
-        transfer = rows[0]
-        for field in ["source_bank", "source_number", "destination_bank", "destination_number", "amount", "memo"]:
-            if transfer[field] != getattr(data, field):
-                raise HTTPException(409, "Nội dung không khớp lệnh gốc của ngân hàng; cần đối soát.")
-        if transfer["status"] not in {"RECEIVED", "UNKNOWN", "SUBMITTING"}:
-            raise HTTPException(409, "Lệnh gốc không ở trạng thái cho phép xử lý.")
+            if len(existing) != 1 or existing[0]["fingerprint"] != fingerprint:
+                raise HTTPException(409, "Lệnh ghi có đã tồn tại với nội dung hoặc payment_id khác.")
+            return outcome(existing[0])
 
-        # 2. Kiểm tra tiền và giữ chỗ của lệnh khác trước khi ghi nợ/ghi có nguyên tử.
-        balance = connection.execute("SELECT balance FROM accounts WHERE id=?", (transfer["account_id"],)).fetchone()[0]
-        held = connection.execute(
-            f"SELECT COALESCE(SUM(t.amount),0) FROM transfers t WHERE t.account_id=? AND t.status IN ({banking.HELD}) "
-            f"AND {banking.UNEXECUTED} AND t.id<>?",
-            (transfer["account_id"], transfer["id"]),
-        ).fetchone()[0]
-        destination_balance = connection.execute("SELECT balance FROM accounts WHERE id=?", (transfer["destination_id"],)).fetchone()[0]
-        accepted = balance - held >= data.amount and destination_balance + data.amount <= 9_000_000_000_000_000
-        status, reason = ("ACCEPTED", "POSTED_LOCAL") if accepted else ("REJECTED", "INSUFFICIENT_FUNDS_OR_LIMIT")
-        if accepted:
-            connection.execute("UPDATE accounts SET balance=balance-? WHERE id=?", (data.amount, transfer["account_id"]))
-            connection.execute("UPDATE accounts SET balance=balance+? WHERE id=?", (data.amount, transfer["destination_id"]))
-
-        # 3. Lưu bằng chứng cùng transaction; retry không tạo thêm tác động tài chính.
+        # 3. Kiểm tra tài khoản nhận trong sổ của chính ngân hàng rồi ghi có cùng transaction với bằng chứng.
+        account = connection.execute("SELECT id, balance FROM accounts WHERE number=?", (data.destination_number,)).fetchone()
+        if account is None:
+            status, reason = "REJECTED", "ACCOUNT_NOT_FOUND"
+        elif account["balance"] + data.amount > MAX_BALANCE:
+            status, reason = "REJECTED", "ACCOUNT_LIMIT_EXCEEDED"
+        else:
+            status, reason = "ACCEPTED", "CREDITED_LOCAL"
+            connection.execute("UPDATE accounts SET balance=balance+? WHERE id=?", (data.amount, account["id"]))
+        reference = "CR" + uuid4().hex
         connection.execute(
-            "INSERT INTO switch_executions VALUES (?, ?, ?, ?, ?, ?)",
-            (str(data.payment_id), data.message_id, fingerprint, status, transfer["id"], reason),
+            "INSERT INTO incoming_credits VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                str(data.payment_id),
+                reference,
+                data.source_bank,
+                data.message_id,
+                fingerprint,
+                account["id"] if account else None,
+                data.source_number,
+                data.debtor_name,
+                data.destination_number,
+                data.amount,
+                data.memo,
+                status,
+                reason,
+                datetime.now(UTC).isoformat(),
+            ),
         )
-        return {"payment_id": str(data.payment_id), "message_id": data.message_id, "status": status, "reference": transfer["id"], "reason": reason}
+        return {"payment_id": str(data.payment_id), "message_id": data.message_id, "status": status, "reference": reference, "reason": reason}

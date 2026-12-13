@@ -1,0 +1,153 @@
+# Deployment của hệ thống NAPAS, độc lập với mọi ngân hàng thành viên.
+# Ngân hàng chỉ thấy hai cổng publish: gateway (38000) và cổng thành viên/vận hành (38030); participants/switching không publish.
+# Switching gọi adapter của ngân hàng qua địa chỉ host đã publish, không dùng chung network Docker với ngân hàng.
+# Secret dưới đây là secret dev cố định của bài tập lớn. Xem docs/handbook/docker-local.md.
+name: napas
+
+x-image: &image
+  build:
+    context: ../..
+    dockerfile: deploy/napas/Dockerfile
+  image: napas-system:dev
+  restart: unless-stopped
+  networks: [core]
+
+x-database: &database
+  NAPAS_DATABASE_URL: sqlite:////data/central.db
+
+x-switching-env: &switching-env
+  <<: *database
+  NAPAS_SWITCHING_HOST: 0.0.0.0
+  NAPAS_SWITCHING_PORT: "8002"
+  NAPAS_SWITCHING_LOCAL_DEMO_ENABLED: "true"
+  NAPAS_SWITCHING_REQUIRE_SIGNED_INGRESS: "true"
+  NAPAS_SWITCHING_ADMIN_KEY: dev-switching-admin-key-0000000000000000000
+  NAPAS_SWITCHING_GATEWAY_URL: http://gateway:8000
+  NAPAS_SWITCHING_GATEWAY_KEY: dev-gateway-internal-key-0000000000000000
+  NAPAS_SWITCHING_PARTICIPANTS_URL: http://participants:8001
+  NAPAS_SWITCHING_PARTICIPANTS_LOOKUP_KEY: dev-switching-lookup-key-000000000000000000
+  # Danh bạ kết nối ngân hàng thành viên: địa chỉ adapter do từng ngân hàng publish và khóa riêng thỏa thuận với từng ngân hàng.
+  NAPAS_SWITCHING_BANK_ENDPOINTS: '{"BANK_A": "http://host.docker.internal:38110", "BANK_B": "http://host.docker.internal:38120"}'
+  NAPAS_SWITCHING_BANK_KEYS: '{"BANK_A": "dev-bank-a-switch-key-00000000000000000000", "BANK_B": "dev-bank-b-switch-key-00000000000000000000"}'
+  NAPAS_SWITCHING_OPERATOR_USERNAME: operator
+  # Mật khẩu dev: Operator@12345 (scrypt n=32768, r=8, p=3).
+  NAPAS_SWITCHING_OPERATOR_PASSWORD_HASH: 1c30f13a9807144ca0c125843882460f:1d7522dfb343485a30fd6b2b37994987da4adf39c9988152557978cb60fd8fd033581defc44269c97e9e035a324026d0f43823db0e1ccfcb7494db2c6f7d75da
+  NAPAS_SWITCHING_OPERATOR_ORIGIN: http://localhost:38030
+  NAPAS_SWITCHING_SECURE_COOKIES: "false"
+
+x-healthcheck: &healthcheck
+  interval: 3s
+  timeout: 3s
+  retries: 20
+
+services:
+  migrate:
+    <<: *image
+    restart: "no"
+    environment: *database
+    command: ["alembic", "-c", "database/alembic.ini", "upgrade", "head"]
+    volumes: [central-data:/data]
+
+  participants:
+    <<: *image
+    command: ["python", "main.py"]
+    working_dir: /app/services/participants
+    environment:
+      <<: *database
+      NAPAS_PARTICIPANTS_HOST: 0.0.0.0
+      NAPAS_PARTICIPANTS_PORT: "8001"
+      NAPAS_PARTICIPANTS_ADMIN_KEY: dev-participants-admin-key-000000000000000
+      NAPAS_PARTICIPANTS_GATEWAY_LOOKUP_KEY: dev-gateway-lookup-key-0000000000000000000
+      NAPAS_PARTICIPANTS_SWITCHING_LOOKUP_KEY: dev-switching-lookup-key-000000000000000000
+      NAPAS_PARTICIPANTS_KEY_DELIVERY_SECRET: RYubJe+owU0eCS4w6Ox+LLGF0EAuE59JQu6cwQqQBTQ=
+      NAPAS_PARTICIPANTS_MEMBER_ORIGIN: http://localhost:38030
+      NAPAS_PARTICIPANTS_SECURE_COOKIES: "false"
+    volumes: [central-data:/data]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/ready', timeout=2)"]
+
+  gateway:
+    <<: *image
+    command: ["python", "main.py"]
+    working_dir: /app/services/gateway
+    environment:
+      <<: *database
+      NAPAS_HOST: 0.0.0.0
+      NAPAS_PORT: "8000"
+      NAPAS_INTERNAL_KEY: dev-gateway-internal-key-0000000000000000
+      NAPAS_LOCAL_SIGNED_INGRESS: "true"
+      NAPAS_PARTICIPANTS_URL: http://participants:8001
+      NAPAS_PARTICIPANTS_LOOKUP_KEY: dev-gateway-lookup-key-0000000000000000000
+      # Mạng nội bộ NAPAS dev chưa có TLS; opt-in rõ ràng, mặc định gateway bắt buộc HTTPS ngoài loopback.
+      NAPAS_PARTICIPANTS_ALLOW_PRIVATE_HTTP: "true"
+      NAPAS_SWITCHING_URL: http://switching:8002
+    ports:
+      - "127.0.0.1:38000:8000"
+      - "${HOST_BRIDGE_IP:?Chạy deploy/up.sh hoặc đặt HOST_BRIDGE_IP}:38000:8000"
+    volumes: [central-data:/data]
+    depends_on:
+      participants: {condition: service_healthy}
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=2)"]
+
+  switching:
+    <<: *image
+    command: ["python", "main.py"]
+    working_dir: /app/services/switching
+    environment: *switching-env
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes: [central-data:/data]
+    depends_on:
+      gateway: {condition: service_healthy}
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/ready', timeout=2)"]
+
+  worker:
+    <<: *image
+    command: ["python", "worker.py"]
+    working_dir: /app/services/switching
+    environment:
+      <<: *switching-env
+      NAPAS_SWITCHING_HANDOFF_WORKER_ENABLED: "true"
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes: [central-data:/data]
+    depends_on:
+      switching: {condition: service_healthy}
+
+  frontend:
+    build: ../../frontend
+    image: napas-frontend:dev
+    restart: unless-stopped
+    environment:
+      HOSTNAME: 0.0.0.0
+      PARTICIPANTS_URL: http://participants:8001
+      SWITCHING_URL: http://switching:8002
+      MEMBER_ORIGIN: http://localhost:38030
+      OPERATOR_ORIGIN: http://localhost:38030
+    ports:
+      - "127.0.0.1:38030:3000"
+      - "${HOST_BRIDGE_IP:?Chạy deploy/up.sh hoặc đặt HOST_BRIDGE_IP}:38030:3000"
+    networks: [core]
+    depends_on:
+      participants: {condition: service_healthy}
+      switching: {condition: service_healthy}
+
+  admin:
+    <<: *image
+    profiles: ["tools"]
+    restart: "no"
+    entrypoint: ["python", "ops/napas/admin.py"]
+    environment:
+      NAPAS_ADMIN_PARTICIPANTS_URL: http://participants:8001
+      NAPAS_PARTICIPANTS_ADMIN_KEY: dev-participants-admin-key-000000000000000
+
+networks:
+  core:
+
+volumes:
+  central-data:

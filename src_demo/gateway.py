@@ -1,4 +1,5 @@
 import base64
+import json
 from datetime import UTC, datetime
 from hashlib import sha256
 from uuid import UUID, uuid4
@@ -44,40 +45,39 @@ def build_message(transfer: dict) -> bytes:
     return tostring(root, encoding="utf-8", xml_declaration=True)
 
 
-def submit(transfer: dict) -> tuple[str, str | None, str]:
+def signed_headers(path: str, payload: bytes, content_type: str) -> dict:
+    # Ký profile LOCAL_ED25519_V1 bằng PEM phía server của chính ngân hàng; đọc khóa mỗi lần, lỗi signer không gửi unsigned.
     settings = get_settings()
     headers = {
-        "Content-Type": "application/xml",
-        "X-Participant-ID": transfer["source_bank"],
+        "Content-Type": content_type,
+        "X-Participant-ID": settings.bank_code,
         "X-Nonce": uuid4().hex,
         "X-Timestamp": str(int(datetime.now(UTC).timestamp() * 1000)),
     }
+    if settings.signing_key_file is None:
+        return headers
+    with settings.signing_key_file.open("rb") as stream:
+        pem = stream.read(4097)
+    if len(pem) > 4096:
+        raise ValueError
+    key = serialization.load_pem_private_key(pem, password=None)
+    if not isinstance(key, Ed25519PrivateKey):
+        raise ValueError
+    envelope = "\n".join(
+        ["NAPAS-LOCAL-ED25519-V1", "POST", path, headers["X-Participant-ID"], headers["X-Timestamp"], headers["X-Nonce"], sha256(payload).hexdigest()]
+    ).encode("ascii")
+    headers["X-Signature"] = base64.b64encode(key.sign(envelope)).decode("ascii")
+    return headers
+
+
+def submit(transfer: dict) -> tuple[str, str | None, str]:
+    settings = get_settings()
     payload = build_message(transfer)
     # 1. Signer local đọc PEM phía server mỗi lần; cấu hình signer lỗi thì giữ UNKNOWN, không gửi unsigned.
-    path = settings.signing_key_files.get(transfer["source_bank"])
-    if path is not None:
-        try:
-            with path.open("rb") as stream:
-                pem = stream.read(4097)
-            if len(pem) > 4096:
-                raise ValueError
-            key = serialization.load_pem_private_key(pem, password=None)
-            if not isinstance(key, Ed25519PrivateKey):
-                raise ValueError
-            envelope = "\n".join(
-                [
-                    "NAPAS-LOCAL-ED25519-V1",
-                    "POST",
-                    "/v1/gateway/message",
-                    headers["X-Participant-ID"],
-                    headers["X-Timestamp"],
-                    headers["X-Nonce"],
-                    sha256(payload).hexdigest(),
-                ]
-            ).encode("ascii")
-            headers["X-Signature"] = base64.b64encode(key.sign(envelope)).decode("ascii")
-        except (OSError, ValueError, TypeError, UnsupportedAlgorithm):
-            return "UNKNOWN", None, "Signer local chưa sẵn sàng; giữ tiền để đối soát."
+    try:
+        headers = signed_headers("/v1/gateway/message", payload, "application/xml")
+    except (OSError, ValueError, TypeError, UnsupportedAlgorithm):
+        return "UNKNOWN", None, "Signer local chưa sẵn sàng; giữ tiền để đối soát."
     # 2. Gửi bytes đã ký; không tự retry HTTP hoặc suy timeout thành thất bại tài chính.
     try:
         with httpx.Client(timeout=settings.gateway_timeout, follow_redirects=False, trust_env=False) as client:
@@ -95,7 +95,28 @@ def submit(transfer: dict) -> tuple[str, str | None, str]:
                 and result["message_type"] == "pacs.008.001.08"
                 and result["message_id"] == transfer["message_id"]
             ):
-                return "RECEIVED", receipt, "NAPAS đã tiếp nhận, chờ xử lý; chưa chuyển tiền hoặc ghi có người nhận."
+                return "RECEIVED", receipt, "NAPAS đã tiếp nhận, chờ xử lý; chưa trừ sổ, người nhận chưa được ghi có."
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         pass
     return "UNKNOWN", None, "Chưa rõ kết quả gửi; giữ tiền để đối soát, không tự gửi lại."
+
+
+def query_status(receipt_id: str) -> dict | None:
+    settings = get_settings()
+    payload = json.dumps({"receipt_id": receipt_id}, separators=(",", ":")).encode("ascii")
+    # 1. Tra cứu trạng thái bằng chữ ký của chính ngân hàng gửi; gateway chỉ trả receipt thuộc ngân hàng này.
+    try:
+        headers = signed_headers("/v1/gateway/status", payload, "application/json")
+        if "X-Signature" not in headers:
+            return None
+        with httpx.Client(timeout=settings.gateway_timeout, follow_redirects=False, trust_env=False) as client:
+            response = client.post(settings.gateway_url.rstrip("/") + "/v1/gateway/status", content=payload, headers=headers)
+        if response.status_code != 200:
+            return None
+        result = response.json()
+        # 2. Chỉ nhận kết quả khớp receipt; thiếu payment hoặc trạng thái chưa cuối thì giữ nguyên để lần sau tra cứu lại.
+        if result.get("receipt_id") != receipt_id:
+            return None
+        return result
+    except (OSError, ValueError, TypeError, UnsupportedAlgorithm, httpx.HTTPError):
+        return None

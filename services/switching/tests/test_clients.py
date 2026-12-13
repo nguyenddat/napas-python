@@ -57,17 +57,61 @@ class ClientTests(unittest.TestCase):
                         clients.load_instruction(identifier)
                     self.assertEqual(caught.exception.status_code, 422)
 
-    def test_bank_timeout_and_invalid_result_remain_unknown(self) -> None:
+    def test_credit_goes_to_receiver_endpoint_and_invalid_result_remains_unknown(self) -> None:
         identifier = uuid4()
-        for result in [
-            {"payment_id": str(identifier), "message_id": "demo", "status": "ACCEPTED", "reference": None, "reason": "ok"},
-            {"payment_id": str(uuid4()), "message_id": "demo", "status": "ACCEPTED", "reference": "proof", "reason": "ok"},
+        settings = Settings(
+            _env_file=None,
+            bank_endpoints={"BANK_A": "http://bank-a.test", "BANK_B": "http://bank-b.test/"},
+            bank_keys={"BANK_A": "a" * 32, "BANK_B": "b" * 32},
+        )
+        accepted = {"payment_id": str(identifier), "message_id": "demo", "status": "ACCEPTED", "reference": "proof", "reason": "POSTED"}
+        with patch("modules.payments.services.clients.get_settings", return_value=settings):
+            ok = httpx.Response(200, json=accepted, request=httpx.Request("POST", "http://bank-b.test"))
+            with patch("modules.payments.services.clients.request", return_value=ok) as request:
+                self.assertEqual(clients.credit_receiver(identifier, "BANK_B", {"message_id": "demo"})["status"], "ACCEPTED")
+            method, url, header, key = request.call_args.args
+            self.assertEqual(
+                (method, url, header, key.get_secret_value()), ("POST", "http://bank-b.test/internal/switch/credits", "X-Switch-Key", "b" * 32)
+            )
+            for result in [{**accepted, "reference": None}, {**accepted, "payment_id": str(uuid4())}, {**accepted, "status": "DONE"}]:
+                response = httpx.Response(200, json=result, request=httpx.Request("POST", "http://bank-b.test"))
+                with patch("modules.payments.services.clients.request", return_value=response):
+                    self.assertEqual(clients.credit_receiver(identifier, "BANK_B", {"message_id": "demo"})["status"], "UNKNOWN")
+            with patch("modules.payments.services.clients.request", side_effect=httpx.ReadTimeout("timeout")):
+                self.assertEqual(clients.credit_receiver(identifier, "BANK_B", {"message_id": "demo"})["status"], "UNKNOWN")
+            with patch("modules.payments.services.clients.request") as request:
+                self.assertEqual(clients.credit_receiver(identifier, "BANK_C", {"message_id": "demo"})["status"], "UNKNOWN")
+                request.assert_not_called()
+
+    def test_participant_status_uses_switching_lookup_credential(self) -> None:
+        settings = Settings(_env_file=None, participants_lookup_key="s" * 32)
+        with patch("modules.payments.services.clients.get_settings", return_value=settings):
+            reply = httpx.Response(200, json={"status": "SUSPENDED", "public_key": None}, request=httpx.Request("GET", "http://p.test"))
+            with patch("modules.payments.services.clients.request", return_value=reply) as request:
+                self.assertEqual(clients.participant_status("BANK_B"), "SUSPENDED")
+                with self.assertRaises(HTTPException) as caught:
+                    clients.require_active("BANK_B")
+                self.assertEqual(caught.exception.status_code, 409)
+            self.assertTrue(request.call_args.args[1].endswith("/internal/v1/participants/BANK_B"))
+            self.assertEqual(request.call_args.args[2], "X-Switching-Key")
+            for response in [
+                httpx.Response(401, request=httpx.Request("GET", "http://p.test")),
+                httpx.Response(200, json={"status": "WEIRD"}, request=httpx.Request("GET", "http://p.test")),
+            ]:
+                with patch("modules.payments.services.clients.request", return_value=response):
+                    with self.assertRaises(HTTPException) as caught:
+                        clients.participant_status("BANK_B")
+                    self.assertEqual(caught.exception.status_code, 503)
+
+    def test_bank_directory_requires_own_key_per_bank(self) -> None:
+        for changes in [
+            {"bank_endpoints": {"BANK_A": "http://a.test"}},
+            {"bank_endpoints": {"BANK_A": "http://a.test"}, "bank_keys": {"BANK_A": "short"}},
+            {"bank_endpoints": {"bank a": "http://a.test"}, "bank_keys": {"bank a": "a" * 32}},
+            {"bank_endpoints": {"BANK_A": "ftp://a.test"}, "bank_keys": {"BANK_A": "a" * 32}},
         ]:
-            response = httpx.Response(200, json=result, request=httpx.Request("POST", "http://bank.test"))
-            with patch("modules.payments.services.clients.request", return_value=response):
-                self.assertEqual(clients.execute_bank(identifier, {"message_id": "demo"})["status"], "UNKNOWN")
-        with patch("modules.payments.services.clients.request", side_effect=httpx.ReadTimeout("timeout")):
-            self.assertEqual(clients.execute_bank(identifier, {"message_id": "demo"})["status"], "UNKNOWN")
+            with self.assertRaises(ValueError):
+                Settings(_env_file=None, **changes)
 
 
 if __name__ == "__main__":

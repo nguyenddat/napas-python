@@ -66,11 +66,14 @@ def run(
             subprocess.run(
                 ["icacls", str(private), "/inheritance:r", "/grant:r", identity + ":(OI)(CI)F"], check=True, capture_output=True, timeout=10
             )
-        listeners = [stack.enter_context(socket.socket()) for _ in range(4)]
+        listeners = [stack.enter_context(socket.socket()) for _ in range(5)]
         for listener in listeners:
             listener.bind(("127.0.0.1", 0))
-        gateway, participants, bank, switch = [f"http://127.0.0.1:{listener.getsockname()[1]}" for listener in listeners]
-        gateway_key, participants_key, bank_key, admin_key, lookup_key = [secrets.token_urlsafe(32) for _ in range(5)]
+        gateway, participants, bank_a, bank_b, switch = [f"http://127.0.0.1:{listener.getsockname()[1]}" for listener in listeners]
+        bank = bank_a
+        gateway_key, participants_key, bank_a_key, bank_b_key, admin_key, lookup_key, switching_lookup_key = [
+            secrets.token_urlsafe(32) for _ in range(7)
+        ]
         password = secrets.token_urlsafe(24)
         salt = secrets.token_bytes(16)
         password_hash = salt.hex() + ":" + hashlib.scrypt(password.encode(), salt=salt, n=32768, r=8, p=3, maxmem=64 * 1024 * 1024).hex()
@@ -90,16 +93,15 @@ def run(
                 "NAPAS_PARTICIPANTS_PORT": participants.rsplit(":", 1)[1],
                 "NAPAS_PARTICIPANTS_ADMIN_KEY": participants_key,
                 "NAPAS_PARTICIPANTS_GATEWAY_LOOKUP_KEY": lookup_key,
+                "NAPAS_PARTICIPANTS_SWITCHING_LOOKUP_KEY": switching_lookup_key,
                 "NAPAS_PARTICIPANTS_URL": participants,
                 "NAPAS_PARTICIPANTS_LOOKUP_KEY": lookup_key,
                 "NAPAS_PARTICIPANTS_KEY_DELIVERY_SECRET": base64.b64encode(secrets.token_bytes(32)).decode(),
                 "NAPAS_PARTICIPANTS_ALLOW_ADMIN_KEY_EXPORT": "false",
                 "BANK_DEMO_HOST": "127.0.0.1",
-                "BANK_DEMO_PORT": bank.rsplit(":", 1)[1],
-                "BANK_DEMO_DATABASE_PATH": str(directory / "bank.db"),
                 "BANK_DEMO_GATEWAY_URL": gateway,
-                "BANK_DEMO_SWITCH_KEY": bank_key,
                 "BANK_DEMO_SECURE_COOKIE": "false",
+                "BANK_DEMO_RECONCILE_INTERVAL": "0.5",
                 "NAPAS_SWITCHING_HOST": "127.0.0.1",
                 "NAPAS_SWITCHING_PORT": switch.rsplit(":", 1)[1],
                 "NAPAS_SWITCHING_LOCAL_DEMO_ENABLED": "true",
@@ -107,9 +109,9 @@ def run(
                 "NAPAS_SWITCHING_GATEWAY_URL": gateway,
                 "NAPAS_SWITCHING_GATEWAY_KEY": gateway_key,
                 "NAPAS_SWITCHING_PARTICIPANTS_URL": participants,
-                "NAPAS_SWITCHING_PARTICIPANTS_KEY": participants_key,
-                "NAPAS_SWITCHING_BANK_DEMO_URL": bank,
-                "NAPAS_SWITCHING_BANK_DEMO_KEY": bank_key,
+                "NAPAS_SWITCHING_PARTICIPANTS_LOOKUP_KEY": switching_lookup_key,
+                "NAPAS_SWITCHING_BANK_ENDPOINTS": json.dumps({"BANK_A": bank_a, "BANK_B": bank_b}),
+                "NAPAS_SWITCHING_BANK_KEYS": json.dumps({"BANK_A": bank_a_key, "BANK_B": bank_b_key}),
                 "NAPAS_SWITCHING_OPERATOR_USERNAME": "isolated-operator",
                 "NAPAS_SWITCHING_OPERATOR_PASSWORD_HASH": password_hash,
                 "NAPAS_SWITCHING_OPERATOR_ORIGIN": "http://127.0.0.1:3000",
@@ -123,9 +125,19 @@ def run(
                     "NAPAS_LOCAL_SIGNED_INGRESS": "true",
                     "NAPAS_PARTICIPANTS_ALLOW_ADMIN_KEY_EXPORT": "true",
                     "NAPAS_SWITCHING_REQUIRE_SIGNED_INGRESS": "true",
-                    "BANK_DEMO_SIGNING_KEY_FILES": json.dumps({code: str(private / (code + ".pem")) for code in ["BANK_A", "BANK_B"]}),
                 }
             )
+        # Mỗi ngân hàng là một tiến trình riêng với kho dữ liệu, cổng, khóa switch và khóa ký riêng.
+        bank_environments = {
+            code: {
+                "BANK_DEMO_BANK_CODE": code,
+                "BANK_DEMO_PORT": url.rsplit(":", 1)[1],
+                "BANK_DEMO_DATABASE_PATH": str(directory / f"{code.lower()}.db"),
+                "BANK_DEMO_SWITCH_KEY": key,
+                **({"BANK_DEMO_SIGNING_KEY_FILE": str(private / (code + ".pem"))} if signed else {}),
+            }
+            for code, url, key in [("BANK_A", bank_a, bank_a_key), ("BANK_B", bank_b, bank_b_key)]
+        }
         if automatic:
             environment["NAPAS_SWITCHING_HANDOFF_WORKER_ENABLED"] = "true"
         lost_response = threading.Event()
@@ -136,7 +148,7 @@ def run(
                     pass
 
                 def forward(self):
-                    if self.path not in {"/internal/switch/executions", "/internal/switch/ready"}:
+                    if self.path not in {"/internal/switch/credits", "/internal/switch/ready"}:
                         self.send_error(404)
                         return
                     size = int(self.headers.get("Content-Length", "0"))
@@ -145,13 +157,13 @@ def run(
                         return
                     response = httpx.request(
                         self.command,
-                        bank + self.path,
+                        bank_b + self.path,
                         content=self.rfile.read(size),
                         headers={"X-Switch-Key": self.headers.get("X-Switch-Key", ""), "Content-Type": "application/json"},
                         timeout=10,
                         trust_env=False,
                     )
-                    if self.path == "/internal/switch/executions" and response.status_code == 200 and not lost_response.is_set():
+                    if self.path == "/internal/switch/credits" and response.status_code == 200 and not lost_response.is_set():
                         lost_response.set()
                         self.close_connection = True
                         return
@@ -169,7 +181,8 @@ def run(
             thread.start()
             stack.callback(proxy.server_close)
             stack.callback(proxy.shutdown)
-            environment["NAPAS_SWITCHING_BANK_DEMO_URL"] = f"http://127.0.0.1:{proxy.server_port}"
+            proxied = f"http://127.0.0.1:{proxy.server_port}"
+            environment["NAPAS_SWITCHING_BANK_ENDPOINTS"] = json.dumps({"BANK_A": bank_a, "BANK_B": proxied})
         subprocess.run(
             [sys.executable, "-m", "alembic", "-c", "database/alembic.ini", "upgrade", "head"],
             cwd=ROOT,
@@ -178,21 +191,39 @@ def run(
             capture_output=True,
             timeout=30,
         )
-        subprocess.run([sys.executable, "main.py", "--seed"], cwd=ROOT / "src_demo", env=environment, check=True, capture_output=True, timeout=20)
+        for overrides in bank_environments.values():
+            subprocess.run(
+                [sys.executable, "main.py", "--seed"],
+                cwd=ROOT / "src_demo",
+                env={**environment, **overrides},
+                check=True,
+                capture_output=True,
+                timeout=20,
+            )
         for listener in listeners:
             listener.close()
         processes = []
 
-        def start_server(folder: str, url: str, probe: str):
-            log = stack.enter_context((directory / (Path(folder).name + ".log")).open("a", encoding="utf-8"))
+        def start_server(folder: str, url: str, probe: str, overrides: dict | None = None):
+            name = overrides["BANK_DEMO_BANK_CODE"].lower() if overrides else Path(folder).name
+            log = stack.enter_context((directory / (name + ".log")).open("a", encoding="utf-8"))
             config_module = "config" if folder == "src_demo" else "core.settings"
             command = (
                 f"import {config_module} as config; config.get_settings=lambda: config.Settings(_env_file=None); "
                 "import main, uvicorn; settings=config.get_settings(); uvicorn.run(main.app, host=settings.host, port=settings.port)"
             )
-            process = subprocess.Popen([sys.executable, "-c", command], cwd=ROOT / folder, env=environment, stdout=log, stderr=log)
+            process = subprocess.Popen(
+                [sys.executable, "-c", command], cwd=ROOT / folder, env={**environment, **(overrides or {})}, stdout=log, stderr=log
+            )
             processes.append(process)
             wait_for_server(url + probe, process)
+            return process
+
+        def start_reconciler():
+            log = stack.enter_context((directory / "bank_a-reconciler.log").open("a", encoding="utf-8"))
+            command = "import config; config.get_settings=lambda: config.Settings(_env_file=None); import reconciler; reconciler.main()"
+            env = {**environment, **bank_environments["BANK_A"]}
+            processes.append(subprocess.Popen([sys.executable, "-c", command], cwd=ROOT / "src_demo", env=env, stdout=log, stderr=log))
 
         def start_worker(*, once: bool = False):
             log = stack.enter_context((directory / "worker.log").open("a", encoding="utf-8"))
@@ -206,10 +237,15 @@ def run(
             for folder, url, probe in [
                 ("services/gateway", gateway, "/health"),
                 ("services/participants", participants, "/health"),
-                ("src_demo", bank, "/"),
                 ("services/switching", switch, "/health"),
             ]:
                 start_server(folder, url, probe)
+            bank_processes = {
+                code: start_server("src_demo", url, "/", bank_environments[code]) for code, url in [("BANK_A", bank_a), ("BANK_B", bank_b)]
+            }
+            if signed:
+                # Ngân hàng gửi chốt ghi nợ/giải phóng giữ chỗ bằng status ký qua gateway; legacy unsigned không có kênh này.
+                start_reconciler()
             with httpx.Client(timeout=10, trust_env=False) as client, httpx.Client(base_url=switch, timeout=10, trust_env=False) as operator:
 
                 def sender_status(receipt_id: str) -> dict:
@@ -288,7 +324,7 @@ def run(
                         ).status_code
                         == 200
                     )
-                login = client.post(bank + "/api/login", json={"bank": "BANK_A", "username": "alice", "password": "Demo@12345"})
+                login = client.post(bank + "/api/login", json={"username": "alice", "password": "Demo@12345"})
                 assert client.get(gateway + "/ready").status_code == 200
                 assert client.get(switch + "/ready").status_code == 200
                 assert login.status_code == 200
@@ -300,6 +336,7 @@ def run(
                         "account_id": 1,
                         "destination_bank": "BANK_B",
                         "destination_number": "200001",
+                        "recipient_name": "Trần Bình",
                         "amount": 250000,
                         "memo": "Kiểm thử thanh toán local",
                     },
@@ -321,9 +358,10 @@ def run(
                         assert lost_response.is_set()
                         first_payment = operator.get("/v1/payments").json()[0]
                         assert first_payment["processing_state"] == "UNKNOWN"
-                        with closing(sqlite3.connect(directory / "bank.db")) as connection:
-                            assert connection.execute("SELECT COUNT(*) FROM switch_executions").fetchone()[0] == 1
-                            assert connection.execute("SELECT balance FROM accounts WHERE id=1").fetchone()[0] == 9750000
+                        # Ngân hàng nhận đã commit ghi có dù response bị mất; switching giữ UNKNOWN chờ retry cùng payment_id.
+                        with closing(sqlite3.connect(directory / "bank_b.db")) as connection:
+                            assert connection.execute("SELECT COUNT(*) FROM incoming_credits").fetchone()[0] == 1
+                            assert connection.execute("SELECT balance FROM accounts WHERE number='200001'").fetchone()[0] == 5250000
                         start_worker()
                     else:
                         start_worker()
@@ -350,12 +388,25 @@ def run(
                     assert (status["processing_state"], status["settlement_state"]) == ("ACCEPTED", "PENDING")
                 assert operator.post("/v1/payments", json=data).json()["id"] == payment["id"]
                 assert operator.post(f"/v1/payments/{payment['id']}/reconcile").json()["processing_state"] == "ACCEPTED"
-                account = client.get(bank + "/api/accounts").json()[0]
-                assert (account["balance"], account["held"]) == (9750000, 0)
-                with closing(sqlite3.connect(directory / "bank.db")) as connection:
+                # 3.1. Ngân hàng nhận ghi có đúng một lần trên kho riêng.
+                with closing(sqlite3.connect(directory / "bank_b.db")) as connection:
                     assert connection.execute("SELECT balance FROM accounts WHERE number='200001'").fetchone()[0] == 5250000
-                    assert connection.execute("SELECT COUNT(*) FROM switch_executions").fetchone()[0] == 1
-                    assert connection.execute("SELECT SUM(balance) FROM accounts").fetchone()[0] == 18000000
+                    assert connection.execute("SELECT COUNT(*) FROM incoming_credits").fetchone()[0] == 1
+                if signed:
+                    # 3.2. Ngân hàng gửi đọc status ký, trừ sổ đúng một lần và giải phóng giữ chỗ.
+                    deadline = time.monotonic() + 20
+                    while (account := client.get(bank + "/api/accounts").json()[0])["held"] and time.monotonic() < deadline:
+                        time.sleep(0.2)
+                    assert (account["balance"], account["held"]) == (9750000, 0), account
+                    totals = 0
+                    for code in ["bank_a", "bank_b"]:
+                        with closing(sqlite3.connect(directory / f"{code}.db")) as connection:
+                            totals += connection.execute("SELECT SUM(balance) FROM accounts").fetchone()[0]
+                    assert totals == 20000000
+                else:
+                    # Legacy unsigned không có status ký: ngân hàng gửi giữ chỗ, chưa trừ sổ cho tới khi đối soát ngoài hệ thống.
+                    account = client.get(bank + "/api/accounts").json()[0]
+                    assert (account["balance"], account["held"]) == (10000000, 250000), account
                 batch = None
                 if not switching_only:
                     # 4. Chốt kỳ, thiếu nguồn phải rollback, nạp và quyết toán local giữ sổ cân bằng.
@@ -391,15 +442,16 @@ def run(
                             "account_id": 1,
                             "destination_bank": "BANK_B",
                             "destination_number": "200001",
+                            "recipient_name": "Trần Bình",
                             "amount": 120000,
                             "memo": "UNKNOWN local fixture",
                         },
                     ).json()
                     assert second["status"] == "RECEIVED"
-                    stop_server(processes[2])
+                    stop_server(bank_processes["BANK_B"])
                     pending = operator.post("/v1/payments", json={"receipt_id": second["receipt_id"], "local_demo_authorized": True}).json()
                     assert pending["processing_state"] == "UNKNOWN"
-                    start_server("src_demo", bank, "/")
+                    bank_processes["BANK_B"] = start_server("src_demo", bank_b, "/", bank_environments["BANK_B"])
                     unknown_state = {"unknown_receipt_id": second["receipt_id"], "unknown_payment_id": pending["id"]}
                     print(f"UNKNOWN_RECEIPT_ID={second['receipt_id']}; UNKNOWN_PAYMENT_ID={pending['id']}", flush=True)
                 if switching_only:
@@ -411,7 +463,7 @@ def run(
                 print(
                     "PASS: stage2-only payment/UNKNOWN and logout; no clearing/funding/settlement."
                     if switching_only
-                    else "PASS: 4 HTTP services; debit/credit once, clearing, settlement rollback, balanced ledger and operator logout."
+                    else "PASS: 5 HTTP services (2 banks); receiver credit once, clearing, settlement rollback, balanced ledger, operator logout."
                 )
                 print(f"SIGNATURE_PROFILE={'LOCAL_ED25519_V1' if signed else 'LEGACY_MANUAL'}", flush=True)
                 if automatic:
@@ -428,6 +480,7 @@ def run(
                                 "account_id": 1,
                                 "destination_bank": "BANK_B",
                                 "destination_number": "200001",
+                                "recipient_name": "Trần Bình",
                                 "amount": 90000,
                                 "memo": "Fresh stage2 receipt",
                             },
@@ -437,7 +490,8 @@ def run(
                         "switching_url": switch,
                         "gateway_url": gateway,
                         "participants_url": participants,
-                        "bank_url": bank,
+                        "bank_url": bank_a,
+                        "bank_b_url": bank_b,
                         "origin": environment["NAPAS_SWITCHING_OPERATOR_ORIGIN"],
                         "username": "isolated-operator",
                         "password": password,

@@ -1,25 +1,60 @@
-# Xử lý hồ sơ thanh toán local
+# Xử lý hồ sơ thanh toán liên ngân hàng
 
-**Đã triển khai, 13/12/2026.** Endpoint, request/response, auth và lỗi chi tiết ở
+**Đã triển khai, cập nhật 13/12/2026.** Endpoint, request/response, auth và lỗi chi tiết ở
 [hợp đồng frontend](../../../../../handbook/backend-frontend-integration.md).
-Nhân viên vận hành local có key hoặc cookie operator gọi `POST /v1/payments`
-với UUID `receipt_id` và `local_demo_authorized:true`; GET danh sách/chi tiết không trả tài khoản khách hàng.
+Nhân viên vận hành có key hoặc cookie operator gọi `POST /v1/payments`
+với UUID `receipt_id` và `local_demo_authorized:true`; worker opt-in gọi cùng service. GET danh sách/chi tiết không trả tài khoản khách hàng.
+
+## Mô hình hai ngân hàng độc lập
+
+Mỗi ngân hàng thành viên có hệ thống, kho dữ liệu và adapter riêng. Switching giữ **danh bạ kết nối**
+`NAPAS_SWITCHING_BANK_ENDPOINTS` (mã ngân hàng → base URL adapter) và `NAPAS_SWITCHING_BANK_KEYS` (mã → khóa riêng từng ngân hàng).
+Ngân hàng gửi đã giữ chỗ tiền khi gửi lệnh tới gateway; switching chỉ gọi **ngân hàng nhận** để ghi có.
+Ngân hàng gửi tự chốt ghi nợ hoặc giải phóng giữ chỗ khi đọc kết quả cuối qua
+[status có chữ ký](../../../../gateway/handbook/modules/ingress/profile-local-ed25519.md) tại gateway.
+Switching không giữ admin key participants; kiểm tra thành viên dùng lookup chỉ đọc với `X-Switching-Key`.
+
+## Luồng xử lý
 
 1. Retry receipt đã có trả trạng thái hiện tại, không gửi ngân hàng lần nữa.
 2. HTTP đọc receipt qua key nội bộ, đối chiếu hash/ID, đọc một lệnh XML V08 profile `CLRG/BANK_DEMO`,
-   nguyên VND và hai mã ngân hàng khác nhau; HTTP kiểm tra cả hai thành viên ACTIVE.
-3. Khóa ghi SQLite, chống trùng `(source_bank,message_id)` với fingerprint nội dung nghiệp vụ;
-   lưu instruction và ý định PROCESSING, commit trước HTTP.
-4. Gửi cùng payment UUID tới adapter demo chống trùng bền vững; HTTP ở ngoài transaction DB trung tâm.
-5. Lưu ACCEPTED/REJECTED có bằng chứng, hoặc UNKNOWN nếu lỗi HTTP/phản hồi. Chỉ trả sau commit.
+   nguyên VND, hai mã ngân hàng khác nhau, tên người gửi (`Dbtr/Nm`, không bắt buộc).
+   1. Tra cứu `GET /internal/v1/participants/{code}` cho ngân hàng gửi rồi ngân hàng nhận.
+      Một bên không `ACTIVE` hoặc ngân hàng nhận chưa có trong danh bạ kết nối là **từ chối nghiệp vụ cuối cùng**.
+3. Khóa ghi SQLite, chống trùng `(source_bank,message_id)` với fingerprint nội dung nghiệp vụ.
+   Ghi payment `REJECTED` với lý do (`SOURCE_NOT_ACTIVE`, `RECEIVER_NOT_ACTIVE`, `RECEIVER_NOT_CONNECTED`) và trả ngay,
+   hoặc ghi ý định `PROCESSING`; commit trước HTTP.
+4. Gửi `POST /internal/switch/credits` cùng payment UUID tới adapter của ngân hàng nhận, khóa `X-Switch-Key` riêng của ngân hàng đó;
+   HTTP ở ngoài transaction DB trung tâm. Adapter chống trùng bền vững theo payment ID và ngân hàng gửi/MsgId.
+5. Lưu `ACCEPTED` (đã ghi có) / `REJECTED` (ví dụ `ACCOUNT_NOT_FOUND`) có bằng chứng, hoặc `UNKNOWN` nếu timeout, lỗi HTTP,
+   409 hoặc phản hồi sai hợp đồng. Chỉ trả sau commit.
 
-GET/POST lỗi storage trả 503 an toàn; receipt thiếu 404; cùng ngân hàng/MsgId khác nội dung 409;
-profile không hỗ trợ 422; thành viên chưa ACTIVE 409, upstream unavailable 503.
-UNKNOWN/PROCESSING không vào bù trừ. `POST /v1/payments/{id}/reconcile` dùng lại cùng ID
-với adapter demo đã có chống trùng; không suy timeout thành thất bại, không tự giải phóng tiền.
-Retry sau crash có thể lấy lại bằng chứng từ adapter mà không ghi tiền lần hai.
+Biểu đồ: [sequence-thanh-toan.puml](sequence-thanh-toan.puml) ([SVG](sequence-thanh-toan.svg)).
 
-Đã có worker local opt-in đọc [outbox gateway](../../../../gateway/handbook/modules/ingress/api-ban-giao-tu-dong.md),
-dùng lại cùng service payment/reconcile; không tạo logic hạch toán mới. Chưa có callback ISO hoặc adapter hai core độc lập.
-Quyền local của operator không thay xác thực ingress. Kiểm thử concurrency/crash nằm trong `test_payments.py`;
-kiểm tra HTTP bốn tiến trình ở [setup](../../setup.md). [Dữ liệu](du-lieu.md).
+## Lỗi và phục hồi
+
+| Tình huống | Kết quả |
+| --- | --- |
+| Lỗi storage | 503 an toàn, không đổi dữ liệu |
+| Receipt thiếu / profile không hỗ trợ | 404 / 422, chưa tạo payment; worker đánh dấu delivery `FAILED` |
+| Cùng ngân hàng gửi/MsgId khác nội dung | 409 `PAYMENT_IDEMPOTENCY_CONFLICT` |
+| Participants lỗi hoặc credential sai | 503 `PARTICIPANTS_UNAVAILABLE`, chưa tạo payment; worker `RETRY` |
+| Thành viên không ACTIVE / ngân hàng nhận chưa kết nối | Payment `REJECTED` cuối, không gọi ngân hàng; worker `DELIVERED`; ngân hàng gửi giải phóng giữ chỗ |
+| Ngân hàng nhận sập / timeout | Payment `UNKNOWN`; worker `RETRY` cùng payment ID; không bù trừ, không giải phóng |
+
+`POST /v1/payments/{id}/reconcile` dùng lại cùng ID; adapter trả lại bằng chứng cũ nếu đã ghi có nên không ghi có hai lần.
+Không suy timeout thành thất bại, không tự giải phóng tiền. UNKNOWN/PROCESSING không vào bù trừ.
+Readiness switching chỉ kiểm tra bảng, gateway và lookup participants; không phụ thuộc từng ngân hàng thành viên,
+để một ngân hàng sập không làm NAPAS mất sẵn sàng.
+
+Worker local opt-in đọc [outbox gateway](../../../../gateway/handbook/modules/ingress/api-ban-giao-tu-dong.md),
+dùng lại cùng service payment/reconcile. Chưa có callback/pacs.002 đẩy về ngân hàng gửi; ngân hàng gửi tự kéo trạng thái.
+Quyền local của operator không thay xác thực ingress. Kiểm thử nằm trong `test_payments.py`, `test_clients.py`;
+kiểm tra HTTP năm tiến trình (hai ngân hàng) ở [setup](../../setup.md), Docker tách deployment ở
+[môi trường Docker dev](../../../../../handbook/docker-local.md). [Dữ liệu](du-lieu.md).
+
+## Giới hạn
+
+- Legacy unsigned không có status ký: ngân hàng gửi giữ chỗ tới khi đối soát ngoài hệ thống.
+- Ngân hàng nhận ghi có trước khi ngân hàng gửi trừ sổ; quyết toán liên ngân hàng (luồng 3, 4) bù chênh lệch giữa hai ngân hàng.
+- Chưa có tra soát/hoàn trả sau ACCEPTED, chưa có ISO pacs.002/camt, chỉ SQLite local.

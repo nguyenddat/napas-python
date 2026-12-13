@@ -35,9 +35,17 @@ class PaymentTests(unittest.TestCase):
             mocked = patch(target, return_value=value)
             mocked.start()
             self.addCleanup(mocked.stop)
-        self.active = patch("modules.payments.services.clients.require_active")
-        self.active.start()
-        self.addCleanup(self.active.stop)
+        self.status = patch("modules.payments.services.clients.participant_status", return_value="ACTIVE")
+        self.status.start()
+        self.addCleanup(self.status.stop)
+        directory = Settings(
+            _env_file=None,
+            bank_endpoints={"BANK_A": "http://bank-a.test", "BANK_B": "http://bank-b.test"},
+            bank_keys={"BANK_A": "a" * 32, "BANK_B": "b" * 32},
+        )
+        bank_directory = patch("modules.payments.services.payments.get_settings", return_value=directory)
+        bank_directory.start()
+        self.addCleanup(bank_directory.stop)
         funding_active = patch("modules.payments.services.settlement.require_active")
         funding_active.start()
         self.addCleanup(funding_active.stop)
@@ -61,7 +69,7 @@ class PaymentTests(unittest.TestCase):
         with (
             patch("modules.payments.services.clients.load_instruction", return_value=(instruction, str(instruction.amount))),
             patch(
-                "modules.payments.services.clients.execute_bank",
+                "modules.payments.services.clients.credit_receiver",
                 return_value={"status": "ACCEPTED", "reference": "bank-proof", "reason": "POSTED_LOCAL"},
             ),
         ):
@@ -82,7 +90,7 @@ class PaymentTests(unittest.TestCase):
     def test_payment_retry_and_conflicting_business_identifier(self) -> None:
         payment, receipt = self.accepted()
         self.assertEqual((payment.processing_state, payment.settlement_state), ("ACCEPTED", "PENDING"))
-        with patch("modules.payments.services.clients.execute_bank") as bank:
+        with patch("modules.payments.services.clients.credit_receiver") as bank:
             self.assertEqual(payments.process(receipt).id, payment.id)
             bank.assert_not_called()
         with patch("modules.payments.services.clients.load_instruction", return_value=(self.instruction, "different")):
@@ -98,7 +106,7 @@ class PaymentTests(unittest.TestCase):
         with (
             patch("modules.payments.services.clients.get_settings", return_value=Settings(_env_file=None)),
             patch("modules.payments.services.clients.request", return_value=response),
-            patch("modules.payments.services.clients.execute_bank") as bank,
+            patch("modules.payments.services.clients.credit_receiver") as bank,
         ):
             with self.assertRaises(HTTPException) as caught:
                 payments.process(receipt)
@@ -111,7 +119,8 @@ class PaymentTests(unittest.TestCase):
         with (
             patch("modules.payments.services.clients.load_instruction", return_value=(self.instruction, "same")),
             patch(
-                "modules.payments.services.clients.execute_bank", return_value={"status": "ACCEPTED", "reference": "proof", "reason": "POSTED_LOCAL"}
+                "modules.payments.services.clients.credit_receiver",
+                return_value={"status": "ACCEPTED", "reference": "proof", "reason": "POSTED_LOCAL"},
             ) as bank,
             ThreadPoolExecutor(max_workers=5) as pool,
         ):
@@ -124,20 +133,66 @@ class PaymentTests(unittest.TestCase):
         receipt = ProcessReceipt(receipt_id=uuid4(), local_demo_authorized=True)
         with (
             patch("modules.payments.services.clients.load_instruction", return_value=(self.instruction, "same")),
-            patch("modules.payments.services.clients.execute_bank", side_effect=RuntimeError("crash")),
+            patch("modules.payments.services.clients.credit_receiver", side_effect=RuntimeError("crash")),
         ):
             with self.assertRaises(RuntimeError):
                 payments.process(receipt)
         item = payments.list_payments(10, 0)[0]
         self.assertEqual(item.processing_state, "PROCESSING")
-        with patch("modules.payments.services.clients.execute_bank", return_value={"status": "UNKNOWN", "reference": None, "reason": "TIMEOUT"}):
+        with patch("modules.payments.services.clients.credit_receiver", return_value={"status": "UNKNOWN", "reference": None, "reason": "TIMEOUT"}):
             self.assertEqual(payments.dispatch(item.id).processing_state, "UNKNOWN")
         with self.assertRaises(HTTPException):
             settlement.create_batch(BatchCreate(request_id=uuid4(), business_date=date.today()))
         with patch(
-            "modules.payments.services.clients.execute_bank", return_value={"status": "ACCEPTED", "reference": "proof", "reason": "POSTED_LOCAL"}
+            "modules.payments.services.clients.credit_receiver", return_value={"status": "ACCEPTED", "reference": "proof", "reason": "POSTED_LOCAL"}
         ):
             self.assertEqual(payments.dispatch(item.id).processing_state, "ACCEPTED")
+
+    def test_inactive_or_unconnected_member_becomes_final_rejection_without_bank_call(self) -> None:
+        cases = [
+            ({"BANK_A": "ACTIVE", "BANK_B": "SUSPENDED"}, "DEMO101", "RECEIVER_NOT_ACTIVE"),
+            ({"BANK_A": "TERMINATED", "BANK_B": "ACTIVE"}, "DEMO102", "SOURCE_NOT_ACTIVE"),
+            ({"BANK_A": "ACTIVE", "BANK_C": "ACTIVE"}, "DEMO103", "RECEIVER_NOT_CONNECTED"),
+        ]
+        for statuses, message_id, reason in cases:
+            instruction = self.instruction.model_copy(update={"message_id": message_id, "destination_bank": next(reversed(statuses))})
+            receipt = ProcessReceipt(receipt_id=uuid4(), local_demo_authorized=True)
+            with (
+                patch("modules.payments.services.clients.load_instruction", return_value=(instruction, message_id)),
+                patch("modules.payments.services.clients.participant_status", side_effect=lambda bank, statuses=statuses: statuses[bank]),
+                patch("modules.payments.services.clients.credit_receiver") as bank,
+            ):
+                payment = payments.process(receipt)
+                self.assertEqual((payment.processing_state, payment.reason, payment.settlement_state), ("REJECTED", reason, "NOT_ELIGIBLE"))
+                self.assertEqual(payments.process(receipt).id, payment.id)
+                self.assertEqual(payments.dispatch(payment.id).processing_state, "REJECTED")
+                bank.assert_not_called()
+        with (
+            patch("modules.payments.services.clients.load_instruction", return_value=(self.instruction, "same")),
+            patch(
+                "modules.payments.services.clients.participant_status", side_effect=HTTPException(503, detail={"code": "PARTICIPANTS_UNAVAILABLE"})
+            ),
+        ):
+            with self.assertRaises(HTTPException) as caught:
+                payments.process(ProcessReceipt(receipt_id=uuid4(), local_demo_authorized=True))
+        self.assertEqual(caught.exception.status_code, 503)
+        self.assertEqual(len(payments.list_payments(10, 0)), 3)
+
+    def test_worker_delivers_final_rejection_for_suspended_receiver(self) -> None:
+        settings = Settings(_env_file=None, local_demo_enabled=True, require_signed_ingress=True, handoff_worker_enabled=True)
+        claim = {"receipt_id": str(uuid4()), "lease_token": str(uuid4())}
+        replies = [httpx.Response(200, json=data, request=httpx.Request("POST", "http://gateway.test")) for data in [claim, {}]]
+        with (
+            patch("modules.payments.services.handoff_worker.get_settings", return_value=settings),
+            patch("modules.payments.services.clients.request", side_effect=replies) as requests,
+            patch("modules.payments.services.clients.load_instruction", return_value=(self.instruction, "same")),
+            patch("modules.payments.services.clients.participant_status", side_effect=lambda bank: "SUSPENDED" if bank == "BANK_B" else "ACTIVE"),
+            patch("modules.payments.services.clients.credit_receiver") as bank,
+        ):
+            self.assertTrue(run_once())
+        outcome = requests.call_args.kwargs["json"]
+        self.assertEqual((outcome["delivery_state"], outcome["processing_state"]), ("DELIVERED", "REJECTED"))
+        bank.assert_not_called()
 
     def test_rejected_never_enters_clearing(self) -> None:
         payment, _ = self.accepted()
@@ -184,8 +239,12 @@ class PaymentTests(unittest.TestCase):
     def test_ready_checks_all_tables_configuration_and_authenticated_dependencies(self) -> None:
         settings = Settings(_env_file=None, local_demo_enabled=True, admin_key="x" * 32)
         with patch("main.get_settings", return_value=settings), patch("main.get_engine", return_value=self.engine):
-            with patch("main.upstream_request", side_effect=[httpx.Response(404), httpx.Response(200), httpx.Response(200)]):
+            with patch("main.upstream_request", side_effect=[httpx.Response(404), httpx.Response(200)]) as upstream:
                 self.assertEqual(self.client.get("/ready").status_code, 200)
+            # Readiness không phụ thuộc từng ngân hàng thành viên; participants dùng credential tra cứu riêng, không dùng admin key.
+            self.assertEqual(upstream.call_count, 2)
+            self.assertEqual(upstream.call_args_list[1].args[2], "X-Switching-Key")
+            self.assertIn("/internal/v1/participants/", upstream.call_args_list[1].args[1])
             with patch("main.upstream_request", return_value=httpx.Response(401)):
                 self.assertEqual(self.client.get("/ready").status_code, 503)
             settings.local_demo_enabled = False
@@ -211,7 +270,8 @@ class PaymentTests(unittest.TestCase):
             patch("modules.payments.services.clients.request", side_effect=responses) as requests,
             patch("modules.payments.services.clients.load_instruction", return_value=(self.instruction, "same")),
             patch(
-                "modules.payments.services.clients.execute_bank", return_value={"status": "ACCEPTED", "reference": "proof", "reason": "POSTED_LOCAL"}
+                "modules.payments.services.clients.credit_receiver",
+                return_value={"status": "ACCEPTED", "reference": "proof", "reason": "POSTED_LOCAL"},
             ) as bank,
         ):
             with self.assertRaises(httpx.ReadTimeout):
@@ -238,7 +298,7 @@ class PaymentTests(unittest.TestCase):
             ) as requests,
             patch("modules.payments.services.clients.load_instruction", return_value=(self.instruction, "same")),
             patch(
-                "modules.payments.services.clients.execute_bank",
+                "modules.payments.services.clients.credit_receiver",
                 side_effect=[
                     {"status": "UNKNOWN", "reference": None, "reason": "BANK_RESULT_UNKNOWN"},
                     {"status": "ACCEPTED", "reference": "proof", "reason": "POSTED_LOCAL"},
@@ -257,7 +317,8 @@ class PaymentTests(unittest.TestCase):
         with (
             patch("modules.payments.services.clients.load_instruction", return_value=(self.instruction, "same")),
             patch(
-                "modules.payments.services.clients.execute_bank", return_value={"status": "ACCEPTED", "reference": "proof", "reason": "POSTED_LOCAL"}
+                "modules.payments.services.clients.credit_receiver",
+                return_value={"status": "ACCEPTED", "reference": "proof", "reason": "POSTED_LOCAL"},
             ) as bank,
             ThreadPoolExecutor(max_workers=5) as pool,
         ):

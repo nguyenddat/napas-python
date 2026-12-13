@@ -38,9 +38,10 @@ Gateway hiện có FastAPI/Uvicorn, health, ingress validation/ghi hồ sơ và 
 Service này chạy riêng cổng 8001, cùng cấu trúc ứng dụng phẳng. Chưa có client/event nối participants với gateway hoặc HSM.
 Escrow dev dùng [OpenBao Transit local](../services/participants/handbook/kms-local.md) qua HTTPS để bảo vệ PEM chờ bàn giao,
 giữ AES tương thích; không phải HSM phần cứng, không thêm dịch vụ ký/xác thực gateway hoặc schema database riêng.
-[Switching](../services/switching/handbook/README.md) chạy cổng 8002, xử lý payment qua HTTP gateway/participants/ngân hàng demo,
+[Switching](../services/switching/handbook/README.md) chạy cổng 8002, xử lý payment qua HTTP gateway/participants (lookup chỉ đọc) và adapter riêng của ngân hàng nhận,
 chốt kỳ bù trừ và sổ quyết toán giả có nguồn, có phiên operator riêng. Không thay thế RTGS hoặc xác thực ngân hàng thật.
 Các service giao tiếp qua hợp đồng HTTP/thông điệp khi triển khai, không import trực tiếp package của nhau.
+Môi trường Docker dev tách NAPAS và từng ngân hàng thành deployment riêng, xem [docker-local](docker-local.md).
 Database dùng chung cho toàn hệ thống theo quyết định đơn giản hóa bài tập lớn.
 Các bảng/repository vẫn có module chịu trách nhiệm rõ ràng.
 

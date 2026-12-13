@@ -56,10 +56,10 @@ class MigrationTests(unittest.TestCase):
 
     def test_baseline_round_trip_and_offline_sql(self) -> None:
         self.environment["NAPAS_DATABASE_URL"] = ""
-        self.assertIn("a10d00000003 (head)", self.alembic("heads"))
+        self.assertIn("a10d00000005 (head)", self.alembic("heads"))
         self.environment["NAPAS_DATABASE_URL"] = f"sqlite:///{(self.directory / 'test.db').as_posix()}"
         self.alembic("upgrade", "head")
-        self.assertIn("a10d00000003", self.alembic("current"))
+        self.assertIn("a10d00000005", self.alembic("current"))
         self.alembic("check")
         self.assertIn("alembic_version", self.alembic("upgrade", "head", "--sql"))
         self.alembic("downgrade", "base")
@@ -67,7 +67,7 @@ class MigrationTests(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchall(), [])
 
     def test_revisions_across_services_and_modules_share_one_head(self) -> None:
-        previous = "a10d00000003"
+        previous = "a10d00000005"
         for index, (service, module) in enumerate([("gateway", "security"), ("switching", "transfers")], start=1):
             directory = self.database / "migrations/versions" / service / module
             directory.mkdir(parents=True, exist_ok=True)
@@ -117,6 +117,37 @@ class MigrationTests(unittest.TestCase):
         with closing(sqlite3.connect(self.directory / "test.db")) as connection:
             self.assertEqual(connection.execute("SELECT payload FROM ingress_receipts").fetchone()[0], b"demo")
             self.assertIsNone(connection.execute("SELECT name FROM sqlite_master WHERE name = 'participants'").fetchone())
+
+    def test_public_key_migration_preserves_existing_members(self) -> None:
+        self.alembic("upgrade", "a10d00000003")
+        with closing(sqlite3.connect(self.directory / "test.db")) as connection:
+            connection.execute(
+                "INSERT INTO membership_applications "
+                "(id, legal_name, registration_number, representative_name, technical_contact_name, technical_contact_email, document_refs) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                ("1" * 32, "Legacy bank", "LEGACY", "Demo", "Demo", "demo@example.test", '["demo"]'),
+            )
+            connection.execute(
+                "INSERT INTO participants (id, application_id, code, legal_name, registration_number) VALUES (?, ?, ?, ?, ?)",
+                ("2" * 32, "1" * 32, "LEGACY", "Legacy bank", "LEGACY"),
+            )
+            connection.commit()
+            before = connection.execute("SELECT * FROM participants").fetchall()
+        self.alembic("upgrade", "a10d00000004")
+        public_key = "PUBLIC-KEY-PLACEHOLDER-FOR-MIGRATION-PRESERVATION"
+        with closing(sqlite3.connect(self.directory / "test.db")) as connection:
+            connection.execute("UPDATE participants SET public_key = ?", (public_key,))
+            connection.commit()
+        self.alembic("upgrade", "head")
+        self.alembic("check")
+        with closing(sqlite3.connect(self.directory / "test.db")) as connection:
+            after = connection.execute("SELECT * FROM participants").fetchall()
+            self.assertEqual([row[: len(before[0])] for row in after], before)
+            self.assertEqual(connection.execute("SELECT public_key FROM participants").fetchone()[0], public_key)
+            self.assertEqual(connection.execute("SELECT key_envelope, password_hash, login_failures FROM participants").fetchone(), (None, None, 0))
+        self.alembic("downgrade", "a10d00000003")
+        with closing(sqlite3.connect(self.directory / "test.db")) as connection:
+            self.assertEqual(connection.execute("SELECT * FROM participants").fetchall(), before)
 
     def test_missing_and_blank_url_fail_without_opening_database(self) -> None:
         for value in [None, "", "   "]:

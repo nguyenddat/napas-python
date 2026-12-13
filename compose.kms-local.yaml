@@ -1,0 +1,78 @@
+name: napas-kms-local
+services:
+  openbao:
+    image: ghcr.io/openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
+    entrypoint: ["bao"]
+    command: ["server", "-config=/etc/bao/config.hcl"]
+    user: "1000:1000"
+    read_only: true
+    tmpfs: ["/tmp:size=32m,mode=1777"]
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    cpus: 0.5
+    volumes:
+      - ./ops/openbao/config.hcl:/etc/bao/config.hcl:ro
+      - bao-data:/bao/data
+      - bao-audit:/bao/audit
+      - server-tls:/private/server:ro
+    networks: [kms]
+  participants:
+    build:
+      context: .
+      dockerfile: Dockerfile.participants
+    image: napas-kms-local-participants
+    command: ["uv", "run", "--no-sync", "--directory", "services/participants", "python", "-m", "tests.kms_fixture"]
+    environment:
+      NAPAS_DATABASE_URL: sqlite:////data/participants.db
+      NAPAS_PARTICIPANTS_HOST: 0.0.0.0
+      NAPAS_PARTICIPANTS_PORT: "8001"
+      NAPAS_PARTICIPANTS_OPENBAO_URL: https://openbao:8200
+      NAPAS_PARTICIPANTS_OPENBAO_TOKEN_FILE: /private/app/token
+      NAPAS_PARTICIPANTS_OPENBAO_CA_FILE: /private/ca/ca.pem
+      NAPAS_PARTICIPANTS_MEMBER_ORIGIN: http://localhost:3119
+      NAPAS_PARTICIPANTS_SECURE_COOKIES: "false"
+    ports: ["127.0.0.1:8119:8001"]
+    healthcheck:
+      test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/ready', timeout=2)"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    mem_limit: 512m
+    cpus: 0.75
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - app-data:/data
+      - app-credentials:/private/app:ro
+      - ca:/private/ca:ro
+    networks: [kms]
+  operator:
+    image: napas-kms-local-participants
+    profiles: ["operator"]
+    user: "0:0"
+    entrypoint: ["/app/.venv/bin/python", "/app/ops/openbao/manage.py"]
+    mem_limit: 384m
+    cpus: 0.5
+    volumes:
+      - bao-data:/bao/data
+      - bao-audit:/bao/audit
+      - server-tls:/private/server
+      - ca:/private/ca
+      - operator-credentials:/private/operator
+      - bao-backup:/private/backup
+      - app-credentials:/private/app
+      - app-data:/data
+    networks: [kms]
+networks:
+  kms:
+    internal: true
+volumes:
+  bao-data:
+  bao-audit:
+  server-tls:
+  ca:
+  operator-credentials:
+  app-credentials:
+  app-data:
+  bao-backup:

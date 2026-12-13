@@ -52,6 +52,9 @@ Xem [Mục lục tài liệu](docs/README.md), [Handbook](docs/handbook/README.m
 
 Khi thêm API, module hoặc setup, cập nhật handbook liên quan trong cùng thay đổi; ghi rõ trạng thái đã triển khai hoặc dự kiến.
 
+[API thành viên](docs/services/participants/handbook/modules/membership/api-cong-thanh-vien.md) dùng phiên đăng nhập riêng và bàn giao khóa một lần qua participants.
+Escrow dev có [OpenBao Transit local](docs/services/participants/handbook/kms-local.md), giữ nguyên API tải khóa một lần; thiếu KMS/AES mặc định từ chối duyệt.
+
 ```powershell
 uv run ruff check .
 uv run ruff format --check .

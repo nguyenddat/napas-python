@@ -7,6 +7,9 @@ from uuid import UUID, uuid4
 import httpx
 from alembic import command
 from alembic.config import Config
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from pydantic import SecretStr
 from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.exc import SQLAlchemyError
@@ -27,6 +30,7 @@ APPLICATION = {
     "document_refs": ["demo/registration.pdf"],
 }
 APPLICATIONS = "/v1/membership-applications"
+KEY_GENERATOR = "modules.membership.services.membership.Ed25519PrivateKey.generate"
 
 
 class MembershipTests(unittest.IsolatedAsyncioTestCase):
@@ -44,6 +48,7 @@ class MembershipTests(unittest.IsolatedAsyncioTestCase):
             ("modules.health.routes.get_engine", self.engine),
             ("core.security.get_settings", Settings(_env_file=None, admin_key=SecretStr(ADMIN_KEY))),
             ("modules.health.routes.get_settings", Settings(_env_file=None, admin_key=SecretStr(ADMIN_KEY))),
+            ("modules.membership.services.member_security.get_settings", Settings(_env_file=None, allow_admin_key_export=True)),
         ]:
             mock = patch(target, return_value=value)
             mock.start()
@@ -93,13 +98,101 @@ class MembershipTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_duplicate_code_and_registration_roll_back_review(self) -> None:
         first = await self.submit()
-        self.assertEqual((await self.approve(first)).status_code, 201)
-        self.assertEqual((await self.approve(first)).status_code, 409)
-        for registration, code in [("DEMO-REG-002", "BANK-A"), ("DEMO-REG-001", "BANK-B")]:
-            identifier = await self.submit(registration_number=registration)
-            response = await self.approve(identifier, code)
-            self.assertEqual(response.status_code, 409, response.text)
-            self.assertEqual((await self.client.get(f"{APPLICATIONS}/{identifier}")).json()["status"], "PENDING")
+        result = await self.approve(first)
+        self.assertEqual(result.status_code, 201)
+        with patch(KEY_GENERATOR) as generate:
+            self.assertEqual((await self.approve(first)).status_code, 409)
+            for registration, code in [("DEMO-REG-002", "BANK-A"), ("DEMO-REG-001", "BANK-B")]:
+                identifier = await self.submit(registration_number=registration)
+                response = await self.approve(identifier, code)
+                self.assertEqual(response.status_code, 409, response.text)
+                self.assertNotIn("private_key", response.json())
+                self.assertEqual((await self.client.get(f"{APPLICATIONS}/{identifier}")).json()["status"], "PENDING")
+            generate.assert_not_called()
+        stored = (await self.client.get("/v1/participants/BANK-A")).json()
+        self.assertTrue(stored["public_key"] == result.json()["public_key"])
+        with Session(self.engine) as session:
+            self.assertEqual(session.scalar(select(func.count()).select_from(Participant)), 1)
+            self.assertEqual(session.scalar(select(func.count()).select_from(ParticipantStatusEvent)), 1)
+
+    async def test_keys_correspond_and_private_key_is_returned_only_once(self) -> None:
+        identifier = await self.submit()
+        with self.assertLogs(level="INFO") as logs:
+            response = await self.approve(identifier)
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        result = response.json()
+        private_pem = result["private_key"]
+        public_pem = result["public_key"]
+        self.assertTrue(all(private_pem not in line and "PRIVATE KEY" not in line for line in logs.output))
+        private = serialization.load_pem_private_key(private_pem.encode("ascii"), password=None)
+        public = serialization.load_pem_public_key(public_pem.encode("ascii"))
+        self.assertIsInstance(private, Ed25519PrivateKey)
+        self.assertIsInstance(public, Ed25519PublicKey)
+        message = b"napas-registration-key-test"
+        signature = private.sign(message)
+        public.verify(signature, message)
+        with self.assertRaises(InvalidSignature):
+            public.verify(signature, b"changed")
+        second = await self.submit(registration_number="DEMO-REG-002")
+        second_result = (await self.approve(second, "BANK-B")).json()
+        other_public = serialization.load_pem_public_key(second_result["public_key"].encode("ascii"))
+        with self.assertRaises(InvalidSignature):
+            other_public.verify(signature, message)
+        for url in ["/v1/participants", "/v1/participants/BANK-A", APPLICATIONS, f"{APPLICATIONS}/{identifier}", "/v1/participants/BANK-A/history"]:
+            read = await self.client.get(url)
+            self.assertEqual(read.status_code, 200)
+            self.assertTrue("private_key" not in read.text and "PRIVATE KEY" not in read.text)
+        status = await self.client.patch("/v1/participants/BANK-A/status", json={"status": "ACTIVE", "reason": "Kiểm tra"})
+        self.assertTrue("private_key" not in status.text and "PRIVATE KEY" not in status.text)
+        with Session(self.engine) as session:
+            participant = session.get(Participant, UUID(result["id"]))
+            self.assertEqual(str(participant.application_id), identifier)
+            self.assertTrue(participant.public_key == public_pem)
+            for model in [MembershipApplication, Participant, ParticipantStatusEvent]:
+                columns = list(model.__table__.columns)
+                self.assertTrue(all("private" not in column.name for column in columns))
+                rows = session.execute(select(*columns)).all()
+                self.assertTrue(private_pem not in repr(rows) and "PRIVATE KEY" not in repr(rows))
+
+    async def test_crypto_failure_rolls_back_registration(self) -> None:
+        identifier = await self.submit()
+        for stage in ["generate", "public_key", "private_bytes"]:
+            with self.subTest(stage=stage), patch(KEY_GENERATOR) as generate:
+                if stage == "generate":
+                    generate.side_effect = UnsupportedAlgorithm("internal crypto detail")
+                else:
+                    getattr(generate.return_value, stage).side_effect = RuntimeError("internal crypto detail")
+                response = await self.approve(identifier)
+                self.assertEqual(response.status_code, 503)
+                self.assertEqual(response.json()["detail"]["code"], "MEMBERSHIP_KEY_GENERATION_FAILED")
+                self.assertTrue("private_key" not in response.text and "internal crypto detail" not in response.text)
+            with Session(self.engine) as session:
+                application = session.get(MembershipApplication, UUID(identifier))
+                self.assertEqual(application.status, "PENDING")
+                self.assertIsNone(application.reviewed_at)
+                self.assertEqual(session.scalar(select(func.count()).select_from(Participant)), 0)
+                self.assertEqual(session.scalar(select(func.count()).select_from(ParticipantStatusEvent)), 0)
+        self.assertEqual((await self.approve(identifier)).status_code, 201)
+
+    async def test_approval_auth_and_validation_do_not_generate_keys(self) -> None:
+        identifier = await self.submit()
+        with patch(KEY_GENERATOR) as generate:
+            for headers, expected in [({"X-Admin-Key": ""}, 401), ({"X-Admin-Key": "wrong"}, 401)]:
+                response = await self.client.post(
+                    f"{APPLICATIONS}/{identifier}/approve", json={"participant_code": "BANK-A", "reason": "ok"}, headers=headers
+                )
+                self.assertEqual(response.status_code, expected)
+                self.assertNotIn("private_key", response.json())
+            response = await self.client.post(f"{APPLICATIONS}/{identifier}/approve", json={"participant_code": "bad code", "reason": "ok"})
+            self.assertEqual(response.status_code, 422)
+            with patch("core.security.get_settings", return_value=Settings(_env_file=None)):
+                self.assertEqual((await self.approve(identifier)).status_code, 503)
+            self.assertEqual((await self.approve(str(uuid4()))).status_code, 404)
+            await self.client.post(f"{APPLICATIONS}/{identifier}/reject", json={"reason": "Thiếu tài liệu"})
+            self.assertEqual((await self.approve(identifier)).status_code, 409)
+            generate.assert_not_called()
+        self.assertEqual((await self.client.get("/v1/participants")).json(), [])
 
     async def test_invalid_transitions_do_not_write_history(self) -> None:
         identifier = await self.submit()

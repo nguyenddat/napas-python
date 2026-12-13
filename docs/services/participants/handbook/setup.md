@@ -1,10 +1,11 @@
 # Setup và kiểm tra service participants
 
-**Đã triển khai**, cập nhật 10/12/2026. Chạy các lệnh từ gốc `napas-python`.
+**Đã triển khai**, cập nhật 12/12/2026. Chạy các lệnh từ gốc `napas-python`.
 
 ## Cấu hình
 
 Python 3.12, dependency khóa chung trong `uv.lock`; không thêm framework mới ngoài các dependency đã có trong workspace.
+Service dùng `cryptography` để sinh cặp khóa ký Ed25519 khi phê duyệt; `uv sync` cài phiên bản đã khóa.
 
 ```powershell
 uv sync --all-packages --locked
@@ -25,7 +26,9 @@ Tự sinh khóa quản trị cục bộ cho phiên terminal, không đưa giá t
 $env:NAPAS_PARTICIPANTS_ADMIN_KEY = uv run --locked python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
-Trong bài tập, mọi API nghiệp vụ yêu cầu header `X-Admin-Key` khớp giá trị cấu hình.
+API quản trị yêu cầu `X-Admin-Key`; API `/v1/member/*` (trừ cấp credentials) dùng cookie phiên riêng của thành viên.
+Xem [cấu hình portal, secret giao khóa và cấp tài khoản](modules/membership/api-cong-thanh-vien.md).
+Stack dev dùng OpenBao Transit có [runbook riêng](kms-local.md); thiếu cả OpenBao/AES thì mặc định không duyệt hồ sơ.
 Khóa này chỉ dành cho quản trị, không phải khóa ký giao dịch hoặc credential của ngân hàng.
 Nếu phục vụ ngoài localhost, cần HTTPS và cơ chế quản lý credential phù hợp; chưa triển khai IAM/mTLS.
 
@@ -60,10 +63,13 @@ $body = @{
 $application = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8001/v1/membership-applications' -Headers $headers -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body))
 $decision = @{ participant_code = 'BANK-A'; reason = 'Hồ sơ thử nghiệm hợp lệ.' } | ConvertTo-Json
 $participant = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8001/v1/membership-applications/$($application.id)/approve" -Headers $headers -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($decision))
-$participant
+$participant | Select-Object id, code, status, public_key
 ```
 
 Kết quả thành viên có `status=INACTIVE`. Chỉ dùng hồ sơ giả; tham chiếu tài liệu trong ví dụ không trỏ tới file thật.
+`$participant.private_key` là null khi bật OpenBao hoặc AES; thành viên tự nhận qua portal. Nhánh admin PEM chỉ có khi opt-in riêng và không có escrow: không in `$participant`
+hoặc ghi response body vào log. Dùng HTTPS khi vượt khỏi localhost. GET danh sách/chi tiết chỉ trả public key;
+private key chỉ giữ bản mã chờ nhận khi bật escrow; không lấy lại được nếu mất response sau commit. Không tự sinh lại khóa thành viên cũ.
 Thao tác kích hoạt/tạm khóa và các lỗi được mô tả trong [luồng API](modules/membership/api-quan-ly-thanh-vien.md).
 
 ## Kiểm tra
@@ -77,11 +83,12 @@ uv run --locked --directory services/participants python -m unittest discover -s
 uv run --locked --only-group database python -m unittest discover -s database/tests -v
 uv run --locked ruff check .
 uv run --locked ruff format --check .
-uv run --locked python -m compileall -q database services
+uv run --locked python -m compileall -q database services src_demo
 ```
 
 Chạy kiểm thử từng service bằng tiến trình riêng vì các ứng dụng phẳng đều dùng tên module `main`, `core`, `modules`, `common`.
 Kiểm thử dùng migration và SQLite trong thư mục tạm; không đọc/ghi database đang sử dụng.
-Đã chạy đạt 10 kiểm thử participants, 16 kiểm thử hồi quy gateway và 7 kiểm thử database; Ruff, biên dịch và liên kết tài liệu đều đạt.
+Kiểm thử khóa bao phủ ký/xác minh, public key gắn thành viên, thiếu quyền, duyệt trùng, lỗi crypto và rollback commit;
+kiểm thử migration xác nhận thành viên cũ không bị đổi dữ liệu khi thêm cột public key.
 Chưa áp dụng migration trên database thật hoặc kiểm thử với HSM/gateway qua mạng.
 Khi cache uv của máy không truy cập được, dùng biến phiên terminal theo [setup workspace](../../../handbook/setup.md).

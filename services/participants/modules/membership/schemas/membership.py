@@ -58,6 +58,11 @@ class ParticipantResult(BaseModel):
     status: ParticipantStatus
     created_at: datetime
     updated_at: datetime
+    public_key: str | None
+
+
+class ApprovalResult(ParticipantResult):
+    private_key: str | None = Field(default=None, repr=False)
 
 
 class StatusEventResult(BaseModel):

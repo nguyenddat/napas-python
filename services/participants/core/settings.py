@@ -16,6 +16,13 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: int = Field(default=8001, ge=1, le=65535)
     admin_key: SecretStr | None = Field(default=None, min_length=32, max_length=512)
+    key_delivery_secret: SecretStr | None = None
+    allow_admin_key_export: bool = False
+    openbao_url: str | None = None
+    openbao_token_file: Path | None = None
+    openbao_ca_file: Path | None = None
+    member_origin: str = "http://localhost:3000"
+    secure_cookies: bool = True
 
 
 @lru_cache(maxsize=1)

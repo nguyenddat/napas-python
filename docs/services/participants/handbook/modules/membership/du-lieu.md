@@ -1,6 +1,6 @@
 # Dữ liệu hồ sơ và thành viên
 
-**Đã triển khai**, cập nhật 10/12/2026. Module `membership` của service `participants` sở hữu cả ba bảng dưới đây.
+**Đã triển khai**, cập nhật 13/12/2026. Module `membership` của service `participants` sở hữu bốn bảng dưới đây.
 Không có trường tiền hoặc số dư khách hàng.
 
 ## Thực thể
@@ -8,8 +8,9 @@ Không có trường tiền hoặc số dư khách hàng.
 | Bảng | Trường nghiệp vụ | Ràng buộc chính |
 | --- | --- | --- |
 | `membership_applications` | Tên tổ chức, số đăng ký, đại diện, đầu mối kỹ thuật/email, JSON `document_refs`, trạng thái, lý do/ngày/người duyệt | Status `PENDING/APPROVED/REJECTED` |
-| `participants` | `application_id`, `code`, tên tổ chức, số đăng ký, trạng thái | FK hồ sơ; unique application_id, code và registration_number; check trạng thái |
+| `participants` | `application_id`, `code`, tên tổ chức, số đăng ký, trạng thái, `public_key` Text nullable | FK hồ sơ; unique application_id, code và registration_number; check trạng thái |
 | `participant_status_events` | `participant_id`, trạng thái trước/sau, lý do | FK thành viên; index participant_id |
+| `member_sessions` | `participant_id`, `token_hash`, `expires_at` | FK thành viên; unique token_hash; index participant_id |
 
 Các bảng dùng base UUID/audit tại `services/participants/common/base_model.py`: UUID `id`, `created_at`, `updated_at`, `created_by`, `updated_by`.
 UTCDateTime chuyển thời gian về UTC khi ghi, gắn UTC cho kết quả SQLite; timestamp cập nhật do ORM, không có trigger SQL.
@@ -21,16 +22,29 @@ Mã thành viên chỉ chấp nhận chữ hoa, số, `_`, `-`; application_id d
 Thành viên chấm dứt vẫn giữ mã/số đăng ký; chưa hỗ trợ tái gia nhập hoặc tái sử dụng mã.
 
 `document_refs` chỉ là danh sách tham chiếu văn bản; không chứa file, không kiểm tra tài liệu tồn tại hoặc đã được cơ quan có thẩm quyền xác nhận.
-Không lưu private key/public key trong các bảng này. Quyền theo dịch vụ và liên kết key chưa triển khai.
+`participants.public_key` lưu PEM SubjectPublicKeyInfo Ed25519 gắn trực tiếp với thành viên khi phê duyệt mới.
+`key_envelope` giữ PEM PKCS#8 mã hóa: `openbao:v1:<Transit ciphertext>` hoặc `aesgcm:v1:<base64 nonce+ciphertext>`;
+AES cũ không prefix vẫn đọc được. Phiên bản envelope độc lập với version khóa `vault:vN:`; prefix lạ bị từ chối.
+Nhận một lần xóa bản mã và đặt `key_claimed_at`. Thiếu cấu hình mặc định từ chối duyệt; nhánh admin PEM cần opt-in, không lưu bản mã.
+Không lưu plaintext private key vào DB. Không thêm Alembic cho Transit vì cột Text `.05` đã đủ.
+Lệnh `services/participants/migrate_key_escrow.py` mặc định dry-run; apply riêng sau backup/dừng ghi, roundtrip và conditional update,
+lỗi rollback cả lượt, không đổi public key/claim marker/cột khác; xem [runbook](../../kms-local.md).
+Không lưu private key trong hồ sơ, audit hoặc lịch sử. Quyền theo dịch vụ chưa triển khai.
+
+Revision `.05` nối `.04`, thêm `key_envelope`, `key_claimed_at`, `password_hash`, `login_failures`, `locked_until` và bảng `member_sessions`.
+Các phiên chỉ lưu SHA-256 token digest, UUID thành viên, hạn dùng và audit; mật khẩu chỉ lưu scrypt salt/hash.
+Thành viên cũ giữ public key/trạng thái, hash/bản mã null, số lần sai mặc định 0. Không khôi phục khóa cũ đã loại bỏ.
+Downgrade `.05` mất mọi phiên/hash/bản mã chờ giao. Xem [transaction và bảo mật portal](api-cong-thanh-vien.md).
 
 ## Transaction và audit
 
-Phê duyệt cập nhật hồ sơ, tạo thành viên và sự kiện `INACTIVE` trong cùng transaction.
-Lỗi unique hoặc commit làm rollback, không để hồ sơ `APPROVED` mà thiếu thành viên.
+Phê duyệt cập nhật hồ sơ, tạo thành viên, gắn public key và sự kiện `INACTIVE` trong cùng transaction.
+Chỉ sinh khóa sau khi flush thành viên để kiểm tra unique; lỗi crypto, unique hoặc commit làm rollback toàn bộ.
+Không để hồ sơ `APPROVED` mà thiếu thành viên hoặc thành viên mới thiếu public key sau phê duyệt thành công.
 Thay đổi trạng thái và ghi lịch sử cũng nguyên tử. Repository update có điều kiện chống ghi đè khi trạng thái đã thay đổi.
 Lịch sử là append-only ở API; không có route xóa hoặc sửa sự kiện, chưa có cơ chế chống sửa trực tiếp từ DB.
 
-Chưa có idempotency key, phân quyền theo người, mã hóa trường hoặc retention. Dùng dữ liệu giả khi phát triển.
+Chưa có idempotency key, danh tính cán bộ quản trị riêng hoặc retention tự động; chỉ private key chờ giao được mã hóa. Dùng dữ liệu giả khi phát triển.
 Engine/config dùng package `napas-database`; không import code gateway hoặc truy cập bảng gateway từ nghiệp vụ service.
 
 ## Migration và dữ liệu hiện có
@@ -38,6 +52,11 @@ Engine/config dùng package `napas-database`; không import code gateway hoặc 
 Revision [a10d00000003](../../../../../../database/migrations/versions/participants/membership/a10d00000003_create_membership.py)
 nối `a10d00000002`, chỉ thêm ba bảng và index; không sửa hoặc chuyển dữ liệu `ingress_receipts`.
 Đã đăng ký version location và metadata toàn cục. Không có migration nội bộ service và không tạo bảng khi khởi động app.
+
+Revision [a10d00000004](../../../../../../database/migrations/versions/participants/membership/a10d00000004_add_participant_public_key.py)
+nối `.03`, thêm duy nhất cột nullable `public_key`. Thành viên cũ giữ nguyên dữ liệu/trạng thái và nhận null;
+không sinh khóa, backfill hay đổi timestamp của họ. Không có migration tạo private key.
+Downgrade `.04 → .03` bỏ public key đã lưu, giữ nguyên thành viên/hồ sơ/lịch sử; sao lưu trước khi thực hiện.
 
 ```powershell
 uv run --locked alembic -c database/alembic.ini upgrade head
@@ -49,4 +68,5 @@ Chỉ downgrade sau khi sao lưu và dừng bên ghi; khôi phục dữ liệu t
 
 Kiểm thử dùng SQLite tạm: upgrade/downgrade, `alembic check`, bảo toàn bản ghi ingress qua revision mới,
 unique, rollback phê duyệt và lịch sử trạng thái. Chưa chạy migration trên database thật hoặc DBMS production.
+Kiểm thử `.04` đối chiếu toàn bộ hàng thành viên cũ trước/sau upgrade và downgrade, xác nhận public key cũ null, không đổi dữ liệu khác.
 Xem [luồng API](api-quan-ly-thanh-vien.md), [setup](../../setup.md) và [migration chung](../../../../../handbook/du-lieu-va-migration.md).

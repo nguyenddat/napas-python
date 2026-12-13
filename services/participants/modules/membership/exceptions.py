@@ -15,3 +15,9 @@ class MembershipConflictException(AppException):
 class MembershipStorageException(StorageException):
     code = "MEMBERSHIP_STORAGE_UNAVAILABLE"
     default_message = "Chưa thể truy cập dữ liệu thành viên."
+
+
+class MembershipKeyGenerationException(AppException):
+    code = "MEMBERSHIP_KEY_GENERATION_FAILED"
+    status_code = 503
+    default_message = "Chưa thể sinh cặp khóa thành viên."

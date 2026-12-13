@@ -1,8 +1,11 @@
 # Kiến trúc service participants
 
-**Đã triển khai**, cập nhật 10/12/2026.
+**Đã triển khai**, cập nhật 12/12/2026.
 
 Service sở hữu hồ sơ đăng ký thành viên, quyết định phê duyệt/từ chối, danh bạ thành viên và lịch sử trạng thái.
+Phê duyệt mới sinh Ed25519, lưu public key và mã hóa private key chờ nhận một lần qua portal bằng OpenBao Transit hoặc AES tương thích.
+Thiếu cấu hình mặc định từ chối duyệt; nhánh admin PEM cần opt-in riêng. Xem [hợp đồng](modules/membership/api-cong-thanh-vien.md)
+và [runbook KMS local](kms-local.md); đây không phải HSM phần cứng hoặc tích hợp xác thực gateway.
 Hồ sơ tiếp nhận thông điệp `ingress_receipts` tiếp tục thuộc gateway; hai loại hồ sơ có vòng đời khác nhau.
 
 ```text

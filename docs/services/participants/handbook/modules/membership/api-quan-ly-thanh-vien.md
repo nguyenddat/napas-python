@@ -1,6 +1,6 @@
 # Luồng tiếp nhận, phê duyệt và quản lý thành viên
 
-**Trạng thái:** đã triển khai. **Ngày cập nhật:** 10/12/2026.
+**Trạng thái:** đã triển khai. **Ngày cập nhật:** 12/12/2026.
 **Tác nhân:** quản trị viên hệ thống, tiếp nhận hồ sơ thay mặt ngân hàng.
 **Module sở hữu:** `membership`, service `participants`.
 
@@ -16,7 +16,7 @@ Mã nguồn tại [route](../../../../../../services/participants/modules/member
 | `POST /v1/membership-applications` | JSON hồ sơ | 201, hồ sơ `PENDING` |
 | `GET /v1/membership-applications` | `status`, `limit`, `offset` | 200, danh sách hồ sơ |
 | `GET /v1/membership-applications/{id}` | UUID hồ sơ | 200, chi tiết hồ sơ |
-| `POST /v1/membership-applications/{id}/approve` | `participant_code`, `reason` | 201, thành viên `INACTIVE` |
+| `POST /v1/membership-applications/{id}/approve` | `participant_code`, `reason` | 201, thành viên `INACTIVE`, public key và private_key nullable theo chế độ giao khóa |
 | `POST /v1/membership-applications/{id}/reject` | `reason` | 200, hồ sơ `REJECTED` |
 | `GET /v1/participants` | `status`, `limit`, `offset` | 200, danh sách thành viên |
 | `GET /v1/participants/{code}` | Mã thành viên | 200, chi tiết thành viên |
@@ -60,14 +60,25 @@ Body từ chối chỉ có `reason`. Lý do bắt buộc, không rỗng sau trim
 Pipeline phê duyệt:
 
 1. Tìm hồ sơ; cập nhật có điều kiện `PENDING → APPROVED`, ghi lý do/ngày/người duyệt.
-2. Tạo thành viên `INACTIVE` với mã được cấp, số đăng ký và tên tổ chức lấy từ hồ sơ; ghi sự kiện trạng thái ban đầu.
-3. Commit cả hồ sơ, thành viên và sự kiện; trả 201. Nếu mã hoặc số đăng ký đã thuộc thành viên khác, rollback toàn bộ, hồ sơ vẫn `PENDING`.
+2. Tạo thành viên `INACTIVE` với mã được cấp, số đăng ký và tên tổ chức lấy từ hồ sơ; flush để kiểm tra unique trước khi sinh khóa.
+3. Sinh Ed25519, gắn public key; mã hóa escrow bằng OpenBao Transit hoặc AES tương thích, AAD UUID thành viên.
+   Thiếu cấu hình mặc định từ chối 503; lỗi OpenBao không fallback sang AES hoặc xuất PEM cho admin.
+4. Ghi sự kiện trạng thái ban đầu và commit cả hồ sơ, thành viên, public key, sự kiện; chỉ sau commit mới trả 201.
+   Trùng định danh hoặc lỗi sinh/xuất khóa/ghi/commit làm rollback toàn bộ, hồ sơ vẫn `PENDING`, không trả khóa.
 
 Từ chối chỉ áp dụng cho hồ sơ `PENDING`, ghi `REJECTED` và thông tin duyệt trong một transaction; không tạo thành viên.
 Hồ sơ đã duyệt/từ chối không được xử lý lần hai. Có thể nộp hồ sơ mới sau khi bị từ chối; chưa có luồng sửa/bổ sung hồ sơ cũ.
 
-Phê duyệt chỉ xác nhận quyết định quản trị; chưa cấp khóa, chứng thư hoặc quyền gửi giao dịch.
-Response thành viên gồm `id`, `application_id`, `code`, `legal_name`, `registration_number`, `status`, `created_at`, `updated_at`.
+Response thành viên gồm `id`, `application_id`, `code`, `legal_name`, `registration_number`, `status`, `created_at`, `updated_at`, `public_key`.
+`public_key` là chuỗi PEM SubjectPublicKeyInfo chứa Ed25519; thành viên cũ chưa được cấp khóa có giá trị null.
+Response duyệt 201 có `private_key`: `null` khi bật escrow; chỉ trả PEM PKCS#8 khi không có OpenBao/AES và opt-in `ALLOW_ADMIN_KEY_EXPORT=true`.
+Header vẫn là `Cache-Control: no-store`; caller phải chấp nhận nullable. Xem [hợp đồng và giao khóa](api-cong-thanh-vien.md).
+Response giữ các trường thành viên ở cấp gốc để tương thích bên gọi hiện có. Không có lựa chọn thuật toán ở request.
+Nộp hồ sơ, từ chối, tra cứu và đổi trạng thái không sinh khóa; duyệt lại hoặc trùng mã/số đăng ký không sinh lại khóa.
+Plaintext private key không lưu trong DB/audit/log hoặc các API đọc/đổi trạng thái; chỉ bản mã chờ giao được lưu khi bật escrow.
+Trong nhánh admin opt-in, quản trị tiếp nhận qua HTTPS và lưu nơi bí mật; không ghi response body vào log/proxy/APM.
+Việc cấp khóa này chưa cấp chứng thư hoặc quyền gửi giao dịch; chưa tích hợp HSM hay xác thực gateway.
+Thuật toán và định dạng theo [tài liệu Ed25519 của cryptography](https://cryptography.io/en/latest/hazmat/primitives/asymmetric/ed25519/).
 
 ## 3. Quản lý trạng thái
 
@@ -102,9 +113,12 @@ Chưa kiểm chứng cạnh tranh thực trên DBMS production; lỗi khóa DB �
 | 404 `MEMBERSHIP_NOT_FOUND` | Hồ sơ hoặc mã thành viên không tồn tại | Không đổi |
 | 409 `MEMBERSHIP_CONFLICT` | Duyệt lặp, trùng định danh, chuyển trạng thái sai hoặc cập nhật cạnh tranh | Rollback |
 | 503 `MEMBERSHIP_STORAGE_UNAVAILABLE` | Thiếu cấu hình DB, lỗi truy vấn/ghi/commit | Rollback khi còn transaction |
+| 503 `MEMBERSHIP_KEY_GENERATION_FAILED` | Không sinh hoặc xuất được cặp khóa | Rollback toàn bộ phê duyệt; không trả chi tiết crypto |
 
 Lỗi nghiệp vụ có dạng `{"detail":{"code":"…","message":"…"}}`; không trả SQL, credential hoặc exception nội bộ.
 Mất response sau commit vẫn có thể xảy ra: tra cứu trạng thái trước khi gửi lại; chưa có idempotency key đảm bảo replay response.
+Private key không thể lấy lại nếu mất response sau commit; gửi lại trả 409 và không đổi khóa thành viên.
+Chưa có luồng phục hồi hoặc xoay khóa; không phê duyệt lại hay sửa thành viên cũ để khắc phục tự động.
 
 ## Giới hạn và kiểm chứng
 
@@ -114,4 +128,6 @@ Chưa có upload, IAM, cấp khóa HSM, gateway client, hạn mức hoặc quy�
 
 Kiểm thử API trên ASGI và SQLite tạm bao phủ vòng đời, phân quyền, validation, tra cứu/phân trang,
 duyệt lặp, trùng mã/số đăng ký, rollback commit, chuyển trạng thái sai, audit và readiness.
+Đã kiểm tra ký/xác minh Ed25519, khác khóa giữa hai thành viên, liên kết public key, rollback lỗi sinh/xuất khóa,
+không sinh khóa khi thiếu quyền/validation sai/duyệt trùng, và không lưu hoặc trả private key qua các API đọc/đổi trạng thái.
 Xem [setup và lệnh kiểm tra](../../setup.md), [dữ liệu](du-lieu.md) và [mục lục module](README.md).

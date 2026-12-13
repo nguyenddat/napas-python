@@ -1,0 +1,14 @@
+FROM python:3.12-slim-bookworm
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+WORKDIR /app
+ENV UV_COMPILE_BYTECODE=1 PYTHONUNBUFFERED=1
+COPY pyproject.toml uv.lock ./
+COPY database ./database
+COPY services ./services
+COPY ops ./ops
+COPY src_demo/pyproject.toml src_demo/README.md ./src_demo/
+RUN uv sync --locked --package napas-participants --group database --no-dev
+RUN useradd --create-home napas && mkdir /data && chown napas /data
+USER napas
+EXPOSE 8001
+CMD ["uv", "run", "--no-sync", "--directory", "services/participants", "python", "main.py"]

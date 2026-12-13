@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 
 from core.security import require_admin
 
@@ -10,6 +10,7 @@ from ..schemas.membership import (
     ApplicationResult,
     ApplicationStatus,
     Approval,
+    ApprovalResult,
     ParticipantCode,
     ParticipantResult,
     ParticipantStatus,
@@ -42,9 +43,11 @@ def get_application(identifier: UUID) -> ApplicationResult:
     return membership.get_application(identifier)
 
 
-@router.post("/membership-applications/{identifier}/approve", response_model=ParticipantResult, status_code=201)
-def approve_application(identifier: UUID, data: Approval, actor: Admin) -> ParticipantResult:
-    return membership.approve_application(identifier, data, actor)
+@router.post("/membership-applications/{identifier}/approve", response_model=ApprovalResult, status_code=201)
+def approve_application(identifier: UUID, data: Approval, actor: Admin, response: Response) -> ApprovalResult:
+    result = membership.approve_application(identifier, data, actor)
+    response.headers["Cache-Control"] = "no-store"
+    return result
 
 
 @router.post("/membership-applications/{identifier}/reject", response_model=ApplicationResult)

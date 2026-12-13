@@ -2,6 +2,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from uuid import UUID
 
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -10,9 +12,19 @@ from database.session import get_engine
 from database.settings import DatabaseNotConfiguredError
 from services.participants.modules.membership.models.membership import MembershipApplication, Participant
 
-from ..exceptions import MembershipConflictException, MembershipNotFoundException, MembershipStorageException
+from ..exceptions import MembershipConflictException, MembershipKeyGenerationException, MembershipNotFoundException, MembershipStorageException
 from ..repositories.membership import ApplicationRepository, ParticipantRepository
-from ..schemas.membership import ApplicationCreate, ApplicationResult, Approval, ParticipantResult, ReviewDecision, StatusChange, StatusEventResult
+from ..schemas.membership import (
+    ApplicationCreate,
+    ApplicationResult,
+    Approval,
+    ApprovalResult,
+    ParticipantResult,
+    ReviewDecision,
+    StatusChange,
+    StatusEventResult,
+)
+from .member_security import encrypt_key
 
 TRANSITIONS = {
     "INACTIVE": {"ACTIVE", "TERMINATED"},
@@ -56,7 +68,7 @@ def get_application(identifier: UUID) -> ApplicationResult:
     return result
 
 
-def approve_application(identifier: UUID, data: Approval, actor: str) -> ParticipantResult:
+def approve_application(identifier: UUID, data: Approval, actor: str) -> ApprovalResult:
     with transaction() as session:
         # 1. Kiểm tra hồ sơ tồn tại và còn chờ duyệt.
         applications = ApplicationRepository(session)
@@ -78,8 +90,26 @@ def approve_application(identifier: UUID, data: Approval, actor: str) -> Partici
                 updated_by=actor,
             )
         )
+        # 3. Sinh khóa sau kiểm tra unique; mã hóa escrow, chỉ xuất cho admin khi opt-in riêng.
+        try:
+            private_key = Ed25519PrivateKey.generate()
+            participant.public_key = (
+                private_key.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode("ascii")
+            )
+            private_key_pem = private_key.private_bytes(
+                serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+            ).decode("ascii")
+            participant.key_envelope = encrypt_key(private_key_pem, str(participant.id))
+        except Exception:
+            raise MembershipKeyGenerationException from None
+
+        # 4. Ghi lịch sử và commit; chế độ giao thành viên không trả khóa riêng cho quản trị.
         participants.add_event(participant, None, data.reason, actor)
-        result = ParticipantResult.model_validate(participant)
+        session.flush()
+        result = ApprovalResult(
+            **ParticipantResult.model_validate(participant).model_dump(),
+            private_key=None if participant.key_envelope else private_key_pem,
+        )
     return result
 
 

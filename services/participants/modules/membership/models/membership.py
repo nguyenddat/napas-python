@@ -38,6 +38,20 @@ class Participant(BaseModel):
     legal_name: Mapped[str] = mapped_column(String(255))
     registration_number: Mapped[str] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(16), default="INACTIVE", server_default="INACTIVE")
+    public_key: Mapped[str | None] = mapped_column(Text)
+    key_envelope: Mapped[str | None] = mapped_column(Text)
+    key_claimed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    password_hash: Mapped[str | None] = mapped_column(Text)
+    login_failures: Mapped[int] = mapped_column(default=0, server_default="0")
+    locked_until: Mapped[datetime | None] = mapped_column(UTCDateTime())
+
+
+class MemberSession(BaseModel):
+    __tablename__ = "member_sessions"
+
+    participant_id: Mapped[UUID] = mapped_column(ForeignKey("participants.id"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime())
 
 
 class ParticipantStatusEvent(BaseModel):

@@ -1,7 +1,8 @@
 # Cổng thành viên NAPAS
 
 **Đã triển khai:** Next.js App Router + TypeScript, React 19, Tailwind v4, shadcn Base UI và Hairline Badge.
-Ứng dụng tiếng Việt dành cho thành viên đã được quản trị phê duyệt/cấp mật khẩu: đăng nhập, hồ sơ, trạng thái, tải khóa riêng một lần và đăng xuất.
+Ứng dụng tiếng Việt dành cho thành viên đã được quản trị phê duyệt/cấp mật khẩu: đăng nhập, hồ sơ, trạng thái, tải khóa riêng một lần,
+xác minh sở hữu khóa và đăng xuất.
 
 ## Bước 1 · Xác thực ngân hàng tại gateway
 
@@ -13,17 +14,22 @@ Phiên vận hành `napas_operator_session` độc lập. Gateway không dùng h
 | --- | --- | --- |
 | Đăng nhập, xem hồ sơ, đăng xuất | [PlantUML](docs/member-session.puml) | [SVG](docs/member-session.svg) |
 | Nhận khóa riêng một lần, xử lý mất phản hồi sau commit | [PlantUML](docs/member-key.puml) | [SVG](docs/member-key.svg) |
+| Xác minh sở hữu khóa: ký challenge bằng WebCrypto trong trình duyệt | [PlantUML](docs/member-key-proof.puml) | [SVG](docs/member-key-proof.svg) |
 
 Khi phê duyệt, Participants sinh cặp khóa Ed25519. Ngân hàng bảo quản khóa riêng sau khi nhận
 và tự ký yêu cầu gửi trực tiếp tới `POST /v1/gateway/message`. Frontend không ký thay ngân hàng.
 Khi bật [LOCAL_ED25519_V1](../docs/services/gateway/handbook/modules/ingress/profile-local-ed25519.md),
-gateway tra khóa công khai qua `GET /v1/participants/{X-Participant-ID}` bằng thông tin xác thực
-do gateway giữ, kiểm tra đúng mã, trạng thái `ACTIVE` và chữ ký gắn với nội dung gửi.
-Nhận khóa không tự kích hoạt thành viên. Khi tắt profile, việc nhận hồ sơ không chứng minh danh tính bên gửi.
+gateway tra trạng thái và khóa công khai qua `GET /internal/v1/participants/{X-Participant-ID}` bằng lookup key chỉ đọc
+do gateway giữ, kiểm tra trạng thái `ACTIVE` và chữ ký gắn với nội dung gửi; ngân hàng nhận cũng phải `ACTIVE`.
+Nhận khóa không tự kích hoạt thành viên. Sau khi nhận, thành viên chọn tệp PEM trên thẻ **Xác minh sở hữu khóa**:
+trình duyệt ký challenge bằng WebCrypto Ed25519 ngay trên máy, tệp khóa không được gửi lên máy chủ.
+Quản trị chỉ kích hoạt được `ACTIVE` sau bước này. Cần trình duyệt hỗ trợ WebCrypto Ed25519 (Chrome/Edge 137+, Firefox 129+, Safari 17+).
+Khi tắt profile, việc nhận hồ sơ không chứng minh danh tính bên gửi.
 
 Đã kiểm tra cú pháp hai nguồn bằng `-checkonly` và xuất SVG UTF-8 cục bộ bằng PlantUML 1.2026.10
 trong Docker với `--network none`. [Kiểm thử cổng](tests/member.integration.mjs) kiểm tra ký và xác minh
-trên dữ liệu thử bằng khóa đã giao. Kiểm thử này không gửi thông điệp tới gateway.
+trên dữ liệu thử bằng khóa đã giao, rồi xác minh sở hữu khóa qua proxy (Origin, dữ liệu đích, 200/409).
+Kiểm thử này không gửi thông điệp tới gateway. Thao tác chọn tệp/click trong trình duyệt thật chưa được tự động hóa.
 
 ## Vận hành mô phỏng
 

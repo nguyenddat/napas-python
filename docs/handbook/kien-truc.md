@@ -55,7 +55,8 @@ Giữ một lịch sử migration và một head chung để các service không
 Alembic và baseline `a10d00000001` nằm trong `database/`; `.02` tạo `ingress_receipts`, `.03` thêm hồ sơ và thành viên,
 `.04` thêm public key, `.05` thêm phiên thành viên và bản mã khóa chờ giao,
 `.06` thêm payment/bù trừ/sổ giả, `.07` thêm phiên operator, `.08` thêm auth/nonce của
-profile ký local (hiện mặc định bắt buộc ký), head `.09` thêm outbox; worker switching là tiến trình riêng opt-in, chưa chốt DBMS production.
+profile ký local (hiện mặc định bắt buộc ký), `.09` thêm outbox, head `.10` thêm bằng chứng sở hữu khóa thành viên;
+worker switching là tiến trình riêng opt-in, chưa chốt DBMS production.
 Frontend Next.js tại `frontend/` gọi HTTP participants qua proxy chỉ dành cho thành viên; [setup](../../frontend/README.md).
 Không khởi tạo thêm baseline độc lập trên cùng database khi thêm service.
 

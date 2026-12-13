@@ -37,8 +37,10 @@ Các bản base hiện nhỏ; khi thay đổi quy ước chung cần đối chi�
 Database vẫn dùng chung, thông qua package workspace `napas-database`. Alembic đăng ký hai metadata độc lập tại
 `database/metadata.py`, không import HTTP app hoặc settings của service. Revision nằm trong `database/migrations/versions/participants/membership/`.
 
-**Đã triển khai:** gateway tra cứu trạng thái qua HTTP nội bộ, credential chuyên dụng chỉ đọc;
-mọi mã ngân hàng tự khai phải ACTIVE trước ghi receipt. **Chưa triển khai:** xác thực chữ ký hoặc đăng ký khóa ký trong KMS/HSM.
+**Đã triển khai:** gateway tra cứu trạng thái/public key qua HTTP nội bộ, credential chuyên dụng chỉ đọc;
+ngân hàng gửi phải ACTIVE và ký Ed25519 bằng khóa hiện hành, ngân hàng nhận phải ACTIVE trước ghi receipt.
+Kích hoạt yêu cầu thành viên chứng minh sở hữu khóa qua cổng thành viên.
+**Chưa triển khai:** đăng ký khóa ký trong KMS/HSM, xoay/thu hồi khóa có version.
 Chưa có kết nối HSM, chưa quản lý quyền theo từng dịch vụ thanh toán.
 
 Khóa quản trị chung bảo vệ toàn bộ API nghiệp vụ, kể cả danh sách và chi tiết chứa thông tin hồ sơ.

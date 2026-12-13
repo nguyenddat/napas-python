@@ -19,6 +19,21 @@ Phần frontend không copy: [member session](../../frontend/docs/member-session
 [key delivery](../../frontend/docs/member-key.puml), liên kết [README frontend](../../frontend/README.md).
 Frontend SVG đã được worker frontend kiểm tra riêng.
 
+## Cập nhật sau rà soát lại luồng 1 (13/12/2026, Linux)
+
+Sau khi hợp nhất `870b15a` vào HEAD, đã sửa/thêm và render lại bằng cùng image digest, `--network none`:
+
+| Sơ đồ | Thay đổi |
+| --- | --- |
+| [sequence-ingress-local.puml](../services/gateway/handbook/modules/ingress/sequence-ingress-local.puml) | Service `accept_message`, tra cứu `/internal/v1/participants` bằng `X-Gateway-Key`, kiểm tra bên nhận, mã lỗi lookup |
+| [sequence-quan-ly-thanh-vien.puml](../services/participants/handbook/modules/membership/sequence-quan-ly-thanh-vien.puml) | Kích hoạt ACTIVE kiểm tra bằng chứng sở hữu khóa |
+| [sequence-dang-ky-khoa.puml](../services/participants/handbook/modules/membership/sequence-dang-ky-khoa.puml) (mới) | Challenge, ký phía thành viên, conditional UPDATE, gate kích hoạt |
+| [member-key-proof.puml](../../frontend/docs/member-key-proof.puml) (mới) | Proxy `key-challenge`/`key-registration`, ký WebCrypto trong trình duyệt |
+
+`-checkonly -failfast2` và `-tsvg -nometadata` exit 0; bốn SVG parse XML hợp lệ, có nhãn tiếng Việt, không trang lỗi.
+Lệnh Linux (từ root, thay danh sách file):
+`docker run --rm --network none --user $(id -u):$(id -g) --mount type=bind,source=$PWD,target=/work --workdir /work plantuml/plantuml@sha256:2cf2f097652701319e29b9e6a809e68d4ddb06fbeeb696705c097da8fa6d0507 -charset UTF-8 -tsvg -nometadata <files>`.
+
 ## Công cụ và lệnh
 
 Host không có Java/PlantUML CLI; có Docker. Chỉ pull image công cụ, không mount source lúc pull.

@@ -4,16 +4,15 @@ from datetime import datetime
 from decimal import Decimal
 from hashlib import sha256
 
-import httpx
 from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fastapi import HTTPException
 from lxml import etree
 
-from core.settings import get_settings
-
+from ..exceptions import ParticipantLookupUnavailableError
 from ..schemas.messages import IngressHeaders
+from .participants import participant_lookup
 
 NAMESPACE = "urn:iso:std:iso:20022:tech:xsd:pacs.008.001.08"
 
@@ -47,28 +46,18 @@ def authenticate(payload: bytes, headers: IngressHeaders, received_at: datetime,
     if abs(int(received_at.timestamp() * 1000) - headers.x_timestamp) > 300_000:
         raise failure(401, "INGRESS_TIMESTAMP_EXPIRED", "Thời gian ký nằm ngoài cửa sổ local 300 giây.")
 
-    # 2. Lấy khóa từ thành viên ACTIVE qua HTTP; không tin public key do request tự cung cấp.
-    settings = get_settings()
-    if settings.participants_key is None:
-        raise failure(503, "INGRESS_AUTH_NOT_CONFIGURED", "Chưa cấu hình kết nối xác thực thành viên.")
+    # 2. Lấy khóa từ thành viên ACTIVE qua tra cứu quyền hẹp; không tin public key do request tự cung cấp.
+    with participant_lookup() as lookup:
+        participant = lookup(headers.x_participant_id)
+    if participant.status != "ACTIVE":
+        raise failure(401, "INGRESS_AUTHENTICATION_FAILED", "Thành viên không hoạt động.")
     try:
-        with httpx.Client(timeout=5, follow_redirects=False, trust_env=False) as client:
-            response = client.get(
-                settings.participants_url.rstrip("/") + f"/v1/participants/{headers.x_participant_id}",
-                headers={"X-Admin-Key": settings.participants_key.get_secret_value()},
-            )
-        if response.status_code == 404:
-            raise failure(401, "INGRESS_AUTHENTICATION_FAILED", "Thành viên không hợp lệ.")
-        response.raise_for_status()
-        participant = response.json()
-        if participant["code"] != headers.x_participant_id or participant["status"] != "ACTIVE":
-            raise failure(401, "INGRESS_AUTHENTICATION_FAILED", "Thành viên không hoạt động.")
-        pem = participant["public_key"].encode("ascii")
+        pem = (participant.public_key or "").encode("ascii")
         public_key = serialization.load_pem_public_key(pem)
         if not isinstance(public_key, Ed25519PublicKey):
             raise ValueError
-    except (httpx.HTTPError, KeyError, TypeError, ValueError, AttributeError, UnsupportedAlgorithm) as error:
-        raise failure(503, "PARTICIPANTS_UNAVAILABLE", "Không đọc được khóa thành viên hợp lệ.") from error
+    except (ValueError, UnicodeError, UnsupportedAlgorithm) as error:
+        raise ParticipantLookupUnavailableError from error
 
     # 3. Xác thực đúng nội dung envelope chuẩn hóa và hash bytes XML gốc; không canonicalize XML.
     try:

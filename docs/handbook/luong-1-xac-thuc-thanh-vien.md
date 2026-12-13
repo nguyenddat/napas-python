@@ -1,6 +1,8 @@
 # Luồng 1 — xác thực ngân hàng/thành viên tại gateway
 
 **Phạm vi 13/12/2026:** chỉ nhận diện ngân hàng gửi và kiểm tra quyền gửi message vào gateway.
+**Rà soát lại cùng ngày:** HEAD `7f7ec73` đã làm hỏng luồng này (ghép mất một nửa `870b15a`); đã hợp nhất và kiểm chứng lại,
+xem [checklist](../reports/2026-12-13-business-flow-checklist.md#rà-soát-lại-luồng-1-trên-head-7f7ec73).
 Không đánh dấu switching, bù trừ hoặc quyết toán hoàn tất từ kết quả của luồng này.
 [Checklist bốn luồng theo thứ tự](../reports/2026-12-13-business-flow-checklist.md) là điểm kiểm soát chuyển bước.
 
@@ -9,13 +11,16 @@ Không đánh dấu switching, bù trừ hoặc quyết toán hoàn tất từ k
 Ngân hàng gửi có backend signer, không phải trình duyệt member portal hoặc người vận hành trung tâm.
 Quản trị đã đăng ký/phê duyệt hồ sơ, sinh cặp Ed25519 và lưu public key hiện hành theo participant code.
 Thành viên có thể nhận khóa khi chưa ACTIVE; việc nhận khóa không tự kích hoạt ngân hàng.
-Tại lúc gateway đọc registry, sender phải ACTIVE, code đúng và có public key Ed25519 hợp lệ.
+Thành viên phải [chứng minh sở hữu khóa](../services/participants/handbook/modules/membership/api-cong-thanh-vien.md#chứng-minh-sở-hữu-khóa-ed25519)
+(ký challenge bằng private key) trước khi quản trị được kích hoạt ACTIVE; kích hoạt sớm trả 409.
+Tại lúc gateway đọc registry, sender phải ACTIVE, code đúng và có public key Ed25519 hợp lệ; ngân hàng nhận phải ACTIVE.
 Backend ngân hàng giữ private key tương ứng ở file/cấu hình riêng; không gửi PEM trong request.
 
 Tiền đề dùng các biểu đồ chung, không lặp lại chi tiết portal trong flow gateway:
 
 - [Hồ sơ, phê duyệt, escrow và trạng thái](../services/participants/handbook/modules/membership/api-quan-ly-thanh-vien.md).
-- [Phiên member và nhận khóa một lần](../services/participants/handbook/modules/membership/api-cong-thanh-vien.md).
+- [Phiên member, nhận khóa một lần và chứng minh sở hữu khóa](../services/participants/handbook/modules/membership/api-cong-thanh-vien.md),
+  [sơ đồ chứng minh khóa](../services/participants/handbook/modules/membership/sequence-dang-ky-khoa.puml).
 - [Frontend portal/proxy/Blob](../../frontend/README.md),
   [member session](../../frontend/docs/member-session.puml), [member key](../../frontend/docs/member-key.puml).
 
@@ -26,9 +31,11 @@ Cookie member chỉ dùng cho portal và nhận khóa. Cookie operator/admin key
 
 1. Ngân hàng ký nguyên bytes XML V08 gửi bằng `POST /v1/gateway/message`.
 2. Gateway kiểm tra schema/header, content type/giới hạn body và XSD/parser an toàn trước ghi DB.
-3. Với profile ký bật, gateway kiểm tra header và timestamp ±300 giây, HTTP đọc sender ACTIVE/current public key
-   bằng credential backend đã cấu hình; lỗi registry từ chối, không tin khóa do request tự khai.
-4. Gateway verify Ed25519 và kiểm tra source agent khớp sender, một message BANK_DEMO nguyên VND.
+3. Với profile ký bật, gateway kiểm tra header và timestamp ±300 giây, rồi đọc sender ACTIVE/current public key qua
+   [tra cứu nội bộ](../services/participants/handbook/modules/membership/api-tra-cuu-noi-bo.md) bằng lookup key chỉ đọc
+   (gateway không giữ admin key participants); lỗi registry từ chối, không tin khóa do request tự khai.
+4. Gateway verify Ed25519 (`DbtrAgt` đã được kiểm tra khớp sender ở bước 2), kiểm tra một message BANK_DEMO nguyên VND,
+   rồi tra cứu ngân hàng nhận: khác ACTIVE trả một 422 chung, không nêu bên nào.
 5. Trong BEGIN IMMEDIATE SQLite: kiểm tra sender+nonce và sender+MsgId, rồi commit receipt/auth/nonce/handoff nguyên tử.
    Retry trùng trả cùng receipt, conflict rollback; lỗi commit không được trả thành công.
 6. Kết thúc luồng ở HTTP201 RECEIVED/PENDING. Không gọi execution hoặc quyết toán trong request này.
@@ -61,9 +68,10 @@ với timestamp/nonce mới, không tạo XML/ý định khách hàng khác ch�
 | Tình huống | Kết quả trước khi ghi receipt |
 | --- | --- |
 | Sender INACTIVE/SUSPENDED/TERMINATED hoặc không có registry record | 401 |
+| Ngân hàng nhận INACTIVE/SUSPENDED/TERMINATED/UNKNOWN (sau khi chữ ký hợp lệ) | 422 `PARTICIPANT_UNACCEPTABLE` |
 | Cookie member hợp lệ nhưng không signature | 401, không coi portal login là bank auth |
 | Key khác, raw bytes bị đổi, signature thiếu/sai, timestamp cũ/tương lai ngoài cửa sổ | 401 |
-| Thiếu cấu hình lookup, lỗi HTTP/timeout/khóa registry thiếu hoặc không parse được | 503 |
+| Thiếu cấu hình lookup (`PARTICIPANT_LOOKUP_NOT_CONFIGURED`), lỗi HTTP/timeout/khóa registry thiếu hoặc không parse được (`PARTICIPANT_LOOKUP_UNAVAILABLE`) | 503 |
 | XML/header/profile sai | 413/415/422 hoặc 401 theo ranh giới schema/signature thực tế |
 | Sender+nonce đổi envelope hoặc sender+MsgId đổi nguyên XML bytes | 409, rollback |
 | Ghi/commit lỗi | 503, rollback receipt/auth/nonce/handoff |
@@ -92,12 +100,15 @@ không phải triển khai đầy đủ PKI revocation. Production còn cần qu
 
 ## Kiểm chứng riêng luồng 1
 
-Đã chạy ba test hiện có: crypto/profile, durable nonce/MsgId/concurrency và rollback cả bốn bảng ở
-`services/gateway/tests/test_local_auth.py`, tất cả đạt. Không chạy lại toàn bộ test các luồng 2–4.
+Bằng chứng hiện hành là lượt rà soát lại trên HEAD `7f7ec73` + bản hợp nhất (Linux, 13/12/2026), thay cho bằng chứng Windows trước đó
+vì code tại HEAD đã không còn khớp. Unit test: gateway 37, participants 51 (gồm `test_key_registration.py`), database 10 đều đạt;
+`test_local_auth.py` bao phủ chữ ký/freshness, sender và receiver ACTIVE, replay/idempotency đồng thời, rollback bốn bảng,
+readiness và entrypoint HTTP mặc định fail-closed.
 
-Đã chạy harness HTTP riêng với đúng hai process participants/gateway và DB tạm: đăng ký/phê duyệt INACTIVE,
-AES escrow, member login/claim key một lần không admin PEM export, kích hoạt ACTIVE rồi ký/verify thật.
-Các ca lỗi trong bảng được kiểm tra; thay key/NULL/malformed chỉ fault-injection vào registry của **DB tạm**,
-không gọi đó là API key rotation. Cuối kiểm tra có đúng một receipt/auth/handoff, không có switch_payment;
-không có worker, clearing, settlement hoặc DB thật tham gia. Process test đã dừng.
-Chi tiết command/kết quả và phần frontend có tại [checklist](../reports/2026-12-13-business-flow-checklist.md).
+Harness HTTP riêng ngoài source chạy đúng hai process participants/gateway trên DB SQLite tạm đã migrate head `.10`,
+không đặt `NAPAS_LOCAL_SIGNED_INGRESS`, AES escrow tạm, credential ngẫu nhiên; 40/40 ca đạt: phê duyệt INACTIVE không xuất PEM,
+kích hoạt trước proof 409, claim một lần, proof sai khóa 409, proof đúng rồi kích hoạt, INACTIVE ký đúng 401, ACTIVE 201 và retry cùng receipt,
+đổi bytes/sai khóa/thiếu chữ ký kèm cookie portal/timestamp ±301 giây 401, nonce/MsgId conflict 409, giả danh bằng khóa khác 401,
+bên nhận SUSPENDED 422, bên gửi SUSPENDED/TERMINATED 401, admin key và lookup key không thay thế nhau, participants offline 503.
+Cuối kiểm tra: một receipt/auth/handoff, `switch_payments=0`, verification PENDING; process test đã dừng.
+Chi tiết lệnh và phần frontend tại [checklist](../reports/2026-12-13-business-flow-checklist.md).

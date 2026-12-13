@@ -101,12 +101,15 @@ Lý do có cùng giới hạn như quyết định duyệt.
 | `SUSPENDED` | `ACTIVE`, `TERMINATED` |
 | `TERMINATED` | Không có |
 
-Pipeline: (1) kiểm tra thành viên và chuyển trạng thái; (2) update có điều kiện theo trạng thái đã đọc;
+Pipeline: (1) kiểm tra thành viên và chuyển trạng thái; chuyển sang `ACTIVE` yêu cầu bằng chứng sở hữu public key hiện hành
+khi `key_registration_required=true`, thiếu bằng chứng trả 409; (2) update có điều kiện theo trạng thái đã đọc, lặp lại điều kiện bằng chứng;
 (3) ghi lịch sử gồm trạng thái trước/sau, lý do và actor, commit rồi trả 200.
 Đặt lại cùng trạng thái hoặc mở lại thành viên đã chấm dứt trả 409, không ghi lịch sử mới.
 
-**Giới hạn:** điều kiện khóa, kiểm thử kết nối trước kích hoạt do quản trị viên xác nhận thủ công.
-API chưa tự kiểm tra HSM/chứng thư; việc chuyển `ACTIVE` hiện chưa khiến gateway chấp nhận hoặc từ chối thông điệp.
+Bằng chứng do thành viên nộp qua [cổng thành viên](api-cong-thanh-vien.md#chứng-minh-sở-hữu-khóa-ed25519).
+**Giới hạn:** kiểm thử kết nối trước kích hoạt vẫn do quản trị viên xác nhận thủ công; API chưa kiểm tra HSM/chứng thư.
+Gateway đọc trạng thái/public key mới cho từng request qua [tra cứu nội bộ](api-tra-cuu-noi-bo.md): chỉ ngân hàng `ACTIVE`
+được gửi/nhận; thay đổi trạng thái có hiệu lực ở lần tra cứu tiếp theo, không thu hồi request đã qua lookup.
 
 ## Transaction, lỗi và gửi lại
 
@@ -120,7 +123,7 @@ Chưa kiểm chứng cạnh tranh thực trên DBMS production; lỗi khóa DB �
 | 503 `ADMIN_ACCESS_NOT_CONFIGURED` | Chưa cấu hình khóa | Không truy cập nghiệp vụ |
 | 422 (FastAPI) | Body/path/query/header không hợp lệ | Không đổi |
 | 404 `MEMBERSHIP_NOT_FOUND` | Hồ sơ hoặc mã thành viên không tồn tại | Không đổi |
-| 409 `MEMBERSHIP_CONFLICT` | Duyệt lặp, trùng định danh, chuyển trạng thái sai hoặc cập nhật cạnh tranh | Rollback |
+| 409 `MEMBERSHIP_CONFLICT` | Duyệt lặp, trùng định danh, chuyển trạng thái sai, kích hoạt khi chưa chứng minh khóa hoặc cập nhật cạnh tranh | Rollback |
 | 503 `MEMBERSHIP_STORAGE_UNAVAILABLE` | Thiếu cấu hình DB, lỗi truy vấn/ghi/commit | Rollback khi còn transaction |
 | 503 `MEMBERSHIP_KEY_GENERATION_FAILED` | Không sinh hoặc xuất được cặp khóa | Rollback toàn bộ phê duyệt; không trả chi tiết crypto |
 

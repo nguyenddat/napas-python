@@ -231,6 +231,8 @@
 .dashboard-grid [data-slot="card-content"] > p { font-size: 14px; line-height: 1.7; }
 .dashboard-grid [data-slot="alert-description"] { line-height: 1.7; }
 #confirm { flex: none; margin-top: 4px; width: 18px; height: 18px; accent-color: var(--primary); }
+.key-proof-card { margin-top: 24px; }
+.key-proof-card [data-slot="card-content"] > p { font-size: 14px; line-height: 1.7; }
 .public-section { margin-top: 32px; }
 .public-section details { padding-top: 24px; }
 .public-section summary { cursor: pointer; font-size: 14px; font-weight: 500; margin-bottom: 12px; }

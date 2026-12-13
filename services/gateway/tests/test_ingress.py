@@ -1,5 +1,5 @@
-import asyncio
 import tempfile
+import time
 import unittest
 from copy import deepcopy
 from datetime import UTC, timedelta
@@ -45,7 +45,7 @@ class IngressTests(unittest.IsolatedAsyncioTestCase):
         engine_patch = patch("modules.ingress.services.receipts.get_engine", return_value=self.engine)
         engine_patch.start()
         self.addCleanup(engine_patch.stop)
-        legacy_patch = patch("modules.ingress.services.receipts.get_settings", return_value=Settings(_env_file=None, local_signed_ingress=False))
+        legacy_patch = patch("modules.ingress.services.messages.get_settings", return_value=Settings(_env_file=None, local_signed_ingress=False))
         legacy_patch.start()
         self.addCleanup(legacy_patch.stop)
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://gateway.test")
@@ -57,21 +57,21 @@ class IngressTests(unittest.IsolatedAsyncioTestCase):
             _env_file=None, participants_url="http://127.0.0.1:8001", participants_lookup_key="test-only-gateway-key-with-at-least-32-chars"
         )
 
-        async def lookup(request):
+        def lookup(request):
             self.lookup_requests.append(request)
-            await asyncio.sleep(self.lookup_delay)
+            time.sleep(self.lookup_delay)
             if isinstance(self.lookup_override, Exception):
                 raise self.lookup_override
             if self.lookup_override is not None:
                 return self.lookup_override
-            code = request.url.path.split("/")[-2]
-            return httpx.Response(200, json={"status": self.lookup_statuses.get(code, "ACTIVE")})
+            code = request.url.path.split("/")[-1]
+            return httpx.Response(200, json={"status": self.lookup_statuses.get(code, "ACTIVE"), "public_key": None})
 
-        client_type = httpx.AsyncClient
+        client_type = httpx.Client
         for target, options in [
             ("modules.ingress.services.participants.get_settings", {"return_value": self.lookup_settings}),
             (
-                "modules.ingress.services.participants.httpx.AsyncClient",
+                "modules.ingress.services.participants.httpx.Client",
                 {"side_effect": lambda **kwargs: client_type(transport=httpx.MockTransport(lookup), **kwargs)},
             ),
         ]:
@@ -267,7 +267,8 @@ class IngressTests(unittest.IsolatedAsyncioTestCase):
     async def test_both_parties_checked_with_dedicated_credential_and_trimmed_claim(self) -> None:
         response = await self.client.post(ENDPOINT, content=EXAMPLE, headers={**HEADERS, "X-Participant-ID": " DEMO-BANK-A "})
         self.assertEqual(response.status_code, 201)
-        self.assertEqual([request.url.path.split("/")[-2] for request in self.lookup_requests], ["DEMO-BANK-A", "DEMO-BANK-B"])
+        self.assertEqual([request.url.path.rsplit("/", 1)[-1] for request in self.lookup_requests], ["DEMO-BANK-A", "DEMO-BANK-B"])
+        self.assertTrue(all(request.url.path.startswith("/internal/v1/participants/") for request in self.lookup_requests))
         for request in self.lookup_requests:
             self.assertEqual(request.headers["X-Gateway-Key"], self.lookup_settings.participants_lookup_key.get_secret_value())
             self.assertNotIn("X-Admin-Key", request.headers)
@@ -362,9 +363,11 @@ class IngressTests(unittest.IsolatedAsyncioTestCase):
             httpx.Response(200, text="invalid JSON"),
             httpx.Response(200, json={"status": "BOGUS"}),
             httpx.Response(200, json={"status": []}),
-            httpx.Response(200, json={"status": "ACTIVE", "public_key": "secret"}),
+            httpx.Response(200, json={"status": "ACTIVE"}),
+            httpx.Response(200, json={"status": "ACTIVE", "public_key": 1}),
+            httpx.Response(200, json={"status": "ACTIVE", "public_key": None, "secret": "sensitive"}),
             httpx.Response(200, json=[]),
-            httpx.Response(200, content=b"x" * 1025),
+            httpx.Response(200, content=b"x" * 2049),
         ]:
             self.lookup_override = result
             response = await self.client.post(ENDPOINT, content=EXAMPLE, headers=HEADERS)
@@ -439,7 +442,7 @@ class IngressTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.lookup_requests), 3)
         self.lookup_requests.clear()
         second.find("{*}DbtrAgt/{*}FinInstnId/{*}Othr/{*}Id").text = "OTHER-BANK"
-        with patch("modules.ingress.routes.messages.create_receipt") as persist:
+        with patch("modules.ingress.services.messages.create_receipt") as persist:
             response = await self.client.post(ENDPOINT, content=etree.tostring(document), headers=HEADERS)
             self.assertEqual(response.status_code, 422)
             persist.assert_not_called()

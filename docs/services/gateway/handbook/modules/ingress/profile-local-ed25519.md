@@ -17,10 +17,14 @@ Tiền đề, bằng chứng và giới hạn được tổng hợp theo [luồn
 
 ## Danh tính, khóa và nội dung ký
 
-Gateway lấy `public_key` SPKI PEM Ed25519 từ `GET /v1/participants/{X-Participant-ID}` qua HTTP backend,
-`NAPAS_PARTICIPANTS_URL` mặc định `http://127.0.0.1:8001`, `NAPAS_PARTICIPANTS_KEY` phải khớp admin key participants.
-Chỉ thành viên ACTIVE, code trả về đúng sender được xác thực. Không nhận public key trong request.
-Không có cache khóa hoặc HSM trong profile này; HTTP lỗi trả 503, thành viên thiếu/inactive trả 401.
+Gateway lấy `status` và `public_key` SPKI PEM Ed25519 từ
+[`GET /internal/v1/participants/{X-Participant-ID}`](../../../../participants/handbook/modules/membership/api-tra-cuu-noi-bo.md)
+qua HTTP backend với `X-Gateway-Key` = `NAPAS_PARTICIPANTS_LOOKUP_KEY` (credential chỉ đọc, khác admin key participants).
+Chỉ thành viên ACTIVE được xác thực; không nhận public key trong request.
+Không có cache khóa hoặc HSM trong profile này; thành viên thiếu/khác ACTIVE trả 401, thiếu cấu hình hoặc participants lỗi
+và public key thiếu/không phải Ed25519 trả 503. Sau chữ ký hợp lệ và profile nghiệp vụ, gateway tra cứu thêm mọi ngân hàng nhận:
+khác ACTIVE trả 422 `PARTICIPANT_UNACCEPTABLE`.
+ACTIVE chỉ đạt được sau khi thành viên [chứng minh sở hữu khóa](../../../../participants/handbook/modules/membership/api-cong-thanh-vien.md#chứng-minh-sở-hữu-khóa-ed25519).
 Khóa được sinh bởi quy trình participants hiện có; không có thay đổi escrow/KMS đang dùng.
 
 `X-Participant-ID` khớp `[A-Z0-9][A-Z0-9_-]{0,63}`; `X-Nonce` khớp `[A-Za-z0-9_-]{16,128}`.

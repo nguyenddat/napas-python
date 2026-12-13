@@ -49,10 +49,13 @@ uv run --locked --directory services/gateway python main.py
 Chạy demo ở terminal khác. Cấu hình mặc định gọi gateway tại `http://127.0.0.1:8000`.
 Không có API giả thay cho gateway; gateway chưa chạy thì lệnh được ghi `UNKNOWN` và giữ tiền.
 Gateway mặc định bắt buộc chữ ký local và tra cứu ACTIVE/current key ở participants.
-BANK_A/BANK_B là mã demo, không tự đăng ký/kích hoạt: phải onboarding thành viên, nhận khóa và cấu hình signer phía server.
+BANK_A/BANK_B là mã demo, không tự đăng ký/kích hoạt: phải onboarding thành viên, nhận khóa, chứng minh sở hữu khóa,
+được kích hoạt ACTIVE và cấu hình signer phía server. Gateway cần `NAPAS_PARTICIPANTS_LOOKUP_KEY` khớp lookup key của participants.
 Caller unsigned cũ sẽ nhận lỗi xác thực/cấu hình và giữ UNKNOWN; không được hiển thị đã chuyển thành công.
 Chỉ với fixture/kiểm tra ingress legacy trên loopback, dữ liệu giả, mới đặt rõ `NAPAS_LOCAL_SIGNED_INGRESS=false`
-ở gateway. Đây là **demo UNSIGNED không an toàn**, không phải xác thực ngân hàng và không dùng dữ liệu thật.
+ở gateway. Đây là **demo UNSIGNED không an toàn**, không phải xác thực ngân hàng và không dùng dữ liệu thật;
+gateway vẫn tra cứu participants và yêu cầu cả hai ngân hàng ACTIVE. Bên nhận không ACTIVE trả 422, demo ghi `REJECTED` và giải phóng giữ chỗ;
+participants không phản hồi trả 503, demo giữ `UNKNOWN` và giữ tiền ([kịch bản tích hợp](tests/integration_local.py)).
 
 Có thể sao chép `.env.example` thành `.env` trong `src_demo/`. Biến môi trường ưu tiên hơn tệp này.
 

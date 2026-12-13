@@ -24,3 +24,8 @@ class ParticipantUnacceptableError(ValidationException):
 class ParticipantLookupUnavailableError(StorageException):
     code = "PARTICIPANT_LOOKUP_UNAVAILABLE"
     default_message = "Chưa thể kiểm tra điều kiện thành viên."
+
+
+class ParticipantLookupNotConfiguredError(StorageException):
+    code = "PARTICIPANT_LOOKUP_NOT_CONFIGURED"
+    default_message = "Chưa cấu hình tra cứu thành viên."

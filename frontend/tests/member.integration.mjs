@@ -85,6 +85,47 @@ test("member proxy: real authentication, CSRF, isolation, one-time delivery and 
     (await (await request("me", { method: "GET" })).json()).key_status,
     "CLAIMED",
   );
+  // Chứng minh sở hữu khóa qua proxy: không nhận dữ liệu đích, kiểm tra Origin, ký đúng byte challenge.
+  assert.equal(
+    (await request("key-challenge", { body: { code: "TEST-A" } })).status,
+    422,
+  );
+  assert.equal(
+    (await request("key-challenge", { origin: "https://evil.test" })).status,
+    403,
+  );
+  assert.equal((await request("key-registration/challenge")).status, 404);
+  const challengeResponse = await request("key-challenge");
+  assert.equal(challengeResponse.status, 200);
+  assert.equal(challengeResponse.headers.get("cache-control"), "no-store");
+  const { challenge } = await challengeResponse.json();
+  const proof = {
+    challenge,
+    signature: sign(null, Buffer.from(challenge, "ascii"), privateKey).toString(
+      "base64",
+    ),
+  };
+  assert.equal(
+    (
+      await request("key-registration", {
+        body: proof,
+        origin: "https://evil.test",
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (await request("key-registration", { body: proof })).status,
+    200,
+  );
+  assert.equal(
+    (await request("key-registration", { body: proof })).status,
+    409,
+  );
+  assert.notEqual(
+    (await (await request("me", { method: "GET" })).json()).key_registered_at,
+    null,
+  );
   assert.equal((await request("logout")).status, 200);
   assert.equal((await request("me", { method: "GET" })).status, 401);
   const legacyLogin = await request("login", {

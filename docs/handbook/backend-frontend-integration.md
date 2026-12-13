@@ -190,7 +190,7 @@ Xem [setup switching](../services/switching/handbook/setup.md).
 **Đã triển khai:** schema `.06` nối `.05`, dùng một head; bảng mới không sửa receipt/thành viên cũ.
 Schema `.07` nối `.06`, thêm session/bộ đếm đăng nhập operator; downgrade `.07` thu hồi mọi phiên operator.
 Revision `.08` thêm bằng chứng/nonce ingress, [profile ký local](../services/gateway/handbook/modules/ingress/profile-local-ed25519.md).
-Head `.09` thêm [outbox và worker opt-in](../services/gateway/handbook/modules/ingress/api-ban-giao-tu-dong.md), receipt/auth/nonce/handoff commit cùng nhau.
+`.09` thêm [outbox và worker opt-in](../services/gateway/handbook/modules/ingress/api-ban-giao-tu-dong.md), receipt/auth/nonce/handoff commit cùng nhau.
 Manual mode vẫn có thể xử lý receipt PENDING chưa ký; secured local mode bật cả gateway ký và switching require proof.
 Switching dùng `BEGIN IMMEDIATE` SQLite cho mutation; transaction service sở hữu commit/rollback,
 repository chỉ đọc/flush. HTTP nằm ngoài transaction trung tâm.

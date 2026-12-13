@@ -1,5 +1,13 @@
 import { NextRequest } from "next/server";
 
+// Action công khai của proxy -> đường dẫn participants; chỉ các mục này được chuyển tiếp.
+const postActions: Record<string, string> = {
+  login: "login",
+  logout: "logout",
+  "private-key": "private-key",
+  "key-challenge": "key-registration/challenge",
+  "key-registration": "key-registration",
+};
 const noStore = {
   "Cache-Control": "no-store",
   Pragma: "no-cache",
@@ -13,10 +21,7 @@ async function forward(
   const { action } = await context.params;
   if (
     !(request.method === "GET" && action === "me") &&
-    !(
-      request.method === "POST" &&
-      ["login", "logout", "private-key"].includes(action)
-    )
+    !(request.method === "POST" && Object.hasOwn(postActions, action))
   ) {
     return Response.json(
       { detail: { message: "Không tìm thấy yêu cầu." } },
@@ -51,17 +56,21 @@ async function forward(
       { status: 413, headers: noStore },
     );
   }
-  if (action === "private-key" && (body || request.nextUrl.search)) {
+  if (
+    (action === "private-key" || action === "key-challenge") &&
+    (body || request.nextUrl.search)
+  ) {
     return Response.json(
       {
-        detail: { message: "Yêu cầu nhận khóa không nhận mã thành viên đích." },
+        detail: { message: "Yêu cầu này không nhận mã thành viên đích." },
       },
       { status: 422, headers: noStore },
     );
   }
+  const target = action === "me" ? "me" : postActions[action];
   try {
     const response = await fetch(
-      `${process.env.PARTICIPANTS_URL ?? "http://127.0.0.1:8001"}/v1/member/${action}`,
+      `${process.env.PARTICIPANTS_URL ?? "http://127.0.0.1:8001"}/v1/member/${target}`,
       {
         method: request.method,
         headers,

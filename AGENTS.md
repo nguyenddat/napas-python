@@ -17,14 +17,16 @@ Frontend Next.js tại `frontend/`, ngang `services/`; không đưa admin key/se
 Escrow dev có OpenBao Transit; đọc `docs/services/participants/handbook/kms-local.md` trước khi vận hành.
 Không có OpenBao/AES mặc định từ chối duyệt; admin PEM cần opt-in riêng, không fallback khi KMS lỗi.
 Token/CA chỉ ở directory private ngoài source, app mount read-only và đọc token mỗi thao tác; không reset volume hoặc restore DB cũ để chữa claim.
-Phê duyệt tạo thành viên `INACTIVE`; kích hoạt thủ công, chưa kiểm tra HSM và chưa kết nối gateway. Không mô tả hai phần này như đã triển khai.
+Phê duyệt tạo thành viên `INACTIVE`; kích hoạt thủ công sau proof sở hữu khóa, chưa kiểm tra HSM. Gateway đọc ACTIVE/public key qua
+`/internal/v1/participants/{code}` với `X-Gateway-Key`, không giữ admin key participants.
 Không import trực tiếp package của service khác. Chỉ thêm member khi có code thực sự cần dùng.
 Switching local tại `services/switching`, cổng 8002; payments/bù trừ/sổ giả qua HTTP, operator session riêng.
 Đọc `docs/services/switching/handbook/README.md` và `docs/handbook/backend-frontend-integration.md` khi sửa.
 Schema `.06` thêm payments/ledger, `.07` thêm operator; chỉ SQLite local, không tuyên bố RTGS/finality.
 Revision `.08` thêm auth/nonce profile LOCAL_ED25519_V1 ở gateway; mặc định bắt buộc ký, giữ RECEIVED/PENDING,
 switching có require_signed_ingress để từ chối receipt legacy. Xem tài liệu profile ingress trước khi sửa signer.
-Head `.09` thêm outbox receipt ký, worker switching opt-in riêng tại `worker.py`, lease/retry/FAILED/requeue và status có chữ ký.
+`.09` thêm outbox receipt ký, worker switching opt-in riêng tại `worker.py`, lease/retry/FAILED/requeue và status có chữ ký.
+Head `.10` thêm bằng chứng sở hữu khóa: kích hoạt ACTIVE cần thành viên ký challenge; gateway tra cứu status/public key bằng lookup key riêng.
 Đọc `docs/services/gateway/handbook/modules/ingress/api-ban-giao-tu-dong.md` trước khi sửa delivery/recovery; FAILED không phải REJECTED.
 Phân tích module theo nghiệp vụ trước khi quyết định cách chia service và công nghệ.
 

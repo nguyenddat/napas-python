@@ -70,7 +70,7 @@ def run(
         for listener in listeners:
             listener.bind(("127.0.0.1", 0))
         gateway, participants, bank, switch = [f"http://127.0.0.1:{listener.getsockname()[1]}" for listener in listeners]
-        gateway_key, participants_key, bank_key, admin_key = [secrets.token_urlsafe(32) for _ in range(4)]
+        gateway_key, participants_key, bank_key, admin_key, lookup_key = [secrets.token_urlsafe(32) for _ in range(5)]
         password = secrets.token_urlsafe(24)
         salt = secrets.token_bytes(16)
         password_hash = salt.hex() + ":" + hashlib.scrypt(password.encode(), salt=salt, n=32768, r=8, p=3, maxmem=64 * 1024 * 1024).hex()
@@ -89,6 +89,9 @@ def run(
                 "NAPAS_PARTICIPANTS_HOST": "127.0.0.1",
                 "NAPAS_PARTICIPANTS_PORT": participants.rsplit(":", 1)[1],
                 "NAPAS_PARTICIPANTS_ADMIN_KEY": participants_key,
+                "NAPAS_PARTICIPANTS_GATEWAY_LOOKUP_KEY": lookup_key,
+                "NAPAS_PARTICIPANTS_URL": participants,
+                "NAPAS_PARTICIPANTS_LOOKUP_KEY": lookup_key,
                 "NAPAS_PARTICIPANTS_KEY_DELIVERY_SECRET": base64.b64encode(secrets.token_bytes(32)).decode(),
                 "NAPAS_PARTICIPANTS_ALLOW_ADMIN_KEY_EXPORT": "false",
                 "BANK_DEMO_HOST": "127.0.0.1",
@@ -118,8 +121,6 @@ def run(
             environment.update(
                 {
                     "NAPAS_LOCAL_SIGNED_INGRESS": "true",
-                    "NAPAS_PARTICIPANTS_URL": participants,
-                    "NAPAS_PARTICIPANTS_KEY": participants_key,
                     "NAPAS_PARTICIPANTS_ALLOW_ADMIN_KEY_EXPORT": "true",
                     "NAPAS_SWITCHING_REQUIRE_SIGNED_INGRESS": "true",
                     "BANK_DEMO_SIGNING_KEY_FILES": json.dumps({code: str(private / (code + ".pem")) for code in ["BANK_A", "BANK_B"]}),
@@ -256,11 +257,31 @@ def run(
                     )
                     assert approved.status_code == 201
                     if signed:
+                        pem = approved.json()["private_key"]
                         key_path = private / (code + ".pem")
-                        key_path.write_text(approved.json()["private_key"], encoding="ascii")
+                        key_path.write_text(pem, encoding="ascii")
                         key_path.chmod(0o600)
                     else:
                         assert approved.json()["private_key"] is None
+                    # 2.1. Thành viên chứng minh sở hữu khóa qua phiên portal trước khi quản trị kích hoạt.
+                    member_password = secrets.token_urlsafe(24)
+                    credential = client.put(participants + f"/v1/member/credentials/{code}", headers=headers, json={"password": member_password})
+                    assert credential.status_code == 200
+                    with httpx.Client(base_url=participants, headers={"Origin": "http://localhost:3000"}, timeout=10, trust_env=False) as member:
+                        member_login = member.post("/v1/member/login", json={"code": code, "password": member_password})
+                        assert member_login.status_code == 200, member_login.text
+                        # Cookie portal có path /api/member; client trực tiếp chuyển cookie rõ ràng cho API participants.
+                        member.headers["Cookie"] = "napas_member_session=" + member_login.cookies["napas_member_session"]
+                        if not signed:
+                            claimed = member.post("/v1/member/private-key")
+                            assert claimed.status_code == 200, claimed.text
+                            pem = claimed.text
+                        challenge = member.post("/v1/member/key-registration/challenge")
+                        assert challenge.status_code == 200, challenge.text
+                        text = challenge.json()["challenge"]
+                        signer = serialization.load_pem_private_key(pem.encode("ascii"), password=None)
+                        proof = {"challenge": text, "signature": base64.b64encode(signer.sign(text.encode("ascii"))).decode("ascii")}
+                        assert member.post("/v1/member/key-registration", json=proof).status_code == 200
                     assert (
                         client.patch(
                             participants + f"/v1/participants/{code}/status", headers=headers, json={"status": "ACTIVE", "reason": "Kiểm thử local"}

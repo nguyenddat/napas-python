@@ -5,8 +5,10 @@ import Link from "next/link";
 import {
   ArrowDownToLine,
   ArrowRight,
+  BadgeCheck,
   Building2,
   Check,
+  FileKey,
   KeyRound,
   LockKeyhole,
   LogOut,
@@ -34,6 +36,8 @@ type Profile = {
   status: string;
   key_status: string;
   public_key: string | null;
+  key_registered_at: string | null;
+  key_registration_required: boolean;
 };
 const statuses: Record<string, string> = {
   ACTIVE: "Đang hoạt động",
@@ -46,6 +50,35 @@ const keyStatuses: Record<string, string> = {
   CLAIMED: "Đã bàn giao",
   UNAVAILABLE: "Chưa thể nhận khóa",
 };
+
+function base64(bytes: ArrayBuffer) {
+  return btoa(String.fromCharCode(...new Uint8Array(bytes)));
+}
+
+// Đọc PEM PKCS#8 và ký challenge ngay trong trình duyệt; khóa riêng không rời khỏi máy thành viên.
+async function importPrivateKey(file: File) {
+  const text = await file.text();
+  const match = text.match(
+    /-----BEGIN PRIVATE KEY-----([A-Za-z0-9+/=\s]+)-----END PRIVATE KEY-----/,
+  );
+  if (!match) throw new Error("Tệp không phải khóa riêng PEM PKCS#8.");
+  const der = Uint8Array.from(atob(match[1].replace(/\s+/g, "")), (c) =>
+    c.charCodeAt(0),
+  );
+  try {
+    return await crypto.subtle.importKey(
+      "pkcs8",
+      der,
+      { name: "Ed25519" },
+      false,
+      ["sign"],
+    );
+  } catch {
+    throw new Error(
+      "Không đọc được khóa Ed25519. Hãy dùng đúng tệp đã nhận và trình duyệt hỗ trợ Ed25519.",
+    );
+  }
+}
 
 async function api(action: string, body?: object) {
   const response = await fetch(`/api/member/${action}`, {
@@ -70,6 +103,8 @@ export function MemberPortal() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [confirmed, setConfirmed] = useState(false);
+  const [keyFile, setKeyFile] = useState<File | null>(null);
+  const [keyInput, setKeyInput] = useState(0);
 
   useEffect(() => {
     api("me")
@@ -148,6 +183,48 @@ export function MemberPortal() {
       setBusy(false);
     }
   }
+
+  async function proveKey() {
+    if (!keyFile) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      // 1. Nhập khóa trước để báo lỗi tệp mà không tạo challenge thừa.
+      const privateKey = await importPrivateKey(keyFile);
+      // 2. Xin challenge gắn với phiên/khóa hiện hành rồi ký đúng byte ASCII của chuỗi.
+      const { challenge } = await (await api("key-challenge")).json();
+      const signature = await crypto.subtle.sign(
+        { name: "Ed25519" },
+        privateKey,
+        new TextEncoder().encode(challenge),
+      );
+      // 3. Chỉ gửi challenge và chữ ký; server xác minh bằng public key đã lưu.
+      await api("key-registration", {
+        challenge,
+        signature: base64(signature),
+      });
+      setNotice(
+        "Đã xác minh sở hữu khóa. Quản trị viên NAPAS có thể kích hoạt thành viên.",
+      );
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setKeyFile(null);
+      setKeyInput((value) => value + 1);
+      try {
+        setProfile(await (await api("me")).json());
+      } catch {
+        setProfile(null);
+      }
+      setBusy(false);
+    }
+  }
+
+  const proofPending =
+    profile !== null &&
+    profile.key_registration_required &&
+    profile.key_registered_at === null;
 
   return (
     <div className="portal-shell">
@@ -242,7 +319,8 @@ export function MemberPortal() {
                 </CardContent>
                 <CardFooter>
                   <p className="text-sm text-muted-foreground">
-                    Việc kích hoạt do quản trị viên NAPAS thực hiện.
+                    Việc kích hoạt do quản trị viên NAPAS thực hiện sau khi khóa
+                    được xác minh sở hữu.
                   </p>
                 </CardFooter>
               </Card>
@@ -331,6 +409,72 @@ export function MemberPortal() {
                 </CardFooter>
               </Card>
             </div>
+            {profile.key_status === "CLAIMED" && (
+              <Card className="key-proof-card">
+                <CardHeader>
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="section-icon">
+                      <FileKey aria-hidden="true" />
+                    </div>
+                    <Badge tone={proofPending ? "warning" : "success"} dot>
+                      {proofPending ? "Chưa xác minh" : "Đã xác minh"}
+                    </Badge>
+                  </div>
+                  <CardTitle>Xác minh sở hữu khóa</CardTitle>
+                  <CardDescription>
+                    Bắt buộc trước khi thành viên được kích hoạt
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="flex flex-col gap-4">
+                  {proofPending ? (
+                    <>
+                      <p>
+                        Chọn tệp khóa riêng đã nhận. Trình duyệt ký một chuỗi
+                        thử thách ngay trên máy của bạn; tệp khóa không được gửi
+                        lên máy chủ.
+                      </p>
+                      <Field data-disabled={busy}>
+                        <FieldLabel htmlFor="key-file">
+                          Tệp khóa riêng (.pem)
+                        </FieldLabel>
+                        <Input
+                          key={keyInput}
+                          id="key-file"
+                          type="file"
+                          accept=".pem,application/x-pem-file"
+                          disabled={busy}
+                          onChange={(e) =>
+                            setKeyFile(e.target.files?.[0] ?? null)
+                          }
+                        />
+                      </Field>
+                    </>
+                  ) : (
+                    <Alert>
+                      <BadgeCheck />
+                      <AlertTitle>Khóa hiện hành đã được xác minh</AlertTitle>
+                      <AlertDescription>
+                        {profile.key_registered_at
+                          ? `Xác minh lúc ${new Date(profile.key_registered_at).toLocaleString("vi-VN")}.`
+                          : "Thành viên được miễn bước xác minh theo dữ liệu trước đây."}
+                      </AlertDescription>
+                    </Alert>
+                  )}
+                </CardContent>
+                {proofPending && (
+                  <CardFooter>
+                    <Button
+                      className="w-full"
+                      disabled={busy || !keyFile}
+                      onClick={proveKey}
+                    >
+                      <BadgeCheck data-icon="inline-start" />
+                      {busy ? "Đang xác minh…" : "Ký và xác minh sở hữu khóa"}
+                    </Button>
+                  </CardFooter>
+                )}
+              </Card>
+            )}
             <section className="public-section">
               <Separator />
               <details>
@@ -347,7 +491,10 @@ export function MemberPortal() {
           <div className="login-grid">
             <section className="login-story">
               <h1>Hồ sơ thành viên</h1>
-              <p className="intro">Kiểm tra thông tin đăng ký, trạng thái kết nối và khóa của tổ chức.</p>
+              <p className="intro">
+                Kiểm tra thông tin đăng ký, trạng thái kết nối và khóa của tổ
+                chức.
+              </p>
               <div className="trust-list">
                 <div>
                   <ShieldCheck aria-hidden="true" />

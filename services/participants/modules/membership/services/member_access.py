@@ -1,13 +1,21 @@
+import base64
+import binascii
+import hashlib
 import secrets
 from datetime import timedelta
 
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
 from common.app_exceptions import AuthException
 from common.type_formatters import utc_now
+from core.settings import get_settings
 from services.participants.modules.membership.models.membership import Participant
 
 from ..exceptions import MembershipConflictException, MembershipKeyGenerationException, MembershipNotFoundException
 from ..repositories.member_access import MemberAccessRepository
-from ..schemas.member_access import MemberProfile
+from ..schemas.member_access import KeyChallenge, KeyProof, MemberProfile
 from ..schemas.membership import ParticipantResult
 from .member_security import decrypt_key, hash_password, token_digest, verify_password
 from .membership import transaction
@@ -101,3 +109,67 @@ def claim_key(token: str) -> bytes:
                 raise AuthException("Phiên đăng nhập không hợp lệ hoặc đã hết hạn.")
             raise MembershipConflictException("Khóa đã được nhận bởi yêu cầu khác.")
     return pem
+
+
+def request_key_challenge(token: str) -> KeyChallenge:
+    # 1. Ràng buộc thành viên với phiên và điều kiện giao khóa; nhánh admin cần opt-in rõ ràng.
+    with transaction() as session:
+        repository = MemberAccessRepository(session)
+        now = utc_now()
+        digest = token_digest(token)
+        member = repository.find_session(digest, now)
+        if member is None:
+            raise AuthException("Phiên đăng nhập không hợp lệ hoặc đã hết hạn.")
+        delivery_allowed = member.key_claimed_at is not None or (get_settings().allow_admin_key_export and member.key_envelope is None)
+        if not delivery_allowed or not member.public_key or member.key_registered_at is not None:
+            raise MembershipConflictException("Cần nhận khóa hoặc bật chế độ giao qua quản trị; chỉ đăng ký sở hữu một lần.")
+        member_session = repository.key_session(digest, now)
+        if member_session is None:
+            raise AuthException("Phiên đăng nhập không hợp lệ hoặc đã hết hạn.")
+        # 2. Nonce 256 bit, phân miền và ràng buộc khóa/phiên; yêu cầu mới thay challenge cũ.
+        fingerprint = hashlib.sha256(member.public_key.encode("ascii")).hexdigest()
+        challenge = f"napas:member-key-registration:v1:{member.id}:{member_session.id}:{fingerprint}:{secrets.token_urlsafe(32)}"
+        expires_at = min(now + timedelta(minutes=5), member_session.expires_at)
+        repository.set_challenge(digest, challenge, expires_at)
+        result = KeyChallenge(challenge=challenge, expires_at=expires_at)
+    return result
+
+
+def prove_key(token: str, data: KeyProof) -> None:
+    # 1. Chỉ xác minh bằng public key lưu trong DB; không nhận khóa hoặc thành viên đích.
+    with transaction() as session:
+        repository = MemberAccessRepository(session)
+        digest = token_digest(token)
+        now = utc_now()
+        member = repository.find_session(digest, now)
+        if member is None:
+            raise AuthException("Phiên đăng nhập không hợp lệ hoặc đã hết hạn.")
+        member_session = repository.key_session(digest, now)
+        allow_admin_export = get_settings().allow_admin_key_export
+        delivery_allowed = member.key_claimed_at is not None or (allow_admin_export and member.key_envelope is None)
+        if (
+            member_session is None
+            or member_session.key_challenge != data.challenge
+            or member_session.key_challenge_expires_at is None
+            or member_session.key_challenge_expires_at <= now
+            or not delivery_allowed
+            or member.key_registered_at is not None
+            or not member.public_key
+        ):
+            raise MembershipConflictException("Bằng chứng sở hữu khóa không hợp lệ hoặc đã hết hạn.")
+        try:
+            public_key = serialization.load_pem_public_key(member.public_key.encode("ascii"))
+            fingerprint = hashlib.sha256(member.public_key.encode("ascii")).hexdigest()
+            prefix = f"napas:member-key-registration:v1:{member.id}:{member_session.id}:{fingerprint}:"
+            if not isinstance(public_key, Ed25519PublicKey) or not data.challenge.startswith(prefix):
+                raise ValueError
+            signature = base64.b64decode(data.signature, validate=True)
+            if len(signature) != 64:
+                raise ValueError
+            public_key.verify(signature, data.challenge.encode("ascii"))
+        except (ValueError, InvalidSignature, UnsupportedAlgorithm, UnicodeError, binascii.Error):
+            raise MembershipConflictException("Bằng chứng sở hữu khóa không hợp lệ hoặc đã hết hạn.") from None
+        # 2. Ghi một lần và tiêu thụ challenge cùng transaction; kiểm tra lại quyền/khóa/hạn ngay khi UPDATE.
+        if repository.register_key(member, digest, data.challenge, utc_now(), allow_admin_export=allow_admin_export) is None:
+            raise MembershipConflictException("Bằng chứng sở hữu khóa không hợp lệ hoặc đã hết hạn.")
+        repository.set_challenge(digest, None, None)

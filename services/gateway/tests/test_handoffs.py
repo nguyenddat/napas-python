@@ -31,8 +31,6 @@ class HandoffTests(unittest.TestCase):
         for target, value in [
             ("modules.ingress.services.receipts.get_engine", engine),
             ("modules.ingress.services.handoffs.get_engine", engine),
-            ("modules.ingress.services.receipts.get_settings", Settings(_env_file=None, local_signed_ingress=True)),
-            ("modules.ingress.services.receipts.authenticate", "test-fingerprint"),
         ]:
             mocked = patch(target, return_value=value)
             mocked.start()
@@ -43,6 +41,7 @@ class HandoffTests(unittest.TestCase):
             IngressHeaders(x_participant_id="DEMO-BANK-A", x_nonce=uuid4().hex, x_timestamp=int(self.now.timestamp() * 1000)),
             self.now,
             "DEMO-MSG-001",
+            "test-fingerprint",
         )
 
     def test_concurrent_claim_fencing_expiry_and_ack_replay(self) -> None:

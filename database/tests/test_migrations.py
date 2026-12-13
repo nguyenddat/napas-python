@@ -62,10 +62,10 @@ class MigrationTests(unittest.TestCase):
 
     def test_baseline_round_trip_and_offline_sql(self) -> None:
         self.environment["NAPAS_DATABASE_URL"] = ""
-        self.assertIn("a10d00000009 (head)", self.alembic("heads"))
+        self.assertIn("a10d00000010 (head)", self.alembic("heads"))
         self.environment["NAPAS_DATABASE_URL"] = f"sqlite:///{(self.directory / 'test.db').as_posix()}"
         self.alembic("upgrade", "head")
-        self.assertIn("a10d00000009", self.alembic("current"))
+        self.assertIn("a10d00000010", self.alembic("current"))
         self.alembic("check")
         self.assertIn("alembic_version", self.alembic("upgrade", "head", "--sql"))
         self.alembic("downgrade", "base")
@@ -73,7 +73,7 @@ class MigrationTests(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT version_num FROM alembic_version").fetchall(), [])
 
     def test_revisions_across_services_and_modules_share_one_head(self) -> None:
-        previous = "a10d00000009"
+        previous = "a10d00000010"
         for index, (service, module) in enumerate([("gateway", "security"), ("switching", "transfers")], start=1):
             directory = self.database / "migrations/versions" / service / module
             directory.mkdir(parents=True, exist_ok=True)
@@ -163,6 +163,39 @@ class MigrationTests(unittest.TestCase):
                     self.environment["NAPAS_DATABASE_URL"] = value
                 self.assertIn("NAPAS_DATABASE_URL", self.alembic("upgrade", "head", expected=None))
                 self.assertFalse((self.directory / "test.db").exists())
+
+    def test_key_registration_migration_preserves_legacy_access_without_proof(self) -> None:
+        self.alembic("upgrade", "a10d00000009")
+        with closing(sqlite3.connect(self.directory / "test.db")) as connection:
+            for index, status in enumerate(["INACTIVE", "ACTIVE", "SUSPENDED", "TERMINATED"], start=1):
+                identifier = str(index) * 32
+                connection.execute(
+                    "INSERT INTO membership_applications "
+                    "(id, legal_name, registration_number, representative_name, technical_contact_name, technical_contact_email, document_refs) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (identifier, status, status, "Demo", "Demo", "demo@example.test", '["demo"]'),
+                )
+                connection.execute(
+                    "INSERT INTO participants (id, application_id, code, legal_name, registration_number, status, public_key) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (identifier, identifier, status, status, status, status, "public-key-" + status),
+                )
+            connection.commit()
+            before = connection.execute("SELECT * FROM participants ORDER BY code").fetchall()
+        self.alembic("upgrade", "head")
+        self.alembic("check")
+        with closing(sqlite3.connect(self.directory / "test.db")) as connection:
+            after = connection.execute("SELECT * FROM participants ORDER BY code").fetchall()
+            self.assertEqual([row[: len(before[0])] for row in after], before)
+            self.assertEqual(
+                connection.execute(
+                    "SELECT status, key_registration_required, key_registered_at, key_registration_public_key FROM participants ORDER BY code"
+                ).fetchall(),
+                [("ACTIVE", 0, None, None), ("INACTIVE", 1, None, None), ("SUSPENDED", 0, None, None), ("TERMINATED", 1, None, None)],
+            )
+        self.alembic("downgrade", "a10d00000009")
+        with closing(sqlite3.connect(self.directory / "test.db")) as connection:
+            self.assertEqual(connection.execute("SELECT * FROM participants ORDER BY code").fetchall(), before)
 
     def test_database_dotenv_and_environment_override(self) -> None:
         dotenv_database = self.directory / "dotenv.db"

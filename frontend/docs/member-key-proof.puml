@@ -1,0 +1,47 @@
+@startuml
+title Xác minh sở hữu khóa tại cổng thành viên · Ký trong trình duyệt
+hide footbox
+autonumber
+skinparam sequenceMessageAlign center
+actor "Thành viên" as U
+participant "Trình duyệt\n(WebCrypto)" as B
+participant "Next.js proxy\n/api/member/*" as N
+participant "Participants" as S
+database "DB trung tâm" as D
+note over U,B
+  Hiển thị khi key_status=CLAIMED và chưa có key_registered_at.
+  Tệp PEM chỉ được đọc trong trình duyệt, không gửi lên máy chủ.
+end note
+U -> B: Chọn tệp khóa riêng .pem, bấm "Ký và xác minh"
+B -> B: Tách PEM PKCS#8, importKey(Ed25519, chỉ sign)
+break Tệp sai hoặc trình duyệt không hỗ trợ Ed25519
+  B -> U: Báo lỗi, không gọi máy chủ
+end
+B -> N: POST /api/member/key-challenge\nKhông body, không query
+break Sai Origin, cross-site hoặc có dữ liệu đích
+  N --> B: 403 hoặc 422, không chuyển tiếp
+end
+N -> S: POST /v1/member/key-registration/challenge\nOrigin và napas_member_session
+S -> D: Kiểm tra phiên, đã claim, chưa đăng ký; lưu challenge 5 phút
+S --> N: 200 challenge, expires_at hoặc 401/409
+N --> B: Chuyển nguyên trạng thái, no-store
+B -> B: sign(Ed25519, byte ASCII của challenge)
+B -> N: POST /api/member/key-registration\n{challenge, signature base64}
+break Sai Origin hoặc cross-site
+  N --> B: 403
+end
+N -> S: POST /v1/member/key-registration
+S -> D: Verify bằng public key trong DB; UPDATE có điều kiện;\nghi key_registered_at, xóa challenge; COMMIT
+alt Hợp lệ
+  S --> N: 200 registered
+  N --> B: 200
+else Challenge sai/hết hạn, đã đăng ký hoặc chữ ký sai
+  S --> N: 409
+  N --> B: 409, hiển thị lỗi
+end
+B -> N: GET /api/member/me (luôn làm mới, xóa lựa chọn tệp)
+N -> S: GET /v1/member/me
+S --> N: Hồ sơ, key_registered_at
+N --> B: Hiển thị "Đã xác minh" hoặc lỗi
+note over U,S: Xác minh không tự kích hoạt; quản trị NAPAS kích hoạt ACTIVE sau đó.\nCổng không ký yêu cầu thanh toán gửi gateway.
+@enduml

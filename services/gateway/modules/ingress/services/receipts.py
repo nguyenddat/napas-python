@@ -7,7 +7,6 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from core.settings import get_settings
 from database.session import get_engine
 from database.settings import DatabaseNotConfiguredError
 from services.gateway.modules.ingress.models.receipt import IngressReceipt
@@ -15,16 +14,11 @@ from services.gateway.modules.ingress.models.receipt import IngressReceipt
 from ..exceptions import ReceiptNotFoundException, ReceiptStorageError
 from ..repositories.receipts import IngressReceiptRepository
 from ..schemas.messages import IngressHeaders, IngressReceiptResult
-from .local_auth import authenticate, failure, validate_profile
+from .local_auth import failure
 
 
-def create_receipt(payload: bytes, headers: IngressHeaders, received_at: datetime, message_id: str) -> IngressReceiptResult:
-    # 2. Profile ký local opt-in: xác thực trước transaction, không giữ khóa DB khi gọi participants.
-    fingerprint = None
-    if get_settings().local_signed_ingress:
-        fingerprint = authenticate(payload, headers, received_at)
-        validate_profile(payload, headers.x_participant_id, message_id)
-    # 3. Ghi hồ sơ; chế độ local khóa ghi và gắn nonce/bằng chứng cùng commit.
+def create_receipt(payload: bytes, headers: IngressHeaders, received_at: datetime, message_id: str, fingerprint: str | None) -> IngressReceiptResult:
+    # 5.1. Xác thực đã xong trước transaction; chế độ ký khóa ghi và gắn nonce/bằng chứng/handoff cùng commit.
     try:
         with Session(get_engine()) as session, session.begin():
             repository = IngressReceiptRepository(session)

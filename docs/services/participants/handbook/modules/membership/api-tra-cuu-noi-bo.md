@@ -1,19 +1,26 @@
-# Tra cứu trạng thái thành viên cho gateway
+# Tra cứu thành viên cho gateway
 
 **Đã triển khai, cập nhật 13/12/2026.** Service `participants`, module `membership` sở hữu dữ liệu.
 
-`GET /internal/v1/participants/{code}/status` chỉ đọc một cột trạng thái; không đọc khóa, hồ sơ hoặc lịch sử.
+`GET /internal/v1/participants/{code}` chỉ đọc trạng thái và public key hiện hành; không đọc escrow, mật khẩu, phiên hoặc lịch sử.
 Header `X-Gateway-Key` phải khớp `NAPAS_PARTICIPANTS_GATEWAY_LOOKUP_KEY` (32–512 ký tự).
 Operator sinh secret ngẫu nhiên riêng, khác admin key, đặt ngoài Git và cấp cùng giá trị cho
-`NAPAS_PARTICIPANTS_LOOKUP_KEY` phía gateway. Credential này không có quyền quản trị hoặc thay đổi trạng thái.
+`NAPAS_PARTICIPANTS_LOOKUP_KEY` phía gateway. Credential này không có quyền quản trị hoặc thay đổi trạng thái;
+gateway không còn giữ admin key participants.
 Settings từ chối cấu hình khi lookup key bằng admin key; thông báo validation không in lại secret đầu vào.
 Không chuyển tiếp endpoint nội bộ qua proxy thành viên; dùng kết nối HTTPS tin cậy ngoài loopback.
 
 Mã được trim, phân biệt hoa thường, theo `[A-Z0-9][A-Z0-9_-]{0,63}` như API quản trị.
-Pipeline: (1) xác thực credential chuyên dụng và kiểm tra mã; (2) SELECT trạng thái theo mã trong transaction đọc;
-(3) kết thúc transaction rồi trả JSON `{"status":"ACTIVE"}` và `Cache-Control: no-store`.
-Trạng thái khác là `INACTIVE`, `SUSPENDED`, `TERMINATED`; mã hợp lệ không tồn tại trả 200/`UNKNOWN`.
-Không trả UUID, tên, public/private key hoặc bản mã. Không có mutation, không thay audit hoặc trạng thái KMS.
+Pipeline: (1) xác thực credential chuyên dụng và kiểm tra mã; (2) một SELECT `status, public_key` theo mã trong transaction đọc;
+(3) kết thúc transaction rồi trả JSON và `Cache-Control: no-store`.
+
+```json
+{"status":"ACTIVE","public_key":"-----BEGIN PUBLIC KEY-----\n<BASE64>\n-----END PUBLIC KEY-----\n"}
+```
+
+`status` là `INACTIVE`, `ACTIVE`, `SUSPENDED`, `TERMINATED`; mã hợp lệ không tồn tại trả 200 với
+`{"status":"UNKNOWN","public_key":null}`. `public_key` là PEM SubjectPublicKeyInfo hoặc `null` với dữ liệu cũ.
+Public key không phải bí mật; không trả UUID, tên, private key hoặc bản mã. Không có mutation, không gọi KMS.
 
 | HTTP / code | Tình huống |
 | --- | --- |
@@ -23,14 +30,25 @@ Không trả UUID, tên, public/private key hoặc bản mã. Không có mutatio
 | 503 `MEMBERSHIP_STORAGE_UNAVAILABLE` | Thiếu DB/lỗi truy vấn hoặc kết thúc transaction, không lộ lỗi nội bộ |
 
 Lỗi có dạng `{"detail":{"code":"…","message":"…"}}`. Mọi response nội bộ có `Cache-Control: no-store`.
-Gateway không chuyển tiếp trạng thái chi tiết: mọi trạng thái khác ACTIVE được gom thành một 422;
-lỗi hạ tầng/quyền/cấu hình/hợp đồng nội bộ thành 503. Không cache, retry hay gọi KMS khi tra cứu.
-Trạng thái đọc là ảnh chụp, không khóa thành viên xuyên transaction ghi receipt ở gateway.
-Đây là kiểm tra điều kiện của mã tự khai, không xác thực ngân hàng hoặc chữ ký.
+
+## Cách gateway dùng kết quả
+
+Gateway gọi endpoint này qua [client tra cứu](../../../../../../services/gateway/modules/ingress/services/participants.py),
+không retry/redirect/proxy môi trường, deadline tổng `NAPAS_PARTICIPANTS_TIMEOUT_SECONDS` (mặc định 3 giây), body tối đa 2048 byte.
+JSON phải có đúng hai trường `status`/`public_key`; sai hợp đồng, HTTP khác 200 hoặc timeout trả 503 `PARTICIPANT_LOOKUP_UNAVAILABLE`.
+
+- **Ngân hàng gửi (chế độ ký, mặc định):** khác `ACTIVE` hoặc `UNKNOWN` trả 401; public key thiếu/không parse được Ed25519 trả 503;
+  chữ ký được kiểm bằng public key này, không nhận khóa do request tự khai.
+- **Ngân hàng nhận:** chỉ tra cứu sau khi chữ ký bên gửi hợp lệ; khác `ACTIVE` gom thành một 422 `PARTICIPANT_UNACCEPTABLE`.
+- **Chế độ legacy UNSIGNED (opt-out):** mọi mã tự khai phải `ACTIVE`, không phải xác thực ngân hàng.
+- **Readiness gateway:** tra cứu mã thăm dò `READINESS-PROBE` để kiểm tra cấu hình, credential và kết nối; kết quả `UNKNOWN` là bình thường.
+
+Trạng thái đọc là ảnh chụp tại lúc tra cứu, không khóa thành viên xuyên transaction ghi receipt ở gateway.
+Đổi trạng thái/khóa sau lookup nhưng trước commit receipt không chặn request đang xử lý; xem [luồng 1](../../../../../handbook/luong-1-xac-thuc-thanh-vien.md).
 
 Kiểm thử tại [test_membership.py](../../../../../../services/participants/tests/test_membership.py):
-đủ trạng thái/UNKNOWN, credential chuyên dụng không mở quyền quản trị, admin key không mở lookup,
-thiếu cấu hình, lỗi DB an toàn, SELECT duy nhất và không đọc cột escrow.
+đủ trạng thái/UNKNOWN và public key, credential chuyên dụng không mở quyền quản trị, admin key không mở lookup,
+thiếu cấu hình, lỗi DB an toàn, SELECT duy nhất và không đọc cột escrow/hash mật khẩu.
 Chạy `uv run --locked --directory services/participants python -m unittest discover -s tests -v`.
 
 Xem [API ingress](../../../../gateway/handbook/modules/ingress/api-nhan-message.md) và [mục lục](README.md).

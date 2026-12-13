@@ -1,0 +1,71 @@
+@startuml
+title Chứng minh sở hữu khóa Ed25519 trước kích hoạt (đã triển khai)
+hide footbox
+autonumber
+skinparam shadowing false
+skinparam maxMessageSize 260
+actor "Thành viên\n(giữ PEM đã nhận)" as C
+participant "Participants route" as R
+participant "MemberAccessService" as S
+database "DB toàn cục\nmember_sessions / participants" as D
+actor "Quản trị NAPAS" as A
+participant "MembershipService" as M
+
+== Xin challenge ==
+C -> R: POST /v1/member/key-registration/challenge\nOrigin + cookie; body rỗng, không query
+R -> R: Origin chính xác, không cross-site; request rỗng
+break Request không hợp lệ
+  R --> C: 403 ORIGIN_REJECTED / 422 UNEXPECTED_TARGET
+end
+R -> S: request_key_challenge(token)
+S -> D: BEGIN; member từ digest phiên còn hạn, chưa TERMINATED
+break Phiên không hợp lệ
+  S -> D: ROLLBACK
+  R --> C: 401 AUTHENTICATION_FAILED
+end
+alt Chưa claim (trừ chế độ admin PEM opt-in), không có public key hoặc đã đăng ký
+  S -> D: ROLLBACK
+  R --> C: 409 MEMBERSHIP_CONFLICT
+end
+S -> S: challenge = napas:member-key-registration:v1:\n<member UUID>:<session UUID>:<SHA-256 PEM public>:<nonce 256 bit>
+S -> D: UPDATE member_sessions SET key_challenge, hạn = min(5 phút, hết phiên)\n(thay challenge cũ)
+S -> D: COMMIT
+R --> C: 200 {challenge, expires_at}
+
+== Ký tại phía thành viên ==
+C -> C: Ed25519 ký đúng byte ASCII của challenge\n(PEM không rời máy thành viên; frontend dùng WebCrypto)
+
+== Nộp bằng chứng ==
+C -> R: POST /v1/member/key-registration\nOrigin + cookie; JSON {challenge, signature base64 88 ký tự}
+R -> S: prove_key(token, proof)
+S -> D: BEGIN; đọc member, phiên, challenge đang lưu
+alt Challenge khác/hết hạn, đã đăng ký, chưa đủ điều kiện giao khóa\nhoặc chữ ký không khớp public key trong DB
+  S -> D: ROLLBACK
+  R --> C: 409 MEMBERSHIP_CONFLICT (thông báo chung)
+end
+S -> D: UPDATE participants SET key_registered_at, key_registration_public_key\nWHERE public_key, phiên, challenge, hạn, chưa đăng ký, chưa TERMINATED
+alt Điều kiện đổi đồng thời (0 dòng)
+  S -> D: ROLLBACK
+  R --> C: 409; hai proof đồng thời chỉ một thành công
+end
+S -> D: Xóa challenge của phiên
+S -> D: COMMIT
+alt Commit lỗi
+  R --> C: 503 MEMBERSHIP_STORAGE_UNAVAILABLE; chưa đăng ký
+end
+R --> C: 200 {"registered": true}
+
+== Kích hoạt bởi quản trị ==
+A -> M: PATCH /v1/participants/{code}/status {ACTIVE}
+M -> D: Kiểm tra key_registration_required và\nkey_registration_public_key = public_key hiện hành
+alt Chưa chứng minh khóa hiện hành
+  M --> A: 409 "Thành viên chưa xác minh sở hữu khóa hiện tại."
+end
+M -> D: UPDATE có điều kiện (lặp lại điều kiện proof) + status event; COMMIT
+M --> A: 200 ACTIVE
+
+note over C, M
+Proof không tự kích hoạt thành viên và không chứng minh kết nối/HSM.
+Dữ liệu ACTIVE/SUSPENDED trước revision .10 được miễn proof (key_registration_required = false).
+end note
+@enduml

@@ -4,7 +4,8 @@ Alembic và cấu hình kết nối database dùng chung nằm tại đây, đ�
 Baseline `a10d00000001` giữ nguyên; `.02` tạo bảng `ingress_receipts`, `.03` thêm ba bảng hồ sơ/thành viên,
 `.04` thêm public key; `.05` thêm phiên đăng nhập, hash mật khẩu và bản mã chờ giao;
 `.06` thêm switching/clearing/ledger local, `.07` thêm operator, `.08` thêm bằng chứng/nonce ký ingress local,
-head `.09` thêm outbox receipt ký và backfill chỉ hồ sơ có authorization local.
+`.09` thêm outbox receipt ký và backfill chỉ hồ sơ có authorization local;
+head `.10` (participants/membership) thêm bằng chứng sở hữu khóa và challenge phiên thành viên.
 Giữ dữ liệu cũ, không backfill receipt thành đã xác thực. Chưa chọn DBMS production.
 Cấu hình/engine DB là package workspace `napas-database`, khai báo tại `pyproject.toml` gốc.
 Base model/audit/repository của gateway nằm tại `services/gateway/common/`.

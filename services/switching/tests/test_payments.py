@@ -92,11 +92,14 @@ class PaymentTests(unittest.TestCase):
 
     def test_default_unsigned_receipt_cannot_create_intent_or_call_bank(self) -> None:
         receipt = ProcessReceipt(receipt_id=uuid4(), local_demo_authorized=True)
-        response = httpx.Response(200, json={"receipt_id": str(receipt.receipt_id), "local_security_profile": None},
-                                  request=httpx.Request("GET", "http://gateway.test"))
-        with patch("modules.payments.services.clients.get_settings", return_value=Settings(_env_file=None)), patch(
-            "modules.payments.services.clients.request", return_value=response
-        ), patch("modules.payments.services.clients.execute_bank") as bank:
+        response = httpx.Response(
+            200, json={"receipt_id": str(receipt.receipt_id), "local_security_profile": None}, request=httpx.Request("GET", "http://gateway.test")
+        )
+        with (
+            patch("modules.payments.services.clients.get_settings", return_value=Settings(_env_file=None)),
+            patch("modules.payments.services.clients.request", return_value=response),
+            patch("modules.payments.services.clients.execute_bank") as bank,
+        ):
             with self.assertRaises(HTTPException) as caught:
                 payments.process(receipt)
             self.assertEqual(caught.exception.detail["code"], "INGRESS_NOT_AUTHENTICATED")
@@ -105,9 +108,13 @@ class PaymentTests(unittest.TestCase):
 
     def test_concurrent_payment_only_keeps_one_intent_and_bank_call(self) -> None:
         receipt = ProcessReceipt(receipt_id=uuid4(), local_demo_authorized=True)
-        with patch("modules.payments.services.clients.load_instruction", return_value=(self.instruction, "same")), patch(
-            "modules.payments.services.clients.execute_bank", return_value={"status": "ACCEPTED", "reference": "proof", "reason": "POSTED_LOCAL"}
-        ) as bank, ThreadPoolExecutor(max_workers=5) as pool:
+        with (
+            patch("modules.payments.services.clients.load_instruction", return_value=(self.instruction, "same")),
+            patch(
+                "modules.payments.services.clients.execute_bank", return_value={"status": "ACCEPTED", "reference": "proof", "reason": "POSTED_LOCAL"}
+            ) as bank,
+            ThreadPoolExecutor(max_workers=5) as pool,
+        ):
             results = list(pool.map(lambda _: payments.process(receipt), range(5)))
         self.assertEqual(len({result.id for result in results}), 1)
         self.assertEqual(len(payments.list_payments(10, 0)), 1)

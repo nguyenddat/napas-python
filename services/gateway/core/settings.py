@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import AnyHttpUrl, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 base_directory = Path(__file__).resolve().parents[1]
@@ -14,6 +14,7 @@ class Settings(BaseSettings):
         env_file=base_directory / ".env",
         env_file_encoding="utf-8",
         extra="ignore",
+        hide_input_in_errors=True,
     )
 
     app_name: str = Field(default="napas-gateway", min_length=1)
@@ -25,9 +26,20 @@ class Settings(BaseSettings):
     ingress_max_body_bytes: int = Field(default=1_048_576, ge=1)
     internal_key: SecretStr | None = Field(default=None, min_length=32, max_length=512)
     local_signed_ingress: bool = True
-    participants_url: str = "http://127.0.0.1:8001"
-    participants_key: SecretStr | None = Field(default=None, min_length=32, max_length=512)
+    participants_url: AnyHttpUrl | None = None
+    participants_lookup_key: SecretStr | None = Field(default=None, min_length=32, max_length=512)
+    participants_timeout_seconds: float = Field(default=3, gt=0, le=10)
     switching_url: str = "http://127.0.0.1:8002"
+
+    @field_validator("participants_url")
+    @classmethod
+    def validate_participants_url(cls, value: AnyHttpUrl | None) -> AnyHttpUrl | None:
+        if value is not None:
+            if value.username or value.password or value.query or value.fragment or value.path not in {None, "/"}:
+                raise ValueError("Invalid participants endpoint")
+            if value.scheme != "https" and value.host not in {"127.0.0.1", "localhost", "[::1]"}:
+                raise ValueError("Participants endpoint requires HTTPS outside loopback")
+        return value
 
 
 @lru_cache(maxsize=1)

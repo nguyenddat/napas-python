@@ -40,8 +40,9 @@ class ParticipantRepository(BaseRepository[Participant]):
     def get_by_code(self, code: str) -> Participant | None:
         return self.session.scalar(select(self.model).where(self.model.code == code))
 
-    def get_status_by_code(self, code: str) -> str | None:
-        return self.session.scalar(select(self.model.status).where(self.model.code == code))
+    def get_lookup_by_code(self, code: str) -> tuple[str, str | None] | None:
+        row = self.session.execute(select(self.model.status, self.model.public_key).where(self.model.code == code)).first()
+        return None if row is None else (row.status, row.public_key)
 
     def change_status(self, identifier: UUID, previous_status: str, status: str, actor: str) -> bool:
         proof = or_(

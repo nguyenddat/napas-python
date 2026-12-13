@@ -33,7 +33,8 @@ Hai endpoint không trả cấu hình kết nối, secret hoặc thông tin giao
 ```
 
 **Cập nhật 13/12/2026:** readiness kiểm tra đọc bảng `ingress_receipts`;
-khi bật profile ký local còn kiểm tra bảng proof/nonce và HTTP participants có key hợp lệ.
+khi bật profile ký local còn kiểm tra bảng proof/nonce/handoff và key nội bộ; mọi chế độ đều tra cứu participants
+bằng mã thăm dò `READINESS-PROBE` qua lookup key chỉ đọc (kết quả `UNKNOWN` là bình thường).
 Lỗi DB, thiếu key hoặc upstream unavailable trả HTTP 503 `{"ready":false}`, không lộ exception/URL/key.
 Kết quả không xác nhận khả năng tiếp nhận hoặc thực hiện một lệnh chuyển tiền.
 

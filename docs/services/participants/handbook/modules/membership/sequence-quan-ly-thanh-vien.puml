@@ -69,8 +69,12 @@ end
 == Từ chối / đổi trạng thái là mutation khác ==
 A -> P: POST .../{id}/reject hoặc PATCH /v1/participants/{code}/status
 P -> S: Quyền quản trị; quyết định + lý do
-S -> D: BEGIN; kiểm tra trạng thái; UPDATE có điều kiện
-alt Điều kiện sai / thua cạnh tranh / storage lỗi
+S -> D: BEGIN; kiểm tra trạng thái và bảng chuyển trạng thái
+opt Chuyển sang ACTIVE
+  S -> S: key_registration_required = false\nhoặc key_registration_public_key = public_key hiện hành
+end
+S -> D: UPDATE có điều kiện (lặp lại điều kiện proof khi ACTIVE)
+alt Điều kiện sai / chưa chứng minh khóa / thua cạnh tranh / storage lỗi
   S -> D: ROLLBACK
   P <-- S: Lỗi an toàn
   P --> A: 404 / 409 / 503
@@ -79,5 +83,5 @@ else Hợp lệ
   P <-- S: Kết quả đã commit
   P --> A: 200
 end
-note over P,D: ACTIVE cần quản trị xác nhận điều kiện thủ công.\nKhông phải kiểm tra HSM hoặc chứng nhận kết nối ngân hàng thật.
+note over P,D: ACTIVE cần bằng chứng sở hữu khóa (xem sequence-dang-ky-khoa) và quản trị xác nhận điều kiện khác thủ công.\nKhông phải kiểm tra HSM hoặc chứng nhận kết nối ngân hàng thật.
 @enduml

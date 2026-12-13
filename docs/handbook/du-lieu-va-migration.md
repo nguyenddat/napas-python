@@ -7,7 +7,9 @@ Revision `a10d00000005` nối `.04`, thêm bản mã chờ giao, hash mật kh�
 `.06` thêm [payment/bù trừ/sổ giả](../services/switching/handbook/modules/payments/du-lieu.md),
 `.07` thêm [phiên operator](../services/switching/handbook/modules/operator/api-phien.md), `.08` thêm
 [bằng chứng/nonce ingress ký local](../services/gateway/handbook/modules/ingress/profile-local-ed25519.md); một chuỗi toàn cục.
-Head `.09` thêm [outbox ký local](../services/gateway/handbook/modules/ingress/api-ban-giao-tu-dong.md), không backfill receipt legacy.
+`.09` thêm [outbox ký local](../services/gateway/handbook/modules/ingress/api-ban-giao-tu-dong.md), không backfill receipt legacy.
+Head `.10` thêm [bằng chứng sở hữu khóa](../services/participants/handbook/modules/membership/du-lieu.md#chứng-minh-sở-hữu-khóa-và-dữ-liệu-cũ) cho participants/member_sessions;
+revision này từng mang số `.06` trên nhánh membership và được đánh số lại khi hợp nhất để giữ một head.
 Giữ public key và dữ liệu cũ, không backfill hoặc khôi phục khóa.
 Xem [dữ liệu thành viên](../services/participants/handbook/modules/membership/du-lieu.md).
 **Ngày cập nhật:** 12/12/2026.

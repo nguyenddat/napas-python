@@ -3,7 +3,8 @@
 ## Xác thực mặc định và tương thích demo legacy
 
 `NAPAS_LOCAL_SIGNED_INGRESS=true` mặc định: để nhận message cần member ACTIVE/public key hiện hành,
-signer Ed25519 đúng phía ngân hàng, `NAPAS_PARTICIPANTS_URL`/`NAPAS_PARTICIPANTS_KEY` phía gateway.
+signer Ed25519 đúng phía ngân hàng, `NAPAS_PARTICIPANTS_URL`/`NAPAS_PARTICIPANTS_LOOKUP_KEY` phía gateway.
+Gateway không giữ admin key participants; lookup key là credential chỉ đọc riêng.
 Đặt `NAPAS_INTERNAL_KEY` để readiness và API receipt có cấu hình đầy đủ; không ghi key thật vào source.
 401 là thiếu/sai identity/signature/freshness, 503 là thiếu cấu hình hoặc dependency chưa dùng được;
 readiness trả 503 khi thiếu bảng/key/participants. Health vẫn chỉ liveness.
@@ -93,10 +94,11 @@ Tệp được đọc bằng UTF-8; các khóa trong `.env` không thuộc `Sett
 | `NAPAS_PARTICIPANTS_LOOKUP_KEY` | Secret riêng 32–512 ký tự, khớp `NAPAS_PARTICIPANTS_GATEWAY_LOOKUP_KEY` phía participants | Không có |
 | `NAPAS_PARTICIPANTS_TIMEOUT_SECONDS` | Deadline tổng mọi mã trong request, lớn hơn 0 và tối đa 10 giây | `3` |
 
-Trước khi gọi ingress, chạy participants và cấp mã hai ngân hàng ACTIVE bằng API quản trị hiện có.
+Trước khi gọi ingress, chạy participants; hai ngân hàng phải nhận khóa, chứng minh sở hữu khóa và được kích hoạt ACTIVE.
 Secret lookup phải sinh ngẫu nhiên, khác admin key, đặt ngoài Git; gateway không nhận quyền quản trị hoặc credential OpenBao.
-Không expose route `/internal/v1/participants/{code}/status` qua proxy thành viên. Ngoài loopback dùng HTTPS với CA được tin cậy.
-Thiếu URL/secret hoặc participants lỗi làm ingress trả 503 và không lưu receipt; health/readiness không chứng minh lookup sẵn sàng.
+Không expose route `/internal/v1/participants/{code}` qua proxy thành viên. Ngoài loopback dùng HTTPS với CA được tin cậy.
+Thiếu URL/secret trả 503 `PARTICIPANT_LOOKUP_NOT_CONFIGURED`, participants lỗi trả 503 `PARTICIPANT_LOOKUP_UNAVAILABLE`, không lưu receipt.
+Readiness tra cứu mã thăm dò `READINESS-PROBE` để kiểm tra cấu hình/credential/kết nối; health chỉ là liveness.
 Xem [hợp đồng và các lỗi](modules/ingress/api-nhan-message.md).
 
 Thứ tự ưu tiên cho các nguồn đang dùng: tham số khởi tạo `Settings(...)` → biến môi trường hệ thống → `.env` → mặc định.

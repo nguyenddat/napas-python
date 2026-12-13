@@ -1,6 +1,6 @@
 # Dữ liệu hồ sơ và thành viên
 
-**Đã triển khai**, cập nhật 12/12/2026. Module `membership` của service `participants` sở hữu cả ba bảng dưới đây.
+**Đã triển khai**, cập nhật 13/12/2026. Module `membership` của service `participants` sở hữu cả ba bảng dưới đây.
 Không có trường tiền hoặc số dư khách hàng.
 
 ## Thực thể
@@ -8,7 +8,7 @@ Không có trường tiền hoặc số dư khách hàng.
 | Bảng | Trường nghiệp vụ | Ràng buộc chính |
 | --- | --- | --- |
 | `membership_applications` | Tên tổ chức, số đăng ký, đại diện, đầu mối kỹ thuật/email, JSON `document_refs`, trạng thái, lý do/ngày/người duyệt | Status `PENDING/APPROVED/REJECTED` |
-| `participants` | `application_id`, `code`, tên tổ chức, số đăng ký, trạng thái, `public_key` Text nullable | FK hồ sơ; unique application_id, code và registration_number; check trạng thái |
+| `participants` | `application_id`, `code`, tên tổ chức, số đăng ký, trạng thái, `public_key` Text nullable, bằng chứng sở hữu khóa | FK hồ sơ; unique application_id, code và registration_number; check trạng thái |
 | `participant_status_events` | `participant_id`, trạng thái trước/sau, lý do | FK thành viên; index participant_id |
 
 Các bảng dùng base UUID/audit tại `services/participants/common/base_model.py`: UUID `id`, `created_at`, `updated_at`, `created_by`, `updated_by`.
@@ -35,12 +35,40 @@ Các phiên chỉ lưu SHA-256 token digest, UUID thành viên, hạn dùng và 
 Thành viên cũ giữ public key/trạng thái, hash/bản mã null, số lần sai mặc định 0. Không khôi phục khóa cũ đã loại bỏ.
 Downgrade `.05` mất mọi phiên/hash/bản mã chờ giao. Xem [transaction và bảo mật portal](api-cong-thanh-vien.md).
 
+## Chứng minh sở hữu khóa và dữ liệu cũ
+
+Revision [a10d00000010](../../../../../../database/migrations/versions/participants/membership/a10d00000010_key_registration.py) nối head `.09`, giữ một head chung.
+Bản đầu được viết với số `.06` trên nhánh membership; khi ghép với nhánh payment bị trùng số `.06`, đã đổi thành `.10` (13/12/2026).
+DB local từng áp dụng `.06` của nhánh membership cũ không nâng cấp được bằng chuỗi hiện tại: tạo DB dữ liệu giả mới. Không thêm bảng: participants thêm `key_registered_at` nullable,
+`key_registration_public_key` Text nullable và `key_registration_required` boolean mặc định true.
+`member_sessions` thêm `key_challenge` String(512) và `key_challenge_expires_at` nullable.
+Challenge gắn với phiên nên logout/login mới/reset password tự thu hồi; không lưu chữ ký hoặc private material.
+Bản public key đã kiểm chứng giúp gate từ chối nếu public key bị đổi sau proof; chưa có quy trình xoay khóa/đăng ký lại.
+
+**Quyết định tương thích:** migration chỉ đặt `key_registration_required=false` cho các hàng đang ACTIVE hoặc SUSPENDED tại thời điểm upgrade.
+Theo bảng chuyển trạng thái hiện có, SUSPENDED là thành viên đã từng ACTIVE. Ngoại lệ này giữ khả năng tiếp tục hoạt động/mở lại;
+không đổi status/public key/audit, không tạo timestamp hoặc bản public key chứng minh giả. Không có route cấp ngoại lệ.
+Hàng INACTIVE hiện có và mọi phê duyệt mới có required=true. Hàng TERMINATED giữ nguyên và không thể mở lại.
+Operator cần kiểm kê các hàng miễn bằng `WHERE key_registration_required=false`; miễn không đồng nghĩa đã chứng minh.
+Không suy diễn tồn tại proof từ lịch sử ACTIVE, ngày claim hoặc public key. Chưa kiểm kê DB thật trong thay đổi này.
+
+Thành viên INACTIVE cũ hoặc mới nhận qua nhánh admin PEM có thể chứng minh bằng phiên/challenge/chữ ký riêng dù không có claim marker,
+chỉ khi hiện bật `ALLOW_ADMIN_KEY_EXPORT=true` và không có escrow chờ giao. Không đánh dấu claim giả, không thêm cột hoặc miễn gate.
+Hàng cũ còn private key/public key hợp lệ được áp dụng cùng chính sách opt-in; không suy diễn họ đã chứng minh chỉ vì không còn escrow.
+Nếu thiếu public/private key thì cần quyết định phục hồi/đổi khóa riêng có kiểm soát; không tự sinh lại hoặc đánh dấu proven.
+Không áp dụng migration trên live DB/OpenBao trong quá trình phát triển. Trước triển khai: backup, dừng bên ghi,
+kiểm kê ACTIVE/SUSPENDED được miễn và INACTIVE thiếu khóa hoặc cần bàn giao ngoài escrow, rồi chốt phương án với chủ hệ thống.
+Downgrade `.10` mất proof/challenge/ngoại lệ; nếu upgrade lại, các ACTIVE/SUSPENDED khi đó sẽ trở thành miễn.
+Vì vậy không dùng downgrade/upgrade như cách reset đăng ký; cần kế hoạch phục hồi giữ bằng chứng và ngừng ghi khi thay phiên bản.
+Kiểm thử dùng DB tạm đối chiếu toàn bộ cột cũ trước/sau, mọi trạng thái, một head, offline SQL, alembic check và downgrade.
+
 ## Transaction và audit
 
 Phê duyệt cập nhật hồ sơ, tạo thành viên, gắn public key và sự kiện `INACTIVE` trong cùng transaction.
 Chỉ sinh khóa sau khi flush thành viên để kiểm tra unique; lỗi crypto, unique hoặc commit làm rollback toàn bộ.
 Không để hồ sơ `APPROVED` mà thiếu thành viên hoặc thành viên mới thiếu public key sau phê duyệt thành công.
-Thay đổi trạng thái và ghi lịch sử cũng nguyên tử. Repository update có điều kiện chống ghi đè khi trạng thái đã thay đổi.
+Thay đổi trạng thái và ghi lịch sử cũng nguyên tử. Repository update có điều kiện chống ghi đè khi trạng thái đã thay đổi;
+chuyển sang ACTIVE lặp lại điều kiện bằng chứng sở hữu khóa trong cùng UPDATE.
 Lịch sử là append-only ở API; không có route xóa hoặc sửa sự kiện, chưa có cơ chế chống sửa trực tiếp từ DB.
 
 Chưa có idempotency key, phân quyền theo người, mã hóa trường hoặc retention. Dùng dữ liệu giả khi phát triển.

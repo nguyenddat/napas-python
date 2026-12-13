@@ -1,7 +1,7 @@
 # Cổng thành viên và bàn giao khóa
 
 **Đã triển khai, cập nhật 13/12/2026.** Frontend Next.js App Router đặt tại `frontend/`, ngang cấp `services/` và `src_demo/`.
-Frontend chỉ chuyển tiếp bốn endpoint thành viên qua `/api/member/*`; không nhận hoặc sử dụng `X-Admin-Key`.
+Frontend chỉ chuyển tiếp các endpoint thành viên trong allowlist qua `/api/member/*`; không nhận hoặc sử dụng `X-Admin-Key`.
 
 ## Biểu đồ tuần tự — phiên thành viên và nhận khóa
 
@@ -12,6 +12,10 @@ Frontend chỉ chuyển tiếp bốn endpoint thành viên qua `/api/member/*`; 
 [Nguồn nhận khóa một lần](sequence-ban-giao-khoa.puml) · [SVG nhận khóa](sequence-ban-giao-khoa.svg).
 
 ![Giải mã và commit bàn giao khóa trước HTTP response](sequence-ban-giao-khoa.svg)
+
+[Nguồn chứng minh sở hữu khóa](sequence-dang-ky-khoa.puml) · [SVG chứng minh khóa](sequence-dang-ky-khoa.svg).
+
+![Challenge, ký phía thành viên, ghi bằng chứng và điều kiện kích hoạt](sequence-dang-ky-khoa.svg)
 
 Cookie thành viên chỉ bảo vệ portal/nhận khóa, không xác thực message gửi tới gateway.
 Biểu đồ frontend riêng về proxy/Blob/UI được liên kết tại [frontend README](../../../../../../frontend/README.md), không sao chép vào backend.
@@ -49,7 +53,7 @@ mới cho nhánh cũ trả PEM một lần cho admin, không giữ escrow portal
 Cấu hình OpenBao thiếu một phần hoặc lỗi TLS/token/service trả 503, tuyệt đối không fallback AES/plaintext.
 Không bật escrow sau đó để mong lấy lại khóa đã loại bỏ.
 Thành viên cũ có `UNAVAILABLE`; không backfill, không tự sinh lại hoặc đổi public key.
-Không mô tả kích hoạt, HSM hoặc gateway authentication là đã tích hợp.
+Kích hoạt yêu cầu bằng chứng sở hữu khóa ở mục dưới; chưa tích hợp HSM. Xác thực ngân hàng tại gateway dùng chữ ký request riêng, không dùng phiên portal.
 
 ## Cấp tài khoản bởi quản trị
 
@@ -83,6 +87,8 @@ print("HTTP", response.status_code)
 | `GET /v1/member/me` | Cookie phiên | Hồ sơ, public key, `approval_status=APPROVED`, `key_status` |
 | `POST /v1/member/logout` | Origin và cookie | Thu hồi phiên, xóa cookie |
 | `POST /v1/member/private-key` | Origin và cookie; không nhận định danh tổ chức đích | Tệp PEM attachment hoặc 409 |
+| `POST /v1/member/key-registration/challenge` | Origin và cookie; body rỗng, không query | 200, `challenge`, `expires_at` |
+| `POST /v1/member/key-registration` | Origin và cookie; JSON `challenge`, `signature` | 200, `{"registered":true}` |
 | `PUT /v1/member/credentials/{code}` | Khóa quản trị | 200, đã lưu hash và thu hồi phiên |
 
 Cookie có Path `/api/member` để dùng qua frontend; client HTTP kiểm tra backend trực tiếp phải gửi Cookie header rõ ràng.
@@ -141,6 +147,8 @@ Content-Type: application/json
   "created_at":"2026-12-13T00:00:00Z",
   "updated_at":"2026-12-13T00:00:00Z",
   "public_key":"<PUBLIC_KEY_PEM_OR_NULL>",
+  "key_registered_at":null,
+  "key_registration_required":true,
   "approval_status":"APPROVED",
   "key_status":"AVAILABLE"
 }
@@ -225,7 +233,7 @@ Không expose endpoint qua proxy thành viên. Cấp tài khoản không tạo p
 
 ### Lỗi và CSRF
 
-Mutation dùng phiên (`login`, `logout`, `private-key`) yêu cầu header `Origin` bằng chính xác
+Mutation dùng phiên (`login`, `logout`, `private-key`, `key-registration/challenge`, `key-registration`) yêu cầu header `Origin` bằng chính xác
 `NAPAS_PARTICIPANTS_MEMBER_ORIGIN`, gồm scheme, host và port; thiếu Origin, `null`, khác port hoặc dấu `/` cuối đều bị từ chối.
 `Sec-Fetch-Site: cross-site` cũng bị từ chối dù Origin đúng. Không có CSRF token riêng: exact Origin cộng cookie SameSite Strict là cơ chế đang dùng.
 GET me không yêu cầu Origin và không thay đổi trạng thái nghiệp vụ.
@@ -246,9 +254,9 @@ Content-Type: application/json
 | 401 | `ADMIN_AUTHENTICATION_FAILED` | Credentials thiếu/sai admin key |
 | 403 | `ORIGIN_REJECTED` | Origin thiếu/sai hoặc Fetch-Site cross-site trên mutation thành viên |
 | 404 | `MEMBERSHIP_NOT_FOUND` | Credentials cho code hợp lệ nhưng không có participant |
-| 409 | `MEMBERSHIP_CONFLICT` | Claim lặp, không có bản mã chờ giao hoặc thua cạnh tranh claim |
+| 409 | `MEMBERSHIP_CONFLICT` | Claim lặp, không có bản mã chờ giao, thua cạnh tranh claim; challenge/proof khi chưa claim, đã đăng ký, sai/hết hạn hoặc thua cạnh tranh |
 | 422 | `VALIDATION_FAILED` | JSON/schema/code/password/cookie/header không hợp lệ; không echo dữ liệu đầu vào |
-| 422 | `UNEXPECTED_TARGET` | Claim có query/body/Transfer-Encoding |
+| 422 | `UNEXPECTED_TARGET` | Claim hoặc xin challenge có query/body/Transfer-Encoding |
 | 503 | `MEMBERSHIP_KEY_GENERATION_FAILED` | Crypto/cấu hình giải mã lỗi; bản mã chưa bị xóa |
 | 503 | `MEMBERSHIP_STORAGE_UNAVAILABLE` | DB/commit lỗi; rollback, không trả PEM |
 | 503 | `ADMIN_ACCESS_NOT_CONFIGURED` | Credentials khi chưa cấu hình admin key |
@@ -275,9 +283,52 @@ UI nêu điều này trước tải và yêu cầu đánh dấu xác nhận; l�
 Trạng thái `CLAIMED` nghĩa đã commit việc bàn giao, không khẳng định response đã đến client hoặc người dùng đã lưu tệp thành công.
 Bản sao lưu DB cũ có thể còn bản mã: phải quản lý backup/secret riêng, không coi xóa bản ghi hiện hành là xóa mọi backup vật lý.
 
+## Chứng minh sở hữu khóa Ed25519
+
+**Đã triển khai, cập nhật 13/12/2026.** Khôi phục từ nhánh membership đã rà soát và nối migration `.10` sau head `.09`.
+Thành viên chứng minh đang giữ private key tương ứng public key hiện hành trước khi quản trị được kích hoạt `ACTIVE`.
+Không tải PEM lên server, không có API ký tập trung, không import khóa ký vào OpenBao Transit.
+Bước chứng minh chỉ dùng public key trong DB, không gọi KMS hoặc giải mã escrow. Claim không có nghĩa đã chứng minh sở hữu.
+
+1. `POST /v1/member/key-registration/challenge` với Origin/cookie, body rỗng và không query.
+   Phiên còn hạn, thành viên chưa TERMINATED, chưa đăng ký và có public key. Luồng escrow phải đã claim;
+   nhánh không có escrow chờ giao được phép không có claim marker chỉ khi `ALLOW_ADMIN_KEY_EXPORT=true` đang bật.
+   Không nhận code, UUID hoặc public key từ caller.
+2. Server trả `{"challenge":"<ASCII_TEXT>","expires_at":"<UTC_TIMESTAMP>"}`. Challenge có phân miền
+   `napas:member-key-registration:v1`, UUID thành viên/phiên, SHA-256 PEM public key và nonce ngẫu nhiên 256 bit.
+   Hạn tối đa năm phút hoặc hết phiên, tùy mốc nào đến trước; xin mới thay challenge cũ, không gia hạn phiên.
+3. Thành viên ký **đúng byte ASCII của toàn bộ chuỗi challenge**, không thêm newline, không ký JSON, không hash trước.
+   Chữ ký Ed25519 64 byte, base64 chuẩn có padding thành chuỗi 88 ký tự.
+4. `POST /v1/member/key-registration` với JSON chỉ có `challenge` và `signature`. Server kiểm tra challenge đang lưu
+   của đúng phiên/thành viên/khóa, hạn dùng và chữ ký với public key Ed25519 đã lưu.
+5. Conditional UPDATE kiểm tra lại phiên, trạng thái, khóa hiện tại, điều kiện giao khóa, hạn challenge và marker chưa đăng ký;
+   cùng transaction ghi `key_registered_at`, bản public key đã kiểm chứng, audit `member:<UUID>` và xóa challenge.
+   Chỉ trả `{"registered":true}` sau commit; hai proof đồng thời chỉ một yêu cầu thành công.
+
+Frontend portal có thẻ "Xác minh sở hữu khóa" sau khi `key_status=CLAIMED`: người dùng chọn tệp PEM,
+trình duyệt import PKCS#8 và ký bằng WebCrypto Ed25519 ngay trên máy, rồi gửi qua proxy action `key-challenge`/`key-registration`.
+Có thể ký cục bộ bằng Python cho backend ngân hàng (chỉ đọc PEM đã nhận trên máy thành viên):
+
+```python
+import base64
+from pathlib import Path
+from cryptography.hazmat.primitives.serialization import load_pem_private_key
+
+challenge = "<CHALLENGE_FROM_SERVER>"
+private_key = load_pem_private_key(Path("napas-private-key.pem").read_bytes(), password=None)
+signature = base64.b64encode(private_key.sign(challenge.encode("ascii"))).decode("ascii")
+proof = {"challenge": challenge, "signature": signature}
+```
+
+Kích hoạt `ACTIVE` bị từ chối 409 khi `key_registration_required=true` mà chưa có bằng chứng cho đúng public key hiện hành;
+UPDATE trạng thái lặp lại điều kiện này để chặn thay đổi đồng thời. Dữ liệu `ACTIVE`/`SUSPENDED` trước revision `.10`
+được đánh dấu miễn proof để giữ quyền hoạt động cũ; xem [dữ liệu](du-lieu.md#chứng-minh-sở-hữu-khóa-và-dữ-liệu-cũ).
+Proof không tự kích hoạt, không chứng minh kết nối hoặc HSM, không thay chữ ký request tại gateway.
+
 ## Migration và kiểm chứng
 
 Revision `.05` nối `.04`, thêm năm cột nullable/mặc định trên participants và bảng `member_sessions`.
+Revision `.10` nối `.09`, thêm ba cột bằng chứng khóa trên participants và hai cột challenge trên `member_sessions`.
 Giữ nguyên dữ liệu, public key và trạng thái cũ; không cấp mật khẩu mặc định.
 Downgrade xóa phiên/hash/bản mã chờ giao, gây mất khả năng nhận các khóa đang chờ; không downgrade trên dữ liệu cần giữ.
 Không chạy migration vào DB thật trong quá trình kiểm tra; unittest và fixture tự tạo DB tạm.
@@ -307,7 +358,8 @@ uv run --locked python -m compileall -q database services/participants
 ```
 
 Unittest dùng SQLite tạm đã áp dụng migration, bao phủ credentials sai, quyền quản trị/thành viên chéo,
-CSRF, expiry/logout/reprovision/termination, cạnh tranh claim, crypto/storage rollback và bảo toàn public key cũ.
+CSRF, expiry/logout/reprovision/termination, cạnh tranh claim, crypto/storage rollback, bảo toàn public key cũ
+và chứng minh khóa ([test_key_registration.py](../../../../../../services/participants/tests/test_key_registration.py)).
 Đã kiểm tra OpenBao local bằng dữ liệu giả; xem [bằng chứng KMS](../../../../../reports/kms-local-2026-12-13.md).
 Chưa chứng minh trên DBMS production, HSM phần cứng hoặc tải lớn; không có tự dọn phiên hết hạn theo lịch.
 

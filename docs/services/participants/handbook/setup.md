@@ -1,11 +1,11 @@
 # Setup và kiểm tra service participants
 
-**Đã triển khai**, cập nhật 12/12/2026. Chạy các lệnh từ gốc `napas-python`.
+**Đã triển khai**, cập nhật 13/12/2026. Chạy các lệnh từ gốc `napas-python`.
 
 ## Cấu hình
 
 Gateway dùng `NAPAS_PARTICIPANTS_GATEWAY_LOOKUP_KEY` (32–512 ký tự) riêng cho
-[tra cứu trạng thái nội bộ](modules/membership/api-tra-cuu-noi-bo.md), không dùng khóa admin.
+[tra cứu trạng thái/public key nội bộ](modules/membership/api-tra-cuu-noi-bo.md), không dùng khóa admin.
 Sinh secret ngẫu nhiên ngoài Git, cấp cùng giá trị cho `NAPAS_PARTICIPANTS_LOOKUP_KEY` phía gateway;
 không đưa vào frontend hoặc proxy thành viên, HTTPS ngoài loopback. Thiếu cấu hình thì lookup trả 503.
 Nếu lookup key bằng admin key, khởi tạo Settings thất bại; phải cấp hai secret khác nhau trước khi chạy.
@@ -76,6 +76,8 @@ Kết quả thành viên có `status=INACTIVE`. Chỉ dùng hồ sơ giả; tham
 `$participant.private_key` là null khi bật OpenBao hoặc AES; thành viên tự nhận qua portal. Nhánh admin PEM chỉ có khi opt-in riêng và không có escrow: không in `$participant`
 hoặc ghi response body vào log. Dùng HTTPS khi vượt khỏi localhost. GET danh sách/chi tiết chỉ trả public key;
 private key chỉ giữ bản mã chờ nhận khi bật escrow; không lấy lại được nếu mất response sau commit. Không tự sinh lại khóa thành viên cũ.
+Trước khi kích hoạt, cấp mật khẩu thành viên, để thành viên nhận khóa và
+[chứng minh sở hữu khóa](modules/membership/api-cong-thanh-vien.md#chứng-minh-sở-hữu-khóa-ed25519); kích hoạt sớm trả 409.
 Thao tác kích hoạt/tạm khóa và các lỗi được mô tả trong [luồng API](modules/membership/api-quan-ly-thanh-vien.md).
 
 ## Kiểm tra

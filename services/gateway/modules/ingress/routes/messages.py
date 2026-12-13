@@ -9,9 +9,11 @@ from core.settings import get_settings
 from services.gateway.common.app_exceptions import AppException
 from services.gateway.common.type_formatters import utc_now
 
+from ..exceptions import ParticipantUnacceptableError
 from ..schemas.messages import IngressHeaders, IngressReceiptResult
-from ..services.receipts import create_receipt, get_receipt
-from ..services.validation import validate_message
+from ..services.messages import accept_message
+from ..services.receipts import get_receipt
+from ..services.validation import participant_code
 
 router = APIRouter(prefix="/v1/gateway", tags=["ingress"])
 
@@ -45,7 +47,10 @@ async def receive_message(request: Request, headers: Annotated[IngressHeaders, H
     # 0. Ghi nhận thời điểm gateway bắt đầu xử lý request đã qua kiểm tra header.
     received_at = utc_now()
 
-    # 1. Kiểm tra định dạng: header qua IngressHeaders, body qua XML/XSD.
+    # 1. Kiểm tra định dạng: header qua IngressHeaders, đúng một danh tính ngân hàng gửi, content type và giới hạn body.
+    if len(request.headers.getlist("x-participant-id")) != 1:
+        error = ParticipantUnacceptableError()
+        raise HTTPException(status_code=error.status_code, detail={"code": error.code, "message": error.message})
     media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if media_type not in {"application/xml", "text/xml"}:
         raise HTTPException(status_code=415, detail={"code": "UNSUPPORTED_MEDIA_TYPE", "message": "Body phải là XML."})
@@ -59,9 +64,9 @@ async def receive_message(request: Request, headers: Annotated[IngressHeaders, H
 
     payload = bytes(body)
     try:
-        message_id = await run_in_threadpool(validate_message, payload)
+        headers.x_participant_id = participant_code(headers.x_participant_id)
 
-        # 2. Ghi hồ sơ tiếp nhận và chỉ trả kết quả sau khi service commit thành công.
-        return await run_in_threadpool(create_receipt, payload, headers, received_at, message_id)
+        # 2. Validation, xác thực, kiểm tra thành viên và ghi hồ sơ do service điều phối; chỉ trả kết quả sau commit.
+        return await run_in_threadpool(accept_message, payload, headers, received_at)
     except AppException as error:
         raise HTTPException(status_code=error.status_code, detail={"code": error.code, "message": error.message}) from error

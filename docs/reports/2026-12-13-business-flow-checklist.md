@@ -6,10 +6,49 @@ Luồng 2 được mở để đánh giá riêng; luồng 3–4 tiếp tục ch�
 
 | Thứ tự | Luồng nghiệp vụ | Trạng thái đánh giá hiện tại |
 | --- | --- | --- |
-| 1 | Xác thực ngân hàng/thành viên tại gateway | **Đạt phạm vi local**, gồm default fail-closed, HTTP riêng và sơ đồ; giới hạn lookup-time/khóa ở dưới |
+| 1 | Xác thực ngân hàng/thành viên tại gateway | **Đạt phạm vi local sau khi sửa hồi quy** (rà soát lại bên dưới); HEAD `7f7ec73` trước sửa không đạt |
 | 2 | Chuyển mạch/xử lý lệnh | **Đang đánh giá riêng** sau gate luồng 1; không suy hoàn tất từ receipt hoặc test lịch sử |
 | 3 | Bù trừ | **Chờ đánh giá riêng** sau luồng 2 |
 | 4 | Quyết toán | **Chờ đánh giá riêng** sau luồng 3; không suy từ ACCEPTED hoặc bù trừ |
+
+## Rà soát lại luồng 1 trên HEAD 7f7ec73
+
+**Ngày 13/12/2026, Linux, theo yêu cầu khảo sát lại phần đã duyệt.** Kết luận: tại HEAD `7f7ec73`, luồng 1 **chưa thực sự xong**.
+Bằng chứng Windows ở các mục dưới được tạo trên working tree khác và không tái lập được trên commit đã lưu.
+
+| Phát hiện tại HEAD | Bằng chứng | Hệ quả |
+| --- | --- | --- |
+| `7f7ec73` được tạo từ cây chưa có `870b15a`, ghi đè một nửa thay đổi của commit đó | `git diff 870b15a 7f7ec73`: settings/route/main gateway, model/service participants mất phần lookup và proof | Hai nửa code không khớp |
+| Route gọi `validate_message(payload)` trong khi hàm yêu cầu `claimed_code` và trả tuple | 25/35 test gateway lỗi `TypeError` | Mọi `POST /v1/gateway/message` lỗi 500 |
+| Repository kích hoạt tham chiếu cột `key_registration_*` không còn trong model | Smoke test DB tạm: `PATCH .../status ACTIVE` → 500 `AttributeError` | Không kích hoạt được thành viên |
+| Hai revision cùng số `a10d00000006` (participants key registration và switching payments) | `alembic upgrade head` báo nhiều head; 31/36 test participants, 6/9 test database lỗi | Không migrate được DB mới |
+| Gateway đọc public key bằng admin key toàn quyền participants; endpoint tra cứu quyền hẹp không được gắn router | `local_auth.py` dùng `X-Admin-Key`; `routes/lookup.py` không include | Vi phạm phân quyền tối thiểu đã rà soát ở `870b15a` |
+| Bên nhận không được kiểm tra ACTIVE tại gateway ở chế độ ký | `require_active_participants` không còn được gọi | Khác hợp đồng `870b15a` |
+
+**Hướng sửa người dùng chọn: hợp nhất đầy đủ.**
+
+- Participants: khôi phục bản `870b15a` (proof sở hữu khóa, gate kích hoạt, lookup key riêng), giữ `tests/portal_fixture.py` của `7f7ec73`.
+  Lookup đổi thành `GET /internal/v1/participants/{code}` trả `status` + `public_key`.
+- Migration key registration đổi số thành `a10d00000010`, nối head `.09`; một head chung.
+- Gateway: thêm `services/messages.py` điều phối; `local_auth` dùng client tra cứu đồng bộ với `X-Gateway-Key`, deadline tổng và giới hạn body;
+  bên nhận kiểm tra ACTIVE sau chữ ký; bỏ `NAPAS_PARTICIPANTS_KEY`, thêm `NAPAS_PARTICIPANTS_LOOKUP_KEY`/`TIMEOUT_SECONDS`; readiness dùng mã thăm dò.
+- Frontend: proxy allowlist `key-challenge`/`key-registration`; portal ký challenge bằng WebCrypto Ed25519 tại trình duyệt.
+- Script tích hợp demo/switching cấu hình lookup key và nộp proof trước kích hoạt.
+
+| Kiểm chứng sau sửa | Kết quả |
+| --- | --- |
+| Unit test từng service (tiến trình riêng) | gateway 37, participants 51, switching 15, demo 12, database 10: tất cả đạt |
+| `ruff check`, `ruff format --check`, `compileall database services src_demo`, `git diff --check` | Đạt |
+| Harness HTTP luồng 1 ngoài source (participants + gateway thật, DB tạm head `.10`, default ký) | 40/40 ca đạt, xem [handbook luồng 1](../handbook/luong-1-xac-thuc-thanh-vien.md#kiểm-chứng-riêng-luồng-1) |
+| `src_demo/tests/integration_local.py` (legacy UNSIGNED có chủ ý + participants thật) | 4/4 PASS, gồm receiver SUSPENDED 422 và participants offline 503 |
+| `services/switching/tests/integration_local.py` không cờ và `--signed` | PASS cả hai (chạy để kiểm tra tương thích; **không** dùng làm nghiệm thu luồng 2–4) |
+| Frontend: `typecheck`, `lint`, `build` (Node 22) | Đạt |
+| `tests/member.integration.mjs` với fixture backend thật qua Next dev | 1/1 đạt, gồm 403/422/404 và proof 200/409 qua proxy |
+| Logic WebCrypto của portal (import PKCS#8, ký Ed25519) chạy trên `crypto.subtle` Node 22 qua proxy thật | Server chấp nhận proof, thành viên vẫn INACTIVE |
+
+**Chưa kiểm chứng:** thao tác click giao diện trong trình duyệt thật (máy không có driver tự động); trình duyệt cần hỗ trợ
+WebCrypto Ed25519. DB local từng áp dụng `.06` của nhánh membership cũ không nâng cấp được bằng chuỗi hiện tại.
+Giới hạn lookup-time, chưa có xoay/thu hồi khóa có version và chưa có PKI/mTLS/HSM vẫn giữ nguyên như mục cuối.
 
 ## Luồng 1 — ranh giới và điều kiện nghiệm thu local
 

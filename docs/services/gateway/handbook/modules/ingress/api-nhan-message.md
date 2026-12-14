@@ -91,7 +91,7 @@ Không trả `ACCEPTED`, không cấp mã lệnh chuyển tiền.
    verify Ed25519 bằng public key hiện hành.
 3. Kiểm tra profile local một giao dịch BANK_DEMO nguyên VND.
 4. Tra cứu mọi ngân hàng nhận; khác ACTIVE trả một lỗi chung. Legacy opt-out bỏ bước 2–3 và chỉ yêu cầu mọi mã ACTIVE.
-5. `create_receipt` mở BEGIN IMMEDIATE SQLite, kiểm tra nonce/MsgId và ghi receipt/XML nguyên bytes/hash,
+5. `create_receipt` mở transaction giữ khóa ghi gateway (`pg_advisory_xact_lock`, PostgreSQL), kiểm tra nonce/MsgId và ghi receipt/XML nguyên bytes/hash,
    authorization, nonce, handoff trong cùng commit. Repository add/flush, không tự commit.
    Retry trùng trả receipt cũ; conflict rollback; response sau commit.
 
@@ -162,7 +162,7 @@ và [test_local_auth.py](../../../../../../services/gateway/tests/test_local_aut
 uv run --locked --directory services/gateway python -m unittest discover -s tests -v
 ```
 
-Đã kiểm tra các trường hợp HTTP/ORM trên SQLite tạm: header/media type/XML/XSD, DTD/external entity UTF-8/UTF-16,
+Đã kiểm tra các trường hợp HTTP/ORM trên database PostgreSQL tạm: header/media type/XML/XSD, DTD/external entity UTF-8/UTF-16,
 body stream vượt giới hạn, XML nhiều giao dịch, OpenAPI, ID mỗi lần nhận khác nhau, raw payload/hash,
 audit UTC và rollback khi flush/commit lỗi. Request sai không mở DB; thiếu DB trả 503.
 Migration được dùng để tạo bảng test, không dùng `create_all()`.

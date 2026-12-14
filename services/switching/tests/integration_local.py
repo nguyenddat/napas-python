@@ -18,8 +18,30 @@ from uuid import uuid4
 
 import httpx
 from cryptography.hazmat.primitives import serialization
+from sqlalchemy import text
+
+from database.session import create_database_engine
+from database.testing import temporary_database
 
 ROOT = Path(__file__).resolve().parents[3]
+
+
+def confirmed_transfer(client: httpx.Client, bank: str, headers: dict, json: dict) -> httpx.Response:
+    # Ngân hàng demo bắt buộc OTP; fixture nhận mã qua kênh tin nhắn mô phỏng của chính ngân hàng.
+    issued = client.post(bank + "/api/transfers/otp", headers=headers, json=json)
+    assert issued.status_code == 200, issued.text
+    return client.post(
+        bank + "/api/transfers", headers=headers, json={**json, "challenge_id": issued.json()["challenge_id"], "otp": issued.json()["demo_code"]}
+    )
+
+
+def central_rows(url, statement: str) -> list[tuple]:
+    engine = create_database_engine(url)
+    try:
+        with engine.connect() as connection:
+            return [tuple(row) for row in connection.execute(text(statement))]
+    finally:
+        engine.dispose()
 
 
 def wait_for_server(url: str, process: subprocess.Popen) -> None:
@@ -59,6 +81,8 @@ def run(
     assert not switching_only or signed, "Stage2 fixture cần receipt ký; không mở legacy bypass."
     with tempfile.TemporaryDirectory(prefix="napas-payment-http-") as temporary, ExitStack() as stack:
         directory = Path(temporary)
+        # Database NAPAS là PostgreSQL tạm, tạo mới cho lần chạy và xóa khi kết thúc.
+        database_url = stack.enter_context(temporary_database())
         private = directory / "private"
         private.mkdir(mode=0o700)
         if os.name == "nt":
@@ -66,14 +90,15 @@ def run(
             subprocess.run(
                 ["icacls", str(private), "/inheritance:r", "/grant:r", identity + ":(OI)(CI)F"], check=True, capture_output=True, timeout=10
             )
-        listeners = [stack.enter_context(socket.socket()) for _ in range(5)]
+        listeners = [stack.enter_context(socket.socket()) for _ in range(6)]
         for listener in listeners:
             listener.bind(("127.0.0.1", 0))
-        gateway, participants, bank_a, bank_b, switch = [f"http://127.0.0.1:{listener.getsockname()[1]}" for listener in listeners]
+        gateway, participants, bank_a, bank_b, switch, settlement = [f"http://127.0.0.1:{listener.getsockname()[1]}" for listener in listeners]
         bank = bank_a
         gateway_key, participants_key, bank_a_key, bank_b_key, admin_key, lookup_key, switching_lookup_key = [
             secrets.token_urlsafe(32) for _ in range(7)
         ]
+        feed_key, settlement_lookup_key, settlement_gateway_key = [secrets.token_urlsafe(32) for _ in range(3)]
         password = secrets.token_urlsafe(24)
         salt = secrets.token_bytes(16)
         password_hash = salt.hex() + ":" + hashlib.scrypt(password.encode(), salt=salt, n=32768, r=8, p=3, maxmem=64 * 1024 * 1024).hex()
@@ -82,18 +107,21 @@ def run(
         environment.update(
             {
                 "PYTHONIOENCODING": "utf-8",
-                "NAPAS_DATABASE_URL": f"sqlite:///{(directory / 'central.db').as_posix()}",
+                "NAPAS_DATABASE_URL": database_url.render_as_string(hide_password=False),
                 "NAPAS_HOST": "127.0.0.1",
                 "NAPAS_PORT": gateway.rsplit(":", 1)[1],
                 "NAPAS_INTERNAL_KEY": gateway_key,
                 "NAPAS_LOCAL_SIGNED_INGRESS": "false",
                 "NAPAS_SWITCHING_REQUIRE_SIGNED_INGRESS": "false",
                 "NAPAS_SWITCHING_URL": switch,
+                "NAPAS_SETTLEMENT_URL": settlement,
+                "NAPAS_SETTLEMENT_KEY": settlement_gateway_key,
                 "NAPAS_PARTICIPANTS_HOST": "127.0.0.1",
                 "NAPAS_PARTICIPANTS_PORT": participants.rsplit(":", 1)[1],
                 "NAPAS_PARTICIPANTS_ADMIN_KEY": participants_key,
                 "NAPAS_PARTICIPANTS_GATEWAY_LOOKUP_KEY": lookup_key,
                 "NAPAS_PARTICIPANTS_SWITCHING_LOOKUP_KEY": switching_lookup_key,
+                "NAPAS_PARTICIPANTS_SETTLEMENT_LOOKUP_KEY": settlement_lookup_key,
                 "NAPAS_PARTICIPANTS_URL": participants,
                 "NAPAS_PARTICIPANTS_LOOKUP_KEY": lookup_key,
                 "NAPAS_PARTICIPANTS_KEY_DELIVERY_SECRET": base64.b64encode(secrets.token_bytes(32)).decode(),
@@ -116,6 +144,17 @@ def run(
                 "NAPAS_SWITCHING_OPERATOR_PASSWORD_HASH": password_hash,
                 "NAPAS_SWITCHING_OPERATOR_ORIGIN": "http://127.0.0.1:3000",
                 "NAPAS_SWITCHING_SECURE_COOKIES": "false",
+                "NAPAS_SWITCHING_SETTLEMENT_KEY": feed_key,
+                # Service bù trừ/quyết toán riêng: kéo feed switching, xác minh phiên operator qua switching.
+                "NAPAS_SETTLEMENT_HOST": "127.0.0.1",
+                "NAPAS_SETTLEMENT_PORT": settlement.rsplit(":", 1)[1],
+                "NAPAS_SETTLEMENT_LOCAL_DEMO_ENABLED": "true",
+                "NAPAS_SETTLEMENT_OPERATOR_ORIGIN": "http://127.0.0.1:3000",
+                "NAPAS_SETTLEMENT_SWITCHING_URL": switch,
+                "NAPAS_SETTLEMENT_SWITCHING_FEED_KEY": feed_key,
+                "NAPAS_SETTLEMENT_GATEWAY_KEY": settlement_gateway_key,
+                "NAPAS_SETTLEMENT_PARTICIPANTS_URL": participants,
+                "NAPAS_SETTLEMENT_PARTICIPANTS_LOOKUP_KEY": settlement_lookup_key,
             }
         )
         if signed:
@@ -238,6 +277,7 @@ def run(
                 ("services/gateway", gateway, "/health"),
                 ("services/participants", participants, "/health"),
                 ("services/switching", switch, "/health"),
+                ("services/settlement", settlement, "/health"),
             ]:
                 start_server(folder, url, probe)
             bank_processes = {
@@ -248,24 +288,27 @@ def run(
                 start_reconciler()
             with httpx.Client(timeout=10, trust_env=False) as client, httpx.Client(base_url=switch, timeout=10, trust_env=False) as operator:
 
-                def sender_status(receipt_id: str) -> dict:
-                    payload = json.dumps({"receipt_id": receipt_id}, separators=(",", ":")).encode("ascii")
+                def signed_post(path: str, data: dict, bank_code: str = "BANK_A") -> httpx.Response:
+                    payload = json.dumps(data, separators=(",", ":")).encode("ascii")
                     timestamp, nonce = str(int(time.time() * 1000)), uuid4().hex
                     envelope = "\n".join(
-                        ["NAPAS-LOCAL-ED25519-V1", "POST", "/v1/gateway/status", "BANK_A", timestamp, nonce, hashlib.sha256(payload).hexdigest()]
+                        ["NAPAS-LOCAL-ED25519-V1", "POST", path, bank_code, timestamp, nonce, hashlib.sha256(payload).hexdigest()]
                     ).encode("ascii")
-                    key = serialization.load_pem_private_key((private / "BANK_A.pem").read_bytes(), password=None)
-                    response = client.post(
-                        gateway + "/v1/gateway/status",
+                    key = serialization.load_pem_private_key((private / (bank_code + ".pem")).read_bytes(), password=None)
+                    return client.post(
+                        gateway + path,
                         content=payload,
                         headers={
                             "Content-Type": "application/json",
-                            "X-Participant-ID": "BANK_A",
+                            "X-Participant-ID": bank_code,
                             "X-Timestamp": timestamp,
                             "X-Nonce": nonce,
                             "X-Signature": base64.b64encode(key.sign(envelope)).decode("ascii"),
                         },
                     )
+
+                def sender_status(receipt_id: str) -> dict:
+                    response = signed_post("/v1/gateway/status", {"receipt_id": receipt_id})
                     assert response.status_code == 200, response.text
                     assert response.headers["cache-control"] == "no-store"
                     return response.json()
@@ -327,9 +370,11 @@ def run(
                 login = client.post(bank + "/api/login", json={"username": "alice", "password": "Demo@12345"})
                 assert client.get(gateway + "/ready").status_code == 200
                 assert client.get(switch + "/ready").status_code == 200
+                assert client.get(settlement + "/ready").status_code == 200, client.get(settlement + "/ready").text
                 assert login.status_code == 200
-                transfer = client.post(
-                    bank + "/api/transfers",
+                transfer = confirmed_transfer(
+                    client,
+                    bank,
                     headers={"X-CSRF-Token": login.json()["csrf"]},
                     json={
                         "request_id": str(uuid4()),
@@ -382,7 +427,7 @@ def run(
                 response = operator.post("/v1/payments", json=data)
                 assert response.status_code == 200, response.text
                 payment = response.json()
-                assert (payment["processing_state"], payment["settlement_state"]) == ("ACCEPTED", "PENDING"), payment
+                assert (payment["processing_state"], payment["clearing_sequence"]) == ("ACCEPTED", 1), payment
                 if signed:
                     status = sender_status(transfer["receipt_id"])
                     assert (status["processing_state"], status["settlement_state"]) == ("ACCEPTED", "PENDING")
@@ -409,33 +454,58 @@ def run(
                     assert (account["balance"], account["held"]) == (10000000, 250000), account
                 batch = None
                 if not switching_only:
-                    # 4. Chốt kỳ, thiếu nguồn phải rollback, nạp và quyết toán local giữ sổ cân bằng.
-                    batch_data = {"request_id": str(uuid4()), "business_date": "2026-12-13"}
-                    batch = operator.post("/v1/clearing/batches", json=batch_data).json()
+                    # 4. Chốt phiên tại service settlement: kéo feed switching, hệ thống gán ngày làm việc/số phiên, nghĩa vụ cân bằng.
+                    # Cookie operator (do switching cấp) được settlement xác minh qua HTTP; mutation cần Origin.
+                    batch_data = {"request_id": str(uuid4())}
+                    assert operator.post(settlement + "/v1/clearing/batches", json={**batch_data, "business_date": "2026-12-13"}).status_code == 422
+                    created = operator.post(settlement + "/v1/clearing/batches", json=batch_data)
+                    assert created.status_code == 200, created.text
+                    batch = created.json()
                     assert batch["positions"] == {"BANK_A": -250000, "BANK_B": 250000}
-                    assert operator.post("/v1/clearing/batches", json=batch_data).json()["id"] == batch["id"]
-                    path = f"/v1/clearing/batches/{batch['id']}/settle-local"
+                    assert (batch["cycle_number"], batch["cutoff_trigger"], batch["transaction_count"]) == (1, "MANUAL", 1)
+                    assert batch["obligations"]["BANK_A"] == {
+                        "payable": 250000,
+                        "receivable": 0,
+                        "net": -250000,
+                        "sent_count": 1,
+                        "received_count": 0,
+                    }
+                    assert batch["carry_over"]["unknown"] == {"count": 0, "amount": 0}
+                    assert operator.post(settlement + "/v1/clearing/batches", json=batch_data).json()["id"] == batch["id"]
+                    assert operator.post(settlement + "/v1/clearing/batches", json={"request_id": str(uuid4())}).status_code == 409
+                    if signed:
+                        assert sender_status(transfer["receipt_id"])["settlement_state"] == "BATCHED"
+                        # 4.1. Ngân hàng đọc báo cáo bù trừ của chính mình qua API ký ở gateway; chỉ thấy nghĩa vụ của mình.
+                        report = signed_post("/v1/gateway/clearing-report", {})
+                        assert report.status_code == 200, report.text
+                        assert [(item["id"], item["obligation"]["net"]) for item in report.json()["batches"]] == [(batch["id"], -250000)]
+                        detail = signed_post("/v1/gateway/clearing-report", {"batch_id": batch["id"]}, "BANK_B").json()["batch"]
+                        assert [(item["direction"], item["counterparty"], item["amount"]) for item in detail["transactions"]] == [
+                            ("RECEIVED", "BANK_A", 250000)
+                        ]
+                    # 5. Luồng 4 (giữ để rà sau): thiếu nguồn phải rollback, nạp và quyết toán local giữ sổ cân bằng.
+                    path = f"{settlement}/v1/clearing/batches/{batch['id']}/settle-local"
                     assert operator.post(path).status_code == 409
-                    assert operator.get("/v1/settlement/accounts").json() == []
-                    assert operator.get("/v1/settlement/entries").json() == []
+                    assert operator.get(settlement + "/v1/settlement/accounts").json() == []
+                    assert operator.get(settlement + "/v1/settlement/entries").json() == []
                     funding = {"request_id": str(uuid4()), "bank": "BANK_A", "amount": 250000}
-                    assert operator.post("/v1/settlement/fundings", json=funding).status_code == 200
-                    assert operator.post("/v1/settlement/fundings", json=funding).status_code == 200
+                    assert operator.post(settlement + "/v1/settlement/fundings", json=funding).status_code == 200
+                    assert operator.post(settlement + "/v1/settlement/fundings", json=funding).status_code == 200
                     assert operator.post(path).json()["state"] == "SETTLED_LOCAL"
                     assert operator.post(path).json()["state"] == "SETTLED_LOCAL"
-                    assert operator.get(f"/v1/payments/{payment['id']}").json()["settlement_state"] == "SETTLED_LOCAL"
+                    assert operator.get(f"{settlement}/v1/clearing/payments/{payment['id']}").json()["settlement_state"] == "SETTLED_LOCAL"
                     if signed:
                         assert sender_status(transfer["receipt_id"])["settlement_state"] == "SETTLED_LOCAL"
-                    entries = operator.get("/v1/settlement/entries").json()
+                    entries = operator.get(settlement + "/v1/settlement/entries").json()
                     assert len(entries) == 4 and sum(entry["amount"] for entry in entries) == 0
-                    assert operator.get("/v1/settlement/reconciliation").json()["balanced"] is True
-                with closing(sqlite3.connect(directory / "central.db")) as connection:
-                    assert connection.execute("SELECT verification_status FROM ingress_receipts").fetchone()[0] == "PENDING"
+                    assert operator.get(settlement + "/v1/settlement/reconciliation").json()["balanced"] is True
+                assert central_rows(database_url, "SELECT verification_status FROM ingress_receipts")[0][0] == "PENDING"
                 unknown_state = {}
                 if unknown:
                     # Chỉ dừng tiến trình ngân hàng của fixture sau khi đã có receipt ký; không thêm fault route vào sản phẩm.
-                    second = client.post(
-                        bank + "/api/transfers",
+                    second = confirmed_transfer(
+                        client,
+                        bank,
                         headers={"X-CSRF-Token": login.json()["csrf"]},
                         json={
                             "request_id": str(uuid4()),
@@ -455,15 +525,14 @@ def run(
                     unknown_state = {"unknown_receipt_id": second["receipt_id"], "unknown_payment_id": pending["id"]}
                     print(f"UNKNOWN_RECEIPT_ID={second['receipt_id']}; UNKNOWN_PAYMENT_ID={pending['id']}", flush=True)
                 if switching_only:
-                    with closing(sqlite3.connect(directory / "central.db")) as connection:
-                        for table in ["switch_clearing_batches", "switch_fundings", "switch_settlement_accounts", "switch_ledger_entries"]:
-                            assert connection.execute("SELECT COUNT(*) FROM " + table).fetchone()[0] == 0
+                    for table in ["settlement_clearing_batches", "settlement_fundings", "settlement_accounts", "settlement_ledger_entries"]:
+                        assert central_rows(database_url, "SELECT COUNT(*) FROM " + table)[0][0] == 0
                 assert operator.post("/v1/operator/logout").status_code == 200
                 assert operator.get("/v1/payments").status_code == 401
                 print(
                     "PASS: stage2-only payment/UNKNOWN and logout; no clearing/funding/settlement."
                     if switching_only
-                    else "PASS: 5 HTTP services (2 banks); receiver credit once, clearing, settlement rollback, balanced ledger, operator logout."
+                    else "PASS: 6 HTTP services (2 banks); credit once, settlement-service clearing, member report, settlement rollback, logout."
                 )
                 print(f"SIGNATURE_PROFILE={'LOCAL_ED25519_V1' if signed else 'LEGACY_MANUAL'}", flush=True)
                 if automatic:
@@ -472,8 +541,9 @@ def run(
                     # 5. Bàn giao fixture chỉ cho tài khoản hiện tại; không ghi khóa/mật khẩu vào source hoặc stdout.
                     fresh = None
                     if switching_only and not automatic:
-                        fresh = client.post(
-                            bank + "/api/transfers",
+                        fresh = confirmed_transfer(
+                            client,
+                            bank,
                             headers={"X-CSRF-Token": login.json()["csrf"]},
                             json={
                                 "request_id": str(uuid4()),
@@ -488,6 +558,7 @@ def run(
                         assert fresh["status"] == "RECEIVED"
                     state = {
                         "switching_url": switch,
+                        "settlement_url": settlement,
                         "gateway_url": gateway,
                         "participants_url": participants,
                         "bank_url": bank_a,

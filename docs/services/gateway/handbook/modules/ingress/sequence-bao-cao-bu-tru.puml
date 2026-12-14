@@ -1,0 +1,43 @@
+@startuml sequence-bao-cao-bu-tru
+title Luồng 3 — Ngân hàng đọc báo cáo bù trừ qua API ký ở gateway (đã triển khai, LOCAL_DEMO)
+skinparam responseMessageBelowArrow true
+autonumber
+
+actor "Nhân viên vận hành\nngân hàng (ops)" as Ops
+participant "Bank demo\n/api/clearing" as Bank
+participant "Gateway\n:8000" as Gateway
+participant "Participants\n:8001" as Participants
+database "Database toàn cục" as DB
+participant "Settlement\n:8003" as Settlement
+
+Ops -> Bank: GET /api/clearing[?batch_id]
+alt Không phải nhân viên vận hành
+  Bank --> Ops: 403
+end
+Bank -> Bank: đọc PEM phía server, ký LOCAL_ED25519_V1\n(POST, /v1/gateway/clearing-report, bank, ts, nonce, sha256(body))
+alt Chưa có khóa ký
+  Bank --> Ops: 503 (không gửi yêu cầu unsigned)
+end
+Bank -> Gateway: POST /v1/gateway/clearing-report {} | {batch_id}
+Gateway -> Participants: GET /internal/v1/participants/{bank} (X-Gateway-Key)
+Participants --> Gateway: status, public_key
+Gateway -> Gateway: kiểm tra ACTIVE, cửa sổ 300 giây, chữ ký
+note right of Gateway: Chỉ đọc như status ký: không ghi/consume nonce;\nđọc lặp trong cửa sổ không tác động tiền.
+alt Chữ ký/ thành viên/ thời gian không hợp lệ
+  Gateway --> Bank: 401
+else Body sai
+  Gateway --> Bank: 422 INVALID_REPORT_REQUEST
+end
+Gateway -> Settlement: GET /internal/members/{bank}/clearing-batches[/{batch_id}]\n(X-Gateway-Key; bank lấy từ chữ ký)
+Settlement -> DB: BEGIN (đọc) — kỳ có giao dịch của bank,\nnghĩa vụ của riêng bank, giao dịch gửi/nhận
+alt Kỳ không thuộc bank
+  Settlement --> Gateway: 404
+  Gateway --> Bank: 404 CLEARING_BATCH_NOT_FOUND
+else Settlement lỗi / sai hợp đồng
+  Gateway --> Bank: 503 CLEARING_REPORT_UNAVAILABLE
+end
+Settlement --> Gateway: obligation {payable, receivable, net, counts}[, transactions]
+Gateway --> Bank: 200 {participant_id, batches | batch}
+Bank -> Bank: kiểm tra participant_id = bank_code
+Bank --> Ops: bảng nghĩa vụ bù trừ của ngân hàng
+@enduml

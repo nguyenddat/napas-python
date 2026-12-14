@@ -9,10 +9,11 @@ const processing = {
 };
 
 const settlement = {
-  NOT_ELIGIBLE: "Chưa đủ điều kiện quyết toán",
-  PENDING: "Chờ quyết toán",
-  BATCHED: "Đã đưa vào lô quyết toán",
+  NOT_ELIGIBLE: "Chưa đủ điều kiện bù trừ",
+  PENDING: "Chờ chốt phiên bù trừ",
+  BATCHED: "Đã vào kỳ bù trừ, chờ quyết toán",
   SETTLED_LOCAL: "Đã quyết toán trong môi trường mô phỏng",
+  UNAVAILABLE: "Chưa lấy được trạng thái từ service settlement. Hãy cập nhật lại.",
 };
 
 export type Payment = {
@@ -53,7 +54,7 @@ export function PaymentStatus({
           </dd>
         </div>
         <div className="py-3">
-          <dt className="text-muted-foreground">Quyết toán</dt>
+          <dt className="text-muted-foreground">Bù trừ / quyết toán</dt>
           <dd role="status" className="font-medium">{settlement[payment.settlement_state]}</dd>
         </div>
         {[
@@ -63,7 +64,7 @@ export function PaymentStatus({
           ["Ngân hàng gửi → nhận", `${payment.source_bank} → ${payment.destination_bank}`],
           ["Số tiền", `${payment.amount.toLocaleString("vi-VN")} VND`],
           ["Lý do", payment.reason],
-          ["Lô quyết toán", payment.batch_id],
+          ["Kỳ bù trừ", payment.batch_id],
         ].map(([label, value]) => value && (
           <div key={label} className="grid gap-1 py-3 sm:grid-cols-[9rem_1fr]">
             <dt className="text-muted-foreground">{label}</dt>

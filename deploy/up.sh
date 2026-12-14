@@ -6,7 +6,10 @@ cd "$(dirname "$0")/.."
 # 1. IP bridge của Docker trên host: ngân hàng và NAPAS gọi nhau qua cổng publish tại IP này, không lộ ra mạng ngoài.
 HOST_BRIDGE_IP="${HOST_BRIDGE_IP:-$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')}"
 export HOST_BRIDGE_IP
-napas() { docker compose -f deploy/napas/compose.yaml "$@"; }
+# Chốt bù trừ tự động là opt-in: NAPAS_AUTO_CLEARING=1 bật profile auto-clearing (khoảng phiên NAPAS_AUTO_CUTOFF_INTERVAL giây).
+profiles=()
+[[ "${NAPAS_AUTO_CLEARING:-0}" == "1" ]] && profiles=(--profile auto-clearing)
+napas() { docker compose -f deploy/napas/compose.yaml "${profiles[@]}" "$@"; }
 bank() { local env="deploy/bank/$1.env"; shift; docker compose -f deploy/bank/compose.yaml --env-file "$env" "$@"; }
 
 # 2. Hệ thống NAPAS chạy độc lập, không phụ thuộc ngân hàng nào đang sống.
@@ -27,6 +30,6 @@ done
 cat <<INFO
 
 NAPAS:   gateway http://localhost:38000 · cổng thành viên http://localhost:38030 · vận hành http://localhost:38030/operator
-BANK_A:  http://localhost:38110 (alice, carol / Demo@12345)
-BANK_B:  http://localhost:38120 (bob, dave / Demo@12345)
+BANK_A:  http://localhost:38110 (alice, carol; vận hành ops / Demo@12345)
+BANK_B:  http://localhost:38120 (bob, dave; vận hành ops / Demo@12345)
 INFO

@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     participants_timeout_seconds: float = Field(default=3, gt=0, le=10)
     participants_allow_private_http: bool = False
     switching_url: str = "http://127.0.0.1:8002"
+    # Service settlement trả trạng thái bù trừ và báo cáo bù trừ thành viên; khóa khớp NAPAS_SETTLEMENT_GATEWAY_KEY.
+    settlement_url: str = "http://127.0.0.1:8003"
+    settlement_key: SecretStr | None = Field(default=None, min_length=32, max_length=512)
 
     @field_validator("participants_url")
     @classmethod

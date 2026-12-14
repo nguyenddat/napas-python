@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -12,19 +12,6 @@ class ProcessReceipt(BaseModel):
     model_config = ConfigDict(extra="forbid")
     receipt_id: UUID
     local_demo_authorized: Literal[True]
-
-
-class BatchCreate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    request_id: UUID
-    business_date: date
-
-
-class FundingCreate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    request_id: UUID
-    bank: BankCode
-    amount: Money
 
 
 class Instruction(BaseModel):
@@ -49,9 +36,51 @@ class PaymentResult(BaseModel):
     amount: int
     currency: Literal["VND"]
     processing_state: Literal["PROCESSING", "ACCEPTED", "REJECTED", "UNKNOWN"]
-    settlement_state: Literal["NOT_ELIGIBLE", "PENDING", "BATCHED", "SETTLED_LOCAL"]
     reason: str | None
     bank_reference: str | None
-    batch_id: UUID | None
+    clearing_sequence: int | None
+    accepted_at: datetime | None
     created_at: datetime
     mode: Literal["LOCAL_DEMO"] = "LOCAL_DEMO"
+
+
+class FeedItem(BaseModel):
+    sequence: int
+    payment_id: UUID
+    receipt_id: UUID
+    message_id: str
+    source_bank: str
+    destination_bank: str
+    amount: int
+    currency: Literal["VND"]
+    accepted_at: datetime
+
+
+class FeedTotal(BaseModel):
+    count: int
+    amount: int
+
+
+class ClearingFeed(BaseModel):
+    as_of: datetime
+    high_watermark: int
+    unresolved: dict[Literal["PROCESSING", "UNKNOWN"], FeedTotal]
+    items: list[FeedItem]
+    has_more: bool
+    mode: Literal["LOCAL_DEMO"] = "LOCAL_DEMO"
+
+
+class AccountInquiryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_bank: BankCode
+    destination_bank: BankCode
+    account_number: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9-]{1,34}$")]
+
+
+class AccountInquiryResult(BaseModel):
+    inquiry_id: UUID
+    source_bank: str
+    destination_bank: str
+    account_number: str
+    status: Literal["FOUND", "NOT_FOUND"]
+    account_name: str | None

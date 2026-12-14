@@ -29,6 +29,8 @@ Luồng đang chạy được mô tả tại [API nhận và ghi hồ sơ](api-n
 Đã có [API tra cứu receipt nội bộ](api-tra-cuu-receipt.md) cho switching qua HTTP.
 Đã có [outbox và worker bàn giao tự động](api-ban-giao-tu-dong.md),
 [tra cứu trạng thái có chữ ký/ownership](api-tra-cuu-trang-thai.md) trong profile local; chưa có callback ISO/rail thật.
+Đã có [tra cứu tên người nhận qua NAPAS có ký](api-tra-cuu-nguoi-nhan.md): gateway → switching → adapter ngân hàng nhận, NAPAS không giữ danh bạ chủ tài khoản.
+Luồng 3 bổ sung [báo cáo bù trừ thành viên có ký](api-bao-cao-bu-tru.md) ([sequence](sequence-bao-cao-bu-tru.puml), [SVG](sequence-bao-cao-bu-tru.svg)).
 
 Tham khảo [danh mục thông điệp ISO 20022](https://www.iso20022.org/iso-20022-message-definitions)
 và [phân tích tiêu chuẩn tích hợp](../../../../../business/core-banking-vietnam-and-integration-standards.md).

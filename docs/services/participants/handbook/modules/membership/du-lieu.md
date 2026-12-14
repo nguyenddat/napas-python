@@ -12,10 +12,10 @@ Không có trường tiền hoặc số dư khách hàng.
 | `participant_status_events` | `participant_id`, trạng thái trước/sau, lý do | FK thành viên; index participant_id |
 
 Các bảng dùng base UUID/audit tại `services/participants/common/base_model.py`: UUID `id`, `created_at`, `updated_at`, `created_by`, `updated_by`.
-UTCDateTime chuyển thời gian về UTC khi ghi, gắn UTC cho kết quả SQLite; timestamp cập nhật do ORM, không có trigger SQL.
+UTCDateTime chuyển thời gian về UTC khi ghi, kết nối PostgreSQL đặt `timezone=UTC`; timestamp cập nhật do ORM, không có trigger SQL.
 Actor hiện tại là `participants.admin`, không phải danh tính cán bộ riêng lẻ. Không lưu khóa quản trị vào DB.
 
-Hồ sơ lưu số đăng ký như chuỗi đã trim, so sánh theo collation của DB; SQLite kiểm thử phân biệt hoa/thường.
+Hồ sơ lưu số đăng ký như chuỗi đã trim, so sánh theo collation của DB; PostgreSQL với collation mặc định phân biệt hoa/thường.
 Không unique số đăng ký ở bảng hồ sơ để cho phép nộp lại sau từ chối; bảng thành viên chỉ cho một bản ghi cho mỗi số đăng ký.
 Mã thành viên chỉ chấp nhận chữ hoa, số, `_`, `-`; application_id duy nhất bảo đảm một hồ sơ không sinh nhiều thành viên.
 Thành viên chấm dứt vẫn giữ mã/số đăng ký; chưa hỗ trợ tái gia nhập hoặc tái sử dụng mã.
@@ -93,7 +93,7 @@ uv run --locked alembic -c database/alembic.ini check
 Downgrade từ `.03` về `.02` xóa ba bảng quản lý thành viên và toàn bộ dữ liệu của chúng; giữ bảng ingress.
 Chỉ downgrade sau khi sao lưu và dừng bên ghi; khôi phục dữ liệu thành viên từ bản sao lưu phù hợp, không coi upgrade lại là phục hồi dữ liệu.
 
-Kiểm thử dùng SQLite tạm: upgrade/downgrade, `alembic check`, bảo toàn bản ghi ingress qua revision mới,
-unique, rollback phê duyệt và lịch sử trạng thái. Chưa chạy migration trên database thật hoặc DBMS production.
+Kiểm thử dùng database PostgreSQL tạm: upgrade/downgrade, `alembic check`, bảo toàn bản ghi ingress qua revision mới,
+unique, rollback phê duyệt và lịch sử trạng thái. Đã chạy migration trên PostgreSQL dev (Docker); chưa kiểm chứng PostgreSQL production/HA.
 Kiểm thử `.04` đối chiếu toàn bộ hàng thành viên cũ trước/sau upgrade và downgrade, xác nhận public key cũ null, không đổi dữ liệu khác.
 Xem [luồng API](api-quan-ly-thanh-vien.md), [setup](../../setup.md) và [migration chung](../../../../../handbook/du-lieu-va-migration.md).

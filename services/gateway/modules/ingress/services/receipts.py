@@ -3,12 +3,12 @@ from datetime import datetime
 from hashlib import sha256
 from uuid import UUID
 
-from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from database.session import get_engine
 from database.settings import DatabaseNotConfiguredError
+from database.transactions import begin_write
 from services.gateway.modules.ingress.models.receipt import IngressReceipt
 
 from ..exceptions import ReceiptNotFoundException, ReceiptStorageError
@@ -23,9 +23,7 @@ def create_receipt(payload: bytes, headers: IngressHeaders, received_at: datetim
         with Session(get_engine()) as session, session.begin():
             repository = IngressReceiptRepository(session)
             if fingerprint:
-                if session.bind.dialect.name != "sqlite":
-                    raise failure(503, "LOCAL_DATABASE_UNSUPPORTED", "Profile ký local chỉ hỗ trợ SQLite đã kiểm tra.")
-                session.execute(text("BEGIN IMMEDIATE"))
+                begin_write(session, "gateway")
                 nonce = repository.local_nonce(headers.x_participant_id, headers.x_nonce)
                 if nonce:
                     if (nonce.sent_at_ms, nonce.payload_sha256) != (headers.x_timestamp, sha256(payload).hexdigest()):

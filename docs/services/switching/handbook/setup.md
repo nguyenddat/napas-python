@@ -1,18 +1,18 @@
 # Setup switching local
 
-**Đã triển khai, 13/12/2026.** Chỉ tiền giả, SQLite local, cùng database toàn cục gateway/participants.
-Không chạy migration thử nghiệm vào DB đang dùng; các lệnh ví dụ yêu cầu tệp mới chưa tồn tại.
+**Đã triển khai, cập nhật 14/12/2026.** Chỉ tiền giả, PostgreSQL local, cùng database toàn cục gateway/participants/settlement.
+Không chạy migration thử nghiệm vào DB đang dùng; các lệnh ví dụ yêu cầu database PostgreSQL mới, rỗng.
 
 ```powershell
 uv sync --all-packages --locked
 Copy-Item services/switching/.env.example services/switching/.env
 # Nếu UV_CACHE_DIR hiện trỏ ổ không có, chọn cache local trong terminal này:
 $env:UV_CACHE_DIR = "$env:LOCALAPPDATA/uv/cache"
-$env:NAPAS_DATABASE_URL = 'sqlite:///napas-switching-new-demo.db'
+$env:NAPAS_DATABASE_URL = 'postgresql+psycopg://napas@127.0.0.1:55433/napas_switching_demo'
 uv run --locked alembic -c database/alembic.ini upgrade head
 ```
 
-Các tiến trình gateway, participants, switching dùng cùng NAPAS_DATABASE_URL tuyệt đối/chuẩn hóa từ gốc workspace.
+Các tiến trình gateway, participants, switching, settlement dùng cùng NAPAS_DATABASE_URL PostgreSQL.
 `src_demo` dùng BANK_DEMO_DATABASE_PATH riêng, chạy seed lặp không reset dữ liệu.
 Chọn các khóa ngẫu nhiên khác nhau ở server, không đưa vào frontend:
 
@@ -23,6 +23,7 @@ Chọn các khóa ngẫu nhiên khác nhau ở server, không đưa vào fronten
 | Mỗi ngân hàng `BANK_DEMO_SWITCH_KEY` / switching `NAPAS_SWITCHING_BANK_KEYS[mã]` | Gửi lệnh ghi có tới adapter của ngân hàng đó |
 | Switching `NAPAS_SWITCHING_BANK_ENDPOINTS[mã]` | Base URL adapter từng ngân hàng (không phải secret) |
 | Switching `NAPAS_SWITCHING_ADMIN_KEY` | CLI vận hành; frontend dùng phiên operator riêng |
+| Switching `NAPAS_SWITCHING_SETTLEMENT_KEY` / settlement `NAPAS_SETTLEMENT_SWITCHING_FEED_KEY` | Settlement kéo feed ACCEPTED (`X-Settlement-Key`) |
 
 Đặt `NAPAS_SWITCHING_LOCAL_DEMO_ENABLED=true`, URL upstream đúng cổng và các khóa tối thiểu 32 ký tự;
 copy `.env.example` không tự cấp quyền. Tạo BANK_A/BANK_B qua quy trình đăng ký/phê duyệt/kích hoạt
@@ -56,7 +57,7 @@ Cách dựng đầy đủ bằng Docker, NAPAS và từng ngân hàng là deploy
 Health ở /health; readiness ở /ready kiểm tra mọi bảng switching, gateway và lookup participants qua key, không ghi tiền;
 không phụ thuộc ngân hàng thành viên nào.
 Probe không xác nhận private key signer, mọi bảng participants, hạn mức hoặc khả năng quyết toán rail thật.
-Ngân hàng demo gửi lệnh, giữ tiền, trả receipt; operator dùng receipt để xử lý rồi chốt kỳ/nạp/settle.
+Ngân hàng demo gửi lệnh, giữ tiền, trả receipt; operator dùng receipt để xử lý. Chốt phiên/nạp/settle thuộc [settlement](../../settlement/handbook/setup.md).
 Đọc [hợp đồng API, trạng thái và phục hồi](../../../handbook/backend-frontend-integration.md).
 
 ## Kiểm tra cô lập
@@ -75,8 +76,8 @@ uv run --locked ruff format --check .
 uv run --locked python -m compileall -q database services src_demo
 ```
 
-Unit test dùng SQLite tạm. Integration khởi động năm HTTP process (gateway, participants, switching, BANK_A, BANK_B) với cổng động,
-vô hiệu .env của service, khóa ngẫu nhiên, một DB trung tâm tạm và một DB riêng cho mỗi ngân hàng.
+Unit test dùng database PostgreSQL tạm qua `NAPAS_TEST_DATABASE_URL`. Integration khởi động năm HTTP process (gateway, participants, switching, BANK_A, BANK_B) với cổng động,
+vô hiệu .env của service, khóa ngẫu nhiên, một DB PostgreSQL trung tâm tạm và một kho SQLite riêng cho mỗi ngân hàng.
 Tạo thành viên thật qua HTTP với AES escrow tạm, không chạm OpenBao; tạo lệnh qua XML/XSD gateway,
 kiểm tra ngân hàng nhận ghi có đúng một lần, ngân hàng gửi (chế độ ký, có reconciler) trừ sổ đúng một lần,
 tổng tiền hai kho bảo toàn, rollback thiếu nguồn, ledger cân bằng và operator login/logout.
@@ -101,7 +102,7 @@ Chạy thêm terminal riêng, HTTP app không tự tạo worker:
 uv run --locked --directory services/switching python worker.py
 ```
 
-Worker chỉ đưa receipt ký vào xử lý và phục hồi cùng payment ID; clearing/funding/settle vẫn cần operator.
+Worker chỉ đưa receipt ký vào xử lý và phục hồi cùng payment ID; chốt phiên ở settlement (thủ công hoặc `cutoff_worker.py` opt-in).
 Lease, retry, FAILED và requeue theo receipt ID được mô tả tại
 [bàn giao tự động](../../gateway/handbook/modules/ingress/api-ban-giao-tu-dong.md).
 FAILED delivery không bỏ hold/khẳng định REJECTED. Không requeue bằng payment ID mới khi lỗi mạng.

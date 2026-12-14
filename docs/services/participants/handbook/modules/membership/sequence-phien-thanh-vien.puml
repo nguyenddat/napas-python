@@ -7,7 +7,7 @@ skinparam maxMessageSize 260
 actor "Quản trị" as A
 actor "Client thành viên\n(cookie qua proxy nếu dùng frontend)" as C
 participant "Participants\nroute + MemberAccessService" as P
-database "DB toàn cục\nparticipants / member_sessions" as D
+database "DB toàn cục PostgreSQL\nparticipants / member_sessions" as D
 participant "Giải mã escrow\nOpenBao hoặc AES local" as K
 
 opt Quản trị cấp hoặc đổi credentials

@@ -7,7 +7,7 @@ skinparam maxMessageSize 260
 actor "Thành viên\n(giữ PEM đã nhận)" as C
 participant "Participants route" as R
 participant "MemberAccessService" as S
-database "DB toàn cục\nmember_sessions / participants" as D
+database "DB toàn cục PostgreSQL\nmember_sessions / participants" as D
 actor "Quản trị NAPAS" as A
 participant "MembershipService" as M
 

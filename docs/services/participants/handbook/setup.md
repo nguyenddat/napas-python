@@ -9,7 +9,8 @@ Gateway dùng `NAPAS_PARTICIPANTS_GATEWAY_LOOKUP_KEY` (32–512 ký tự) riêng
 Sinh secret ngẫu nhiên ngoài Git, cấp cùng giá trị cho `NAPAS_PARTICIPANTS_LOOKUP_KEY` phía gateway;
 không đưa vào frontend hoặc proxy thành viên, HTTPS ngoài loopback. Thiếu cấu hình thì lookup trả 503.
 Switching dùng `NAPAS_PARTICIPANTS_SWITCHING_LOOKUP_KEY` riêng (header `X-Switching-Key`), cấp cùng giá trị cho
-`NAPAS_SWITCHING_PARTICIPANTS_LOOKUP_KEY`. Nếu một lookup key bằng admin key hoặc hai lookup key trùng nhau, khởi tạo Settings thất bại.
+`NAPAS_SWITCHING_PARTICIPANTS_LOOKUP_KEY`. Settlement dùng `NAPAS_PARTICIPANTS_SETTLEMENT_LOOKUP_KEY` (header `X-Settlement-Key`),
+cấp cùng giá trị cho `NAPAS_SETTLEMENT_PARTICIPANTS_LOOKUP_KEY`. Nếu một lookup key bằng admin key hoặc hai lookup key trùng nhau, khởi tạo Settings thất bại.
 
 Python 3.12, dependency khóa chung trong `uv.lock`; không thêm framework mới ngoài các dependency đã có trong workspace.
 Service dùng `cryptography` để sinh cặp khóa ký Ed25519 khi phê duyệt; `uv sync` cài phiên bản đã khóa.
@@ -42,15 +43,15 @@ Nếu phục vụ ngoài localhost, cần HTTPS và cơ chế quản lý credent
 ## Database và chạy service
 
 URL dùng `NAPAS_DATABASE_URL` hoặc `database/.env` chung, không đọc URL từ `.env` của service.
-Không có database mặc định. Ví dụ SQLite dưới đây chỉ dành cho phát triển bằng dữ liệu giả:
+Không có database mặc định; chỉ hỗ trợ PostgreSQL. Ví dụ dưới đây dùng database dev riêng với dữ liệu giả:
 
 ```powershell
-$env:NAPAS_DATABASE_URL = 'sqlite:///napas-local.db'
+$env:NAPAS_DATABASE_URL = 'postgresql+psycopg://napas@127.0.0.1:55433/napas_dev'
 uv run --locked alembic -c database/alembic.ini upgrade head
 uv run --locked --directory services/participants python main.py
 ```
 
-URL SQLite tương đối được quy về gốc workspace; gateway và participants dùng cùng tệp.
+Gateway, participants, switching và settlement dùng cùng database toàn cục; ghi của participants giữ khóa advisory phạm vi `participants`.
 Không gọi `create_all()` khi khởi động. Xem [migration chung](../../../handbook/du-lieu-va-migration.md).
 
 ## Ví dụ tiếp nhận và phê duyệt hồ sơ
@@ -96,7 +97,7 @@ uv run --locked python -m compileall -q database services src_demo
 ```
 
 Chạy kiểm thử từng service bằng tiến trình riêng vì các ứng dụng phẳng đều dùng tên module `main`, `core`, `modules`, `common`.
-Kiểm thử dùng migration và SQLite trong thư mục tạm; không đọc/ghi database đang sử dụng.
+Kiểm thử tạo database PostgreSQL tạm qua `NAPAS_TEST_DATABASE_URL` rồi chạy migration; không đọc/ghi database đang sử dụng.
 Kiểm thử khóa bao phủ ký/xác minh, public key gắn thành viên, thiếu quyền, duyệt trùng, lỗi crypto và rollback commit;
 kiểm thử migration xác nhận thành viên cũ không bị đổi dữ liệu khi thêm cột public key.
 Chưa áp dụng migration trên database thật hoặc kiểm thử với HSM/gateway qua mạng.

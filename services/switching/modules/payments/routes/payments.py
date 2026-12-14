@@ -3,20 +3,28 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
 
-from core.security import require_admin, require_gateway
+from core.security import require_admin, require_gateway, require_settlement
 
-from ..schemas.payments import BatchCreate, FundingCreate, PaymentResult, ProcessReceipt
-from ..services import payments, settlement
+from ..schemas.payments import AccountInquiryRequest, AccountInquiryResult, ClearingFeed, PaymentResult, ProcessReceipt
+from ..services import clearing_feed as clearing
+from ..services import inquiry, payments
 
 router = APIRouter(prefix="/v1", dependencies=[Depends(require_admin)], tags=["local-payments"])
 internal_router = APIRouter(prefix="/internal/payments", dependencies=[Depends(require_gateway)], tags=["internal-payments"])
+feed_router = APIRouter(prefix="/internal/clearing-feed", dependencies=[Depends(require_settlement)], tags=["internal-clearing-feed"])
 type Limit = Annotated[int, Query(ge=1, le=100)]
 type Offset = Annotated[int, Query(ge=0)]
+type FeedLimit = Annotated[int, Query(ge=1, le=500)]
 
 
 @internal_router.get("/receipts/{receipt_id}", response_model=PaymentResult)
 def payment_by_receipt(receipt_id: UUID) -> PaymentResult:
     return payments.get_by_receipt(receipt_id)
+
+
+@internal_router.post("/account-inquiries", response_model=AccountInquiryResult)
+def account_inquiry(data: AccountInquiryRequest) -> AccountInquiryResult:
+    return inquiry.inquire(data)
 
 
 @router.post("/payments", response_model=PaymentResult)
@@ -39,41 +47,6 @@ def reconcile_payment(identifier: UUID) -> PaymentResult:
     return payments.dispatch(identifier)
 
 
-@router.post("/clearing/batches")
-def create_batch(data: BatchCreate) -> dict:
-    return settlement.create_batch(data)
-
-
-@router.get("/clearing/batches")
-def list_batches(limit: Limit = 50, offset: Offset = 0) -> list[dict]:
-    return settlement.list_batches(limit, offset)
-
-
-@router.get("/clearing/batches/{identifier}")
-def get_batch(identifier: UUID) -> dict:
-    return settlement.get_batch(identifier)
-
-
-@router.post("/clearing/batches/{identifier}/settle-local")
-def settle_batch(identifier: UUID) -> dict:
-    return settlement.settle(identifier)
-
-
-@router.post("/settlement/fundings")
-def fund_account(data: FundingCreate) -> dict:
-    return settlement.fund(data)
-
-
-@router.get("/settlement/accounts")
-def list_accounts() -> list[dict]:
-    return settlement.accounts()
-
-
-@router.get("/settlement/entries")
-def list_entries(limit: Limit = 50, offset: Offset = 0) -> list[dict]:
-    return settlement.ledger(limit, offset)
-
-
-@router.get("/settlement/reconciliation")
-def reconcile_ledger() -> dict:
-    return settlement.reconcile_ledger()
+@feed_router.get("", response_model=ClearingFeed)
+def clearing_feed(after: Annotated[int, Query(ge=0)] = 0, until: Annotated[int | None, Query(ge=0)] = None, limit: FeedLimit = 500) -> ClearingFeed:
+    return clearing.feed(after, until, limit)

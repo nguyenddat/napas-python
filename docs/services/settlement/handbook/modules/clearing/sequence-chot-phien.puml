@@ -1,0 +1,79 @@
+@startuml sequence-chot-phien
+title Luồng 3 — Chốt phiên bù trừ tại service settlement (đã triển khai, LOCAL_DEMO)
+skinparam responseMessageBelowArrow true
+autonumber
+
+actor "Operator\n(frontend /operator)" as Operator
+participant "Next.js proxy\n/api/operator/clearing/*" as Proxy
+participant "cutoff_worker.py\n(opt-in, profile auto-clearing)" as Worker
+participant "Settlement\n:8003" as Settlement
+participant "Switching\n:8002" as Switching
+database "Database toàn cục\n(PostgreSQL)" as DB
+
+== Khởi tạo yêu cầu chốt ==
+alt Chốt thủ công
+  Operator -> Proxy: POST clearing/batches {request_id}\n(cookie napas_operator_session, Origin)
+  Proxy -> Settlement: POST /v1/clearing/batches
+  Settlement -> Settlement: kiểm tra Origin (mutation)
+  Settlement -> Switching: GET /v1/operator/me (cookie)
+  alt Phiên không hợp lệ
+    Switching --> Settlement: 401
+    Settlement --> Proxy: 401 ADMIN_AUTHENTICATION_FAILED
+  else Switching không phản hồi
+    Settlement --> Proxy: 503 OPERATOR_SESSION_UNAVAILABLE
+  end
+  Switching --> Settlement: 200 role=LOCAL_OPERATOR
+else Chốt tự động (qua ranh giới phiên)
+  Worker -> Worker: slot = floor(now / interval)\nrequest_id = uuid5(interval, slot)
+  Worker -> Settlement: create_batch(request_id, trigger=AUTO)\n(gọi trong tiến trình, cùng database)
+end
+
+== 1. Retry cùng request_id ==
+Settlement -> DB: BEGIN (đọc) — tìm kỳ theo request_id,\nlấy sequence lớn nhất đã nhận
+alt Đã có kỳ
+  DB --> Settlement: kỳ cũ
+  Settlement --> Proxy: 200 kỳ cũ (không kéo feed lại)
+end
+
+== 2. Chụp điểm chốt từ feed switching ==
+Settlement -> Switching: GET /internal/clearing-feed?after=N&limit=500\n(X-Settlement-Key)
+Switching -> DB: BEGIN (đọc) — watermark = max(clearing_sequence),\nđếm PROCESSING/UNKNOWN, ACCEPTED trong (N, watermark]
+Switching --> Settlement: as_of, high_watermark, unresolved, items, has_more
+loop has_more (tối đa 40 trang)
+  Settlement -> Switching: GET /internal/clearing-feed?after=cursor&until=watermark
+  Switching --> Settlement: trang kế tiếp
+end
+alt Lỗi mạng / sai hợp đồng / sequence không tăng
+  Settlement --> Proxy: 503 SWITCHING_FEED_UNAVAILABLE (không tạo kỳ)
+else Watermark < sequence đã nhận
+  Settlement --> Proxy: 409 CLEARING_FEED_CONFLICT (dừng để đối soát)
+end
+
+== 3. Lưu bản sao giao dịch ==
+Settlement -> DB: BEGIN; khóa ghi settlement — chèn item mới,\nbản đã có phải khớp tuyệt đối
+alt Khác nội dung
+  Settlement -> DB: ROLLBACK
+  Settlement --> Proxy: 409 CLEARING_FEED_CONFLICT
+end
+Settlement -> DB: COMMIT
+
+== 4. Chốt kỳ ==
+Settlement -> DB: BEGIN; khóa ghi settlement — kiểm tra lại request_id;\nchọn item chưa vào kỳ, sequence <= watermark (tối đa 1000)
+alt Không có lệnh
+  Settlement -> DB: ROLLBACK
+  Settlement --> Proxy: 409 NO_ELIGIBLE_PAYMENTS (auto: phiên rỗng, bỏ qua)
+end
+Settlement -> Settlement: nghĩa vụ phải trả/phải nhận, vị thế ròng;\nkiểm tra tổng ròng = 0, tổng trả = tổng nhận = gộp
+alt Bất biến sai
+  Settlement -> DB: ROLLBACK
+  Settlement --> Proxy: 409 NETTING_INVARIANT_FAILED
+end
+Settlement -> DB: INSERT kỳ (business_date = as_of theo UTC+7,\ncycle_number = max + 1, carry_over), gắn batch_id cho item
+Settlement -> DB: COMMIT
+Settlement --> Proxy: 200 kỳ CLEARED + payment_ids
+Proxy --> Operator: hiển thị phiên, nghĩa vụ, chuyển kỳ sau
+note over Settlement, Switching
+  CLEARED chưa phải quyết toán. PROCESSING/UNKNOWN và phần vượt
+  1000 lệnh chỉ được ghi nhận trong carry_over, vào phiên sau.
+end note
+@enduml

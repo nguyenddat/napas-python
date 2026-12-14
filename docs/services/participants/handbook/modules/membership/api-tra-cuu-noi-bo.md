@@ -9,8 +9,10 @@ Mỗi bên gọi có header và credential riêng (32–512 ký tự), cùng quy
 | --- | --- | --- | --- |
 | Gateway | `X-Gateway-Key` | `NAPAS_PARTICIPANTS_GATEWAY_LOOKUP_KEY` | `NAPAS_PARTICIPANTS_LOOKUP_KEY` |
 | Switching | `X-Switching-Key` | `NAPAS_PARTICIPANTS_SWITCHING_LOOKUP_KEY` | `NAPAS_SWITCHING_PARTICIPANTS_LOOKUP_KEY` |
+| Settlement | `X-Settlement-Key` | `NAPAS_PARTICIPANTS_SETTLEMENT_LOOKUP_KEY` | `NAPAS_SETTLEMENT_PARTICIPANTS_LOOKUP_KEY` |
 
-Gửi cả hai header, gửi credential của bên này dưới header bên kia hoặc dùng admin key đều trả 401.
+Gửi nhiều hơn một header, gửi credential của bên này dưới header bên kia hoặc dùng admin key đều trả 401.
+Settlement (13/12/2026) dùng lookup khi nạp tiền giả và trong readiness.
 Switching dùng lookup này để kiểm tra ACTIVE trước khi tạo payment và trong readiness; switching không giữ admin key participants.
 Operator sinh secret ngẫu nhiên riêng, khác admin key, đặt ngoài Git và cấp cùng giá trị cho
 `NAPAS_PARTICIPANTS_LOOKUP_KEY` phía gateway. Credential này không có quyền quản trị hoặc thay đổi trạng thái;

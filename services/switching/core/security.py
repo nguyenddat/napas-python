@@ -21,6 +21,15 @@ def require_gateway(x_internal_key: Annotated[str | None, Header(max_length=512)
         raise HTTPException(401, detail={"code": "INTERNAL_AUTHENTICATION_FAILED", "message": "Khóa nội bộ không hợp lệ."})
 
 
+def require_settlement(x_settlement_key: Annotated[str | None, Header(max_length=512)] = None) -> None:
+    # Feed bù trừ chỉ dành cho service settlement, khóa riêng; không nhận khóa gateway hoặc admin.
+    settings = get_settings()
+    if not settings.local_demo_enabled or settings.settlement_key is None:
+        raise HTTPException(503, detail={"code": "CLEARING_FEED_DISABLED", "message": "Chưa cấu hình feed bù trừ."})
+    if not x_settlement_key or not compare_digest(x_settlement_key.encode(), settings.settlement_key.get_secret_value().encode()):
+        raise HTTPException(401, detail={"code": "INTERNAL_AUTHENTICATION_FAILED", "message": "Khóa nội bộ không hợp lệ."})
+
+
 def require_admin(request: Request, x_admin_key: Annotated[str | None, Header(max_length=512)] = None) -> None:
     settings = get_settings()
     if not settings.local_demo_enabled:

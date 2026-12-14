@@ -2,16 +2,16 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
 from test_local_auth import PAYLOAD
 
 from core.settings import Settings
+from database.session import create_database_engine
+from database.testing import temporary_database
 from main import app
 from modules.ingress.schemas.handoffs import HandoffResult
 from modules.ingress.schemas.messages import IngressHeaders
@@ -25,7 +25,7 @@ class HandoffTests(unittest.TestCase):
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory(prefix="napas-handoff-")
         self.addCleanup(temporary.cleanup)
-        engine = create_engine(f"sqlite:///{Path(temporary.name).as_posix()}/test.db")
+        engine = create_database_engine(self.enterContext(temporary_database()))
         self.addCleanup(engine.dispose)
         Base.metadata.create_all(engine)
         for target, value in [

@@ -2,10 +2,11 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from uuid import UUID
 
-from sqlalchemy import or_, select, text
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from database.session import get_engine
+from database.transactions import begin_read, begin_write
 
 from ..exceptions import failure
 from ..models.payments import Payment
@@ -13,12 +14,12 @@ from ..models.payments import Payment
 
 @contextmanager
 def transaction(*, write: bool = False) -> Iterator[Session]:
-    engine = get_engine()
-    if engine.dialect.name != "sqlite":
-        raise failure(503, "LOCAL_DATABASE_UNSUPPORTED", "Demo switching chỉ hỗ trợ SQLite local; chưa kiểm chứng DBMS khác.")
-    with Session(engine, expire_on_commit=False) as session:
+    with Session(get_engine(), expire_on_commit=False) as session:
         try:
-            session.execute(text("BEGIN IMMEDIATE" if write else "BEGIN"))
+            if write:
+                begin_write(session, "switching")
+            else:
+                begin_read(session)
             yield session
             session.commit()
         except BaseException:
@@ -49,3 +50,31 @@ class PaymentRepository:
         self.session.add(payment)
         self.session.flush()
         return payment
+
+    def next_clearing_sequence(self) -> int:
+        # Chỉ gọi trong transaction ghi giữ khóa switching; ghi tuần tự nên thứ tự commit trùng thứ tự sequence.
+        return (self.session.scalar(select(func.max(Payment.clearing_sequence))) or 0) + 1
+
+    def clearing_watermark(self) -> int:
+        return self.session.scalar(select(func.max(Payment.clearing_sequence))) or 0
+
+    def clearing_feed(self, after: int, until: int, limit: int) -> "list[Payment]":
+        return list(
+            self.session.scalars(
+                select(Payment)
+                .where(Payment.clearing_sequence > after, Payment.clearing_sequence <= until)
+                .order_by(Payment.clearing_sequence)
+                .limit(limit)
+            )
+        )
+
+    def unresolved(self) -> dict[str, dict[str, int]]:
+        rows = self.session.execute(
+            select(Payment.processing_state, func.count(), func.coalesce(func.sum(Payment.amount), 0))
+            .where(Payment.processing_state.in_(["PROCESSING", "UNKNOWN"]))
+            .group_by(Payment.processing_state)
+        ).all()
+        totals = {state: {"count": 0, "amount": 0} for state in ["PROCESSING", "UNKNOWN"]}
+        for state, count, amount in rows:
+            totals[state] = {"count": count, "amount": int(amount)}
+        return totals

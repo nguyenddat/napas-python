@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from common.type_formatters import utc_now
 from database.session import get_engine
 from database.settings import DatabaseNotConfiguredError
+from database.transactions import begin_write
 from services.participants.modules.membership.models.membership import MembershipApplication, Participant
 
 from ..exceptions import MembershipConflictException, MembershipKeyGenerationException, MembershipNotFoundException, MembershipStorageException
@@ -36,9 +37,13 @@ TRANSITIONS = {
 
 
 @contextmanager
-def transaction() -> Iterator[Session]:
+def transaction(*, write: bool = True) -> Iterator[Session]:
     try:
         with Session(get_engine()) as session, session.begin():
+            # Nghiệp vụ quản trị/đăng nhập có đọc-rồi-ghi (đếm lần sai, chuyển trạng thái); ghi tuần tự trong phạm vi participants.
+            # Truy vấn chỉ đọc một câu lệnh (tra cứu cho gateway/switching) không lấy khóa ghi.
+            if write:
+                begin_write(session, "participants")
             yield session
     except IntegrityError as error:
         raise MembershipConflictException("Mã thành viên hoặc số đăng ký đã được sử dụng.") from error
@@ -135,7 +140,7 @@ def list_participants(status: str | None, limit: int, offset: int) -> list[Parti
 
 
 def get_participant(code: str) -> ParticipantResult:
-    with transaction() as session:
+    with transaction(write=False) as session:
         participant = ParticipantRepository(session).get_by_code(code)
         if participant is None:
             raise MembershipNotFoundException
@@ -145,7 +150,7 @@ def get_participant(code: str) -> ParticipantResult:
 
 def lookup_participant(code: str) -> ParticipantLookupResult:
     # 1. Chỉ đọc trạng thái và public key hiện hành; không đọc escrow, mật khẩu hoặc phiên.
-    with transaction() as session:
+    with transaction(write=False) as session:
         status, public_key = ParticipantRepository(session).get_lookup_by_code(code) or ("UNKNOWN", None)
         result = ParticipantLookupResult(status=status, public_key=public_key)
     return result

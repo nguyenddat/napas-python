@@ -13,18 +13,21 @@ from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from pydantic import SecretStr, ValidationError
-from sqlalchemy import create_engine, event, func, select
+from sqlalchemy import event, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from core.settings import Settings
+from database.session import create_database_engine
 from database.settings import DatabaseNotConfiguredError
+from database.testing import temporary_database
 from main import app
 from services.participants.modules.membership.models.membership import MembershipApplication, Participant, ParticipantStatusEvent
 
 ADMIN_KEY = "test-only-admin-key-with-at-least-32-chars"
 LOOKUP_KEY = "test-only-lookup-key-with-at-least-32-chars"
 SWITCHING_KEY = "test-only-switching-lookup-key-with-32-chars"
+SETTLEMENT_KEY = "test-only-settlement-lookup-key-with-32-chars"
 APPLICATION = {
     "legal_name": "Ngân hàng thử nghiệm A",
     "registration_number": "DEMO-REG-001",
@@ -41,7 +44,7 @@ class MembershipTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         directory = tempfile.TemporaryDirectory(prefix="napas-membership-")
         self.addCleanup(directory.cleanup)
-        self.engine = create_engine(f"sqlite:///{(Path(directory.name) / 'test.db').as_posix()}")
+        self.engine = create_database_engine(self.enterContext(temporary_database()))
         self.addCleanup(self.engine.dispose)
         config = Config(str(Path(__file__).resolve().parents[3] / "database/alembic.ini"))
         with self.engine.begin() as connection:
@@ -52,7 +55,13 @@ class MembershipTests(unittest.IsolatedAsyncioTestCase):
             ("modules.health.routes.get_engine", self.engine),
             (
                 "core.security.get_settings",
-                Settings(_env_file=None, admin_key=SecretStr(ADMIN_KEY), gateway_lookup_key=LOOKUP_KEY, switching_lookup_key=SWITCHING_KEY),
+                Settings(
+                    _env_file=None,
+                    admin_key=SecretStr(ADMIN_KEY),
+                    gateway_lookup_key=LOOKUP_KEY,
+                    switching_lookup_key=SWITCHING_KEY,
+                    settlement_lookup_key=SETTLEMENT_KEY,
+                ),
             ),
             ("modules.health.routes.get_settings", Settings(_env_file=None, admin_key=SecretStr(ADMIN_KEY))),
             ("modules.membership.services.member_security.get_settings", Settings(_env_file=None, allow_admin_key_export=True)),
@@ -359,7 +368,10 @@ class MembershipTests(unittest.IsolatedAsyncioTestCase):
         path = "/internal/v1/participants/BANK-A"
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://participants.test") as client:
             self.assertEqual((await client.get(path, headers={"X-Switching-Key": SWITCHING_KEY})).json()["status"], "INACTIVE")
+            self.assertEqual((await client.get(path, headers={"X-Settlement-Key": SETTLEMENT_KEY})).json()["status"], "INACTIVE")
             for headers in [
+                {"X-Settlement-Key": SWITCHING_KEY},
+                {"X-Switching-Key": SETTLEMENT_KEY, "X-Settlement-Key": SETTLEMENT_KEY},
                 {"X-Switching-Key": LOOKUP_KEY},
                 {"X-Gateway-Key": SWITCHING_KEY},
                 {"X-Switching-Key": ADMIN_KEY},
@@ -402,7 +414,12 @@ class LookupSettingsTests(unittest.TestCase):
             with self.assertRaises(ValidationError) as failure:
                 Settings(_env_file=None, admin_key=secret, gateway_lookup_key=secret)
             self.assertNotIn(ADMIN_KEY, str(failure.exception))
-        for changes in [{"switching_lookup_key": ADMIN_KEY}, {"switching_lookup_key": LOOKUP_KEY}]:
+        for changes in [
+            {"switching_lookup_key": ADMIN_KEY},
+            {"switching_lookup_key": LOOKUP_KEY},
+            {"settlement_lookup_key": ADMIN_KEY},
+            {"switching_lookup_key": SWITCHING_KEY, "settlement_lookup_key": SWITCHING_KEY},
+        ]:
             with self.assertRaises(ValidationError):
                 Settings(_env_file=None, admin_key=ADMIN_KEY, gateway_lookup_key=LOOKUP_KEY, **changes)
         settings = Settings(_env_file=None, admin_key=ADMIN_KEY, gateway_lookup_key=LOOKUP_KEY)

@@ -1,5 +1,5 @@
 # Deployment của hệ thống NAPAS, độc lập với mọi ngân hàng thành viên.
-# Ngân hàng chỉ thấy hai cổng publish: gateway (38000) và cổng thành viên/vận hành (38030); participants/switching không publish.
+# Ngân hàng chỉ thấy hai cổng publish: gateway (38000) và cổng thành viên/vận hành (38030); participants/switching/settlement không publish.
 # Switching gọi adapter của ngân hàng qua địa chỉ host đã publish, không dùng chung network Docker với ngân hàng.
 # Secret dưới đây là secret dev cố định của bài tập lớn. Xem docs/handbook/docker-local.md.
 name: napas
@@ -12,8 +12,9 @@ x-image: &image
   restart: unless-stopped
   networks: [core]
 
+# Database trung tâm NAPAS là PostgreSQL trong network core, không publish ra host; mật khẩu là secret dev cố định.
 x-database: &database
-  NAPAS_DATABASE_URL: sqlite:////data/central.db
+  NAPAS_DATABASE_URL: postgresql+psycopg://napas:dev-postgres-password-0000000000000000@postgres:5432/napas
 
 x-switching-env: &switching-env
   <<: *database
@@ -26,6 +27,8 @@ x-switching-env: &switching-env
   NAPAS_SWITCHING_GATEWAY_KEY: dev-gateway-internal-key-0000000000000000
   NAPAS_SWITCHING_PARTICIPANTS_URL: http://participants:8001
   NAPAS_SWITCHING_PARTICIPANTS_LOOKUP_KEY: dev-switching-lookup-key-000000000000000000
+  # Khóa riêng cho settlement kéo feed giao dịch ACCEPTED.
+  NAPAS_SWITCHING_SETTLEMENT_KEY: dev-settlement-feed-key-00000000000000000000
   # Danh bạ kết nối ngân hàng thành viên: địa chỉ adapter do từng ngân hàng publish và khóa riêng thỏa thuận với từng ngân hàng.
   NAPAS_SWITCHING_BANK_ENDPOINTS: '{"BANK_A": "http://host.docker.internal:38110", "BANK_B": "http://host.docker.internal:38120"}'
   NAPAS_SWITCHING_BANK_KEYS: '{"BANK_A": "dev-bank-a-switch-key-00000000000000000000", "BANK_B": "dev-bank-b-switch-key-00000000000000000000"}'
@@ -35,18 +38,45 @@ x-switching-env: &switching-env
   NAPAS_SWITCHING_OPERATOR_ORIGIN: http://localhost:38030
   NAPAS_SWITCHING_SECURE_COOKIES: "false"
 
+x-settlement-env: &settlement-env
+  <<: *database
+  NAPAS_SETTLEMENT_HOST: 0.0.0.0
+  NAPAS_SETTLEMENT_PORT: "8003"
+  NAPAS_SETTLEMENT_LOCAL_DEMO_ENABLED: "true"
+  NAPAS_SETTLEMENT_ADMIN_KEY: dev-settlement-admin-key-00000000000000000000
+  NAPAS_SETTLEMENT_OPERATOR_ORIGIN: http://localhost:38030
+  NAPAS_SETTLEMENT_SWITCHING_URL: http://switching:8002
+  NAPAS_SETTLEMENT_SWITCHING_FEED_KEY: dev-settlement-feed-key-00000000000000000000
+  NAPAS_SETTLEMENT_GATEWAY_KEY: dev-gateway-settlement-key-0000000000000000000
+  NAPAS_SETTLEMENT_PARTICIPANTS_URL: http://participants:8001
+  NAPAS_SETTLEMENT_PARTICIPANTS_LOOKUP_KEY: dev-settlement-lookup-key-000000000000000000
+
 x-healthcheck: &healthcheck
   interval: 3s
   timeout: 3s
   retries: 20
 
 services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: napas
+      POSTGRES_USER: napas
+      POSTGRES_PASSWORD: dev-postgres-password-0000000000000000
+    volumes: [postgres-data:/var/lib/postgresql]
+    networks: [core]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "pg_isready", "-U", "napas", "-d", "napas"]
+
   migrate:
     <<: *image
     restart: "no"
     environment: *database
     command: ["alembic", "-c", "database/alembic.ini", "upgrade", "head"]
-    volumes: [central-data:/data]
+    depends_on:
+      postgres: {condition: service_healthy}
 
   participants:
     <<: *image
@@ -59,10 +89,10 @@ services:
       NAPAS_PARTICIPANTS_ADMIN_KEY: dev-participants-admin-key-000000000000000
       NAPAS_PARTICIPANTS_GATEWAY_LOOKUP_KEY: dev-gateway-lookup-key-0000000000000000000
       NAPAS_PARTICIPANTS_SWITCHING_LOOKUP_KEY: dev-switching-lookup-key-000000000000000000
+      NAPAS_PARTICIPANTS_SETTLEMENT_LOOKUP_KEY: dev-settlement-lookup-key-000000000000000000
       NAPAS_PARTICIPANTS_KEY_DELIVERY_SECRET: RYubJe+owU0eCS4w6Ox+LLGF0EAuE59JQu6cwQqQBTQ=
       NAPAS_PARTICIPANTS_MEMBER_ORIGIN: http://localhost:38030
       NAPAS_PARTICIPANTS_SECURE_COOKIES: "false"
-    volumes: [central-data:/data]
     depends_on:
       migrate: {condition: service_completed_successfully}
     healthcheck:
@@ -84,10 +114,11 @@ services:
       # Mạng nội bộ NAPAS dev chưa có TLS; opt-in rõ ràng, mặc định gateway bắt buộc HTTPS ngoài loopback.
       NAPAS_PARTICIPANTS_ALLOW_PRIVATE_HTTP: "true"
       NAPAS_SWITCHING_URL: http://switching:8002
+      NAPAS_SETTLEMENT_URL: http://settlement:8003
+      NAPAS_SETTLEMENT_KEY: dev-gateway-settlement-key-0000000000000000000
     ports:
       - "127.0.0.1:38000:8000"
       - "${HOST_BRIDGE_IP:?Chạy deploy/up.sh hoặc đặt HOST_BRIDGE_IP}:38000:8000"
-    volumes: [central-data:/data]
     depends_on:
       participants: {condition: service_healthy}
     healthcheck:
@@ -100,7 +131,6 @@ services:
     working_dir: /app/services/switching
     environment: *switching-env
     extra_hosts: ["host.docker.internal:host-gateway"]
-    volumes: [central-data:/data]
     depends_on:
       gateway: {condition: service_healthy}
     healthcheck:
@@ -115,9 +145,32 @@ services:
       <<: *switching-env
       NAPAS_SWITCHING_HANDOFF_WORKER_ENABLED: "true"
     extra_hosts: ["host.docker.internal:host-gateway"]
-    volumes: [central-data:/data]
     depends_on:
       switching: {condition: service_healthy}
+
+  settlement:
+    <<: *image
+    command: ["python", "main.py"]
+    working_dir: /app/services/settlement
+    environment: *settlement-env
+    depends_on:
+      switching: {condition: service_healthy}
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/ready', timeout=2)"]
+
+  # Chốt phiên bù trừ tự động là opt-in: chỉ chạy khi bật profile auto-clearing (NAPAS_AUTO_CLEARING=1 deploy/up.sh).
+  auto-cutoff:
+    <<: *image
+    profiles: ["auto-clearing"]
+    command: ["python", "cutoff_worker.py"]
+    working_dir: /app/services/settlement
+    environment:
+      <<: *settlement-env
+      NAPAS_SETTLEMENT_AUTO_CUTOFF_ENABLED: "true"
+      NAPAS_SETTLEMENT_AUTO_CUTOFF_INTERVAL: "${NAPAS_AUTO_CUTOFF_INTERVAL:-120}"
+    depends_on:
+      settlement: {condition: service_healthy}
 
   frontend:
     build: ../../frontend
@@ -127,6 +180,7 @@ services:
       HOSTNAME: 0.0.0.0
       PARTICIPANTS_URL: http://participants:8001
       SWITCHING_URL: http://switching:8002
+      SETTLEMENT_URL: http://settlement:8003
       MEMBER_ORIGIN: http://localhost:38030
       OPERATOR_ORIGIN: http://localhost:38030
     ports:
@@ -136,6 +190,7 @@ services:
     depends_on:
       participants: {condition: service_healthy}
       switching: {condition: service_healthy}
+      settlement: {condition: service_healthy}
 
   admin:
     <<: *image
@@ -150,4 +205,4 @@ networks:
   core:
 
 volumes:
-  central-data:
+  postgres-data:

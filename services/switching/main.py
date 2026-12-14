@@ -10,7 +10,7 @@ from core.settings import get_settings
 from database.session import get_engine
 from database.settings import DatabaseNotConfiguredError
 from modules.operator.routes.access import router as operator_router
-from modules.payments.routes.payments import internal_router, router
+from modules.payments.routes.payments import feed_router, internal_router, router
 from modules.payments.services.clients import request as upstream_request
 from services.switching.common.base_model import Base
 
@@ -18,6 +18,7 @@ app = FastAPI(title="napas-switching (LOCAL_DEMO)", debug=False)
 app.include_router(router)
 app.include_router(operator_router)
 app.include_router(internal_router)
+app.include_router(feed_router)
 
 
 @app.middleware("http")

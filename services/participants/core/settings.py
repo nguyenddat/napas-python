@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     admin_key: SecretStr | None = Field(default=None, min_length=32, max_length=512)
     gateway_lookup_key: SecretStr | None = Field(default=None, min_length=32, max_length=512)
     switching_lookup_key: SecretStr | None = Field(default=None, min_length=32, max_length=512)
+    settlement_lookup_key: SecretStr | None = Field(default=None, min_length=32, max_length=512)
     key_delivery_secret: SecretStr | None = None
     allow_admin_key_export: bool = False
     openbao_url: str | None = None
@@ -32,7 +33,11 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def validate_distinct_credentials(self) -> Self:
         # Mỗi bên gọi có credential riêng; không credential nào được trùng admin key hoặc trùng nhau.
-        configured = [key.get_secret_value().encode() for key in [self.admin_key, self.gateway_lookup_key, self.switching_lookup_key] if key]
+        configured = [
+            key.get_secret_value().encode()
+            for key in [self.admin_key, self.gateway_lookup_key, self.switching_lookup_key, self.settlement_lookup_key]
+            if key
+        ]
         for index, value in enumerate(configured):
             if any(compare_digest(value, other) for other in configured[index + 1 :]):
                 raise ValueError("Lookup credentials must differ from admin credential and from each other")

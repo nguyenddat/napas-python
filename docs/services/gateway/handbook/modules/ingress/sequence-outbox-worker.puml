@@ -6,7 +6,7 @@ skinparam shadowing false
 skinparam maxMessageSize 85
 participant "Switching worker\ntiến trình riêng opt-in" as W
 participant "Gateway handoff HTTP" as G
-database "DB toàn cục\ningress_handoffs" as D
+database "DB toàn cục PostgreSQL\ningress_handoffs" as D
 participant "Switching payment service" as S
 actor "Vận hành backend có quyền" as O
 
@@ -14,7 +14,7 @@ note over W,G: Poll nền độc lập với response ingress; không có broker
 loop Mỗi vòng tối đa một claim, chờ 1 giây sau vòng
   W -> G: POST /v1/gateway/handoffs/claim + X-Internal-Key
   G -> G: Xác thực key; 503 thiếu cấu hình / 401 sai key
-  G -> D: BEGIN IMMEDIATE; tìm PENDING đến hạn hoặc LEASED hết hạn
+  G -> D: BEGIN; khóa ghi gateway; tìm PENDING đến hạn hoặc LEASED hết hạn
   alt Không có việc
     G -> D: COMMIT
     G --> W: 200 null
@@ -28,7 +28,7 @@ loop Mỗi vòng tối đa một claim, chờ 1 giây sau vòng
     ref over W,S: Xem sequence-thanh-toan.puml; commit ý định/bằng chứng,\nUNKNOWN không bỏ hold; không tạo lệnh khác khi retry
     S --> W: ACCEPTED / REJECTED / UNKNOWN / PROCESSING hoặc lỗi
     W -> G: POST .../{receipt_id}/result + key + lease token
-    G -> D: BEGIN IMMEDIATE; đọc job và kiểm tra fencing
+    G -> D: BEGIN; khóa ghi gateway; đọc job và kiểm tra fencing
     alt Ack DELIVERED lặp cùng token/payment/bằng chứng đã ghi
       G -> D: COMMIT không ghi thêm
       G --> W: 200 kết quả cũ
@@ -57,7 +57,7 @@ G -> D: BEGIN đọc trạng thái; COMMIT
 G --> O: Delivery, attempts, lỗi và payment ID nếu có
 O -> O: Đối soát payment/adapter; sửa nguyên nhân
 O -> G: POST .../{receipt_id}/retry + key
-G -> D: BEGIN IMMEDIATE; chỉ cho FAILED
+G -> D: BEGIN; khóa ghi gateway; chỉ cho FAILED
 alt Job không có / chưa FAILED
   G -> D: ROLLBACK
   G --> O: 404 / 409

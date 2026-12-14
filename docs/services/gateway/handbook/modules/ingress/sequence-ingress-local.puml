@@ -8,7 +8,7 @@ actor "Backend ngân hàng gửi" as B
 participant "Gateway route\nmessages" as G
 participant "Ingress service\naccept_message" as S
 participant "Participants HTTP\n/internal/v1/participants" as P
-database "DB toàn cục\nreceipt / auth / nonce / handoff" as D
+database "DB toàn cục PostgreSQL\nreceipt / auth / nonce / handoff" as D
 
 note over B,P: Tiền đề: đã phê duyệt, nhận khóa, chứng minh sở hữu khóa và được kích hoạt ACTIVE;\nbackend ngân hàng giữ private key tương ứng public key hiện hành.\nCookie member/operator không xác thực ngân hàng với gateway.
 B -> G: POST /v1/gateway/message\nXML bytes gốc + header + chữ ký
@@ -55,7 +55,7 @@ break Bên nhận khác ACTIVE / lookup lỗi
   G --> B: 422 PARTICIPANT_UNACCEPTABLE / 503
 end
 
-S -> D: 5. BEGIN IMMEDIATE (chỉ SQLite local)
+S -> D: 5. BEGIN; khóa ghi gateway (pg_advisory_xact_lock, PostgreSQL)
 S -> D: Tìm sender + nonce
 alt Nonce đã có
   alt Timestamp và payload hash trùng

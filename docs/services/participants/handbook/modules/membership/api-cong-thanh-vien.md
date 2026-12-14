@@ -337,7 +337,7 @@ Setup môi trường kiểm tra riêng từ gốc repository; chỉ trỏ URL v�
 
 ```powershell
 uv sync --all-packages --locked
-$env:NAPAS_DATABASE_URL = 'sqlite:///member-portal-disposable.db'
+$env:NAPAS_DATABASE_URL = 'postgresql+psycopg://napas@127.0.0.1:55433/member_portal_disposable'
 uv run --locked alembic -c database/alembic.ini upgrade head
 uv run --locked alembic -c database/alembic.ini current
 uv run --locked --directory services/participants python main.py
@@ -357,10 +357,10 @@ uv run --locked ruff format --check database services/participants
 uv run --locked python -m compileall -q database services/participants
 ```
 
-Unittest dùng SQLite tạm đã áp dụng migration, bao phủ credentials sai, quyền quản trị/thành viên chéo,
+Unittest dùng database PostgreSQL tạm đã áp dụng migration, bao phủ credentials sai, quyền quản trị/thành viên chéo,
 CSRF, expiry/logout/reprovision/termination, cạnh tranh claim, crypto/storage rollback, bảo toàn public key cũ
 và chứng minh khóa ([test_key_registration.py](../../../../../../services/participants/tests/test_key_registration.py)).
 Đã kiểm tra OpenBao local bằng dữ liệu giả; xem [bằng chứng KMS](../../../../../reports/kms-local-2026-12-13.md).
-Chưa chứng minh trên DBMS production, HSM phần cứng hoặc tải lớn; không có tự dọn phiên hết hạn theo lịch.
+Chưa chứng minh trên PostgreSQL production, HSM phần cứng hoặc tải lớn; không có tự dọn phiên hết hạn theo lịch.
 
 Xem [hướng dẫn frontend](../../../../../../frontend/README.md) và [dữ liệu](du-lieu.md).

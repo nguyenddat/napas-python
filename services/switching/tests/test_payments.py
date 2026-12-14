@@ -1,22 +1,19 @@
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
-from pathlib import Path
 from unittest.mock import patch
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import httpx
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select
 
 from core.settings import Settings
+from database.session import create_database_engine
+from database.testing import temporary_database
 from main import app
-from modules.payments.models.payments import LedgerEntry, Payment
-from modules.payments.repositories.payments import transaction
-from modules.payments.schemas.payments import BatchCreate, FundingCreate, Instruction, ProcessReceipt
-from modules.payments.services import payments, settlement
+from modules.payments.schemas.payments import Instruction, ProcessReceipt
+from modules.payments.services import clearing_feed, payments
 from modules.payments.services.handoff_worker import run_once
 from services.switching.common.base_model import Base
 
@@ -25,12 +22,12 @@ class PaymentTests(unittest.TestCase):
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory(prefix="napas-switch-test-")
         self.addCleanup(temporary.cleanup)
-        self.engine = create_engine(f"sqlite:///{Path(temporary.name).as_posix()}/test.db")
+        self.engine = create_database_engine(self.enterContext(temporary_database()))
         self.addCleanup(self.engine.dispose)
         Base.metadata.create_all(self.engine)
         for target, value in [
             ("modules.payments.repositories.payments.get_engine", self.engine),
-            ("core.security.get_settings", Settings(_env_file=None, local_demo_enabled=True, admin_key="x" * 32)),
+            ("core.security.get_settings", Settings(_env_file=None, local_demo_enabled=True, admin_key="x" * 32, settlement_key="s" * 32)),
         ]:
             mocked = patch(target, return_value=value)
             mocked.start()
@@ -46,9 +43,6 @@ class PaymentTests(unittest.TestCase):
         bank_directory = patch("modules.payments.services.payments.get_settings", return_value=directory)
         bank_directory.start()
         self.addCleanup(bank_directory.stop)
-        funding_active = patch("modules.payments.services.settlement.require_active")
-        funding_active.start()
-        self.addCleanup(funding_active.stop)
         self.instruction = Instruction(
             message_id="DEMO001",
             source_bank="BANK_A",
@@ -81,15 +75,14 @@ class PaymentTests(unittest.TestCase):
             self.assertEqual(self.client.get("/v1/payments", headers=self.headers).status_code, 503)
         self.assertEqual(self.client.post("/v1/payments", headers=self.headers, json={"receipt_id": "bad"}).status_code, 422)
         self.assertEqual(self.client.get(f"/v1/payments/{uuid4()}", headers=self.headers).status_code, 404)
-        for amount in [True, "1", 1.5, 0, -1]:
-            response = self.client.post(
-                "/v1/settlement/fundings", headers=self.headers, json={"request_id": str(uuid4()), "bank": "BANK_A", "amount": amount}
-            )
-            self.assertEqual(response.status_code, 422)
+        # Bù trừ/quyết toán đã tách sang service settlement; switching không còn route này.
+        for path in ["/v1/clearing/batches", "/v1/settlement/fundings"]:
+            self.assertEqual(self.client.post(path, headers=self.headers, json={}).status_code, 404)
 
     def test_payment_retry_and_conflicting_business_identifier(self) -> None:
         payment, receipt = self.accepted()
-        self.assertEqual((payment.processing_state, payment.settlement_state), ("ACCEPTED", "PENDING"))
+        self.assertEqual((payment.processing_state, payment.clearing_sequence), ("ACCEPTED", 1))
+        self.assertIsNotNone(payment.accepted_at)
         with patch("modules.payments.services.clients.credit_receiver") as bank:
             self.assertEqual(payments.process(receipt).id, payment.id)
             bank.assert_not_called()
@@ -141,8 +134,8 @@ class PaymentTests(unittest.TestCase):
         self.assertEqual(item.processing_state, "PROCESSING")
         with patch("modules.payments.services.clients.credit_receiver", return_value={"status": "UNKNOWN", "reference": None, "reason": "TIMEOUT"}):
             self.assertEqual(payments.dispatch(item.id).processing_state, "UNKNOWN")
-        with self.assertRaises(HTTPException):
-            settlement.create_batch(BatchCreate(request_id=uuid4(), business_date=date.today()))
+        self.assertEqual(clearing_feed.feed(0, None, 10).items, [])
+        self.assertEqual(clearing_feed.feed(0, None, 10).unresolved["UNKNOWN"].model_dump(), {"count": 1, "amount": 100})
         with patch(
             "modules.payments.services.clients.credit_receiver", return_value={"status": "ACCEPTED", "reference": "proof", "reason": "POSTED_LOCAL"}
         ):
@@ -163,7 +156,7 @@ class PaymentTests(unittest.TestCase):
                 patch("modules.payments.services.clients.credit_receiver") as bank,
             ):
                 payment = payments.process(receipt)
-                self.assertEqual((payment.processing_state, payment.reason, payment.settlement_state), ("REJECTED", reason, "NOT_ELIGIBLE"))
+                self.assertEqual((payment.processing_state, payment.reason, payment.clearing_sequence), ("REJECTED", reason, None))
                 self.assertEqual(payments.process(receipt).id, payment.id)
                 self.assertEqual(payments.dispatch(payment.id).processing_state, "REJECTED")
                 bank.assert_not_called()
@@ -194,47 +187,34 @@ class PaymentTests(unittest.TestCase):
         self.assertEqual((outcome["delivery_state"], outcome["processing_state"]), ("DELIVERED", "REJECTED"))
         bank.assert_not_called()
 
-    def test_rejected_never_enters_clearing(self) -> None:
-        payment, _ = self.accepted()
-        with transaction(write=True) as session:
-            session.get(Payment, payment.id).processing_state = "REJECTED"
-        with self.assertRaises(HTTPException) as caught:
-            settlement.create_batch(BatchCreate(request_id=uuid4(), business_date=date.today()))
-        self.assertEqual(caught.exception.detail["code"], "NO_ELIGIBLE_PAYMENTS")
-
-    def test_netting_funding_and_settlement_money_invariants(self) -> None:
+    def test_clearing_feed_orders_accepted_payments_and_reports_unresolved(self) -> None:
         first, _ = self.accepted(amount=100)
         second, _ = self.accepted(message_id="DEMO002", source_bank="BANK_B", destination_bank="BANK_A", amount=70)
-        request = BatchCreate(request_id=uuid4(), business_date=date.today())
-        batch = settlement.create_batch(request)
-        identifier = UUID(batch["id"])
-        self.assertEqual(batch["positions"], {"BANK_A": -30, "BANK_B": 30})
-        self.assertEqual(set(batch["payment_ids"]), {str(first.id), str(second.id)})
-        self.assertEqual(settlement.create_batch(request)["id"], batch["id"])
-        self.assertEqual(payments.get(first.id).settlement_state, "BATCHED")
-        with self.assertRaises(HTTPException) as caught:
-            settlement.settle(identifier)
-        self.assertEqual(caught.exception.detail["code"], "SETTLEMENT_FUNDS_UNAVAILABLE")
-        self.assertEqual(settlement.get_batch(identifier)["state"], "CLEARED")
-        self.assertEqual(settlement.accounts(), [])
-        self.assertEqual(settlement.ledger(100, 0), [])
-        funding = FundingCreate(request_id=uuid4(), bank="BANK_A", amount=100)
-        self.assertEqual(settlement.fund(funding)["id"], settlement.fund(funding)["id"])
-        with self.assertRaises(HTTPException):
-            settlement.fund(funding.model_copy(update={"amount": 101}))
-        settled = settlement.settle(identifier)
-        self.assertEqual(settled["state"], "SETTLED_LOCAL")
-        self.assertEqual(settlement.settle(identifier), settled)
-        self.assertEqual({account["bank"]: account["balance"] for account in settlement.accounts()}, {"BANK_A": 70, "BANK_B": 30})
-        self.assertEqual(payments.get(first.id).settlement_state, "SETTLED_LOCAL")
-        entries = settlement.ledger(100, 0)
-        self.assertEqual(len(entries), 4)
-        self.assertEqual(sum(entry["amount"] for entry in entries), 0)
-        self.assertEqual(sum(entry["amount"] for entry in entries if entry["reference"] == settled["settlement_reference"]), 0)
-        self.assertTrue(settlement.reconcile_ledger()["balanced"])
-        with transaction(write=True) as session:
-            session.scalar(select(LedgerEntry)).amount += 1
-        self.assertFalse(settlement.reconcile_ledger()["balanced"])
+        with (
+            patch(
+                "modules.payments.services.clients.load_instruction", return_value=(self.instruction.model_copy(update={"message_id": "X3"}), "x3")
+            ),
+            patch("modules.payments.services.clients.credit_receiver", return_value={"status": "UNKNOWN", "reference": None, "reason": "TIMEOUT"}),
+        ):
+            payments.process(ProcessReceipt(receipt_id=uuid4(), local_demo_authorized=True))
+        self.accepted(message_id="DEMO004", amount=5)
+        # 1. Khóa riêng của settlement; thiếu hoặc sai khóa không đọc được feed.
+        self.assertEqual(self.client.get("/internal/clearing-feed").status_code, 401)
+        self.assertEqual(self.client.get("/internal/clearing-feed", headers={"X-Settlement-Key": "x" * 32}).status_code, 401)
+        self.assertEqual(self.client.get("/internal/clearing-feed", headers={"X-Internal-Key": "s" * 32}).status_code, 401)
+        headers = {"X-Settlement-Key": "s" * 32}
+        # 2. Con trỏ tăng dần, has_more đúng, until cố định điểm chốt; UNKNOWN chỉ được đếm, không trả về item.
+        page = self.client.get("/internal/clearing-feed", params={"limit": 2}, headers=headers).json()
+        self.assertEqual([item["payment_id"] for item in page["items"]], [str(first.id), str(second.id)])
+        self.assertEqual((page["high_watermark"], page["has_more"]), (3, True))
+        self.assertEqual(page["unresolved"], {"PROCESSING": {"count": 0, "amount": 0}, "UNKNOWN": {"count": 1, "amount": 100}})
+        rest = self.client.get("/internal/clearing-feed", params={"after": 2, "until": 2}, headers=headers).json()
+        self.assertEqual((rest["items"], rest["high_watermark"], rest["has_more"]), ([], 2, False))
+        rest = self.client.get("/internal/clearing-feed", params={"after": 2}, headers=headers).json()
+        self.assertEqual([(item["sequence"], item["amount"]) for item in rest["items"]], [(3, 5)])
+        self.assertEqual(self.client.get("/internal/clearing-feed", params={"limit": 501}, headers=headers).status_code, 422)
+        with patch("core.security.get_settings", return_value=Settings(_env_file=None, local_demo_enabled=True)):
+            self.assertEqual(self.client.get("/internal/clearing-feed", headers=headers).status_code, 503)
 
     def test_ready_checks_all_tables_configuration_and_authenticated_dependencies(self) -> None:
         settings = Settings(_env_file=None, local_demo_enabled=True, admin_key="x" * 32)
@@ -312,7 +292,7 @@ class PaymentTests(unittest.TestCase):
             self.assertEqual([call.args[0] for call in bank.call_args_list], [original.id, original.id])
             self.assertEqual(payments.list_payments(10, 0)[0].processing_state, "ACCEPTED")
 
-    def test_concurrent_payment_batch_and_settlement_do_not_duplicate(self) -> None:
+    def test_concurrent_payment_keeps_one_clearing_sequence(self) -> None:
         receipt = ProcessReceipt(receipt_id=uuid4(), local_demo_authorized=True)
         with (
             patch("modules.payments.services.clients.load_instruction", return_value=(self.instruction, "same")),
@@ -325,15 +305,7 @@ class PaymentTests(unittest.TestCase):
             results = list(pool.map(lambda _: payments.process(receipt), range(5)))
         self.assertEqual(len({result.id for result in results}), 1)
         self.assertEqual(bank.call_count, 1)
-        request = BatchCreate(request_id=uuid4(), business_date=date.today())
-        with ThreadPoolExecutor(max_workers=5) as pool:
-            batches = list(pool.map(lambda _: settlement.create_batch(request), range(5)))
-        self.assertEqual(len({batch["id"] for batch in batches}), 1)
-        settlement.fund(FundingCreate(request_id=uuid4(), bank="BANK_A", amount=100))
-        with ThreadPoolExecutor(max_workers=5) as pool:
-            list(pool.map(lambda _: settlement.settle(UUID(batches[0]["id"])), range(5)))
-        with transaction() as session:
-            self.assertEqual(len(list(session.scalars(select(LedgerEntry)))), 4)
+        self.assertEqual(payments.list_payments(10, 0)[0].clearing_sequence, 1)
 
 
 if __name__ == "__main__":

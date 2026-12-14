@@ -7,6 +7,8 @@ from fastapi.responses import JSONResponse
 from core.settings import get_settings
 from modules.health.routes import router as health_router
 from modules.ingress.exceptions import ParticipantUnacceptableError
+from modules.ingress.routes.account_inquiry import router as account_inquiry_router
+from modules.ingress.routes.clearing_report import router as clearing_report_router
 from modules.ingress.routes.handoffs import router as handoff_router
 from modules.ingress.routes.messages import router as ingress_router
 from modules.ingress.routes.status import router as status_router
@@ -18,6 +20,8 @@ app.include_router(health_router)
 app.include_router(ingress_router)
 app.include_router(handoff_router)
 app.include_router(status_router)
+app.include_router(clearing_report_router)
+app.include_router(account_inquiry_router)
 
 
 @app.exception_handler(RequestValidationError)

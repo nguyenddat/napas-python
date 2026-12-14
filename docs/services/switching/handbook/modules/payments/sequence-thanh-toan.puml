@@ -6,7 +6,7 @@ skinparam shadowing false
 skinparam maxMessageSize 85
 actor "Operator có quyền / worker đã opt-in" as C
 participant "Switching payment service" as S
-database "DB toàn cục\nswitch_payments" as D
+database "DB toàn cục PostgreSQL\nswitch_payments" as D
 participant "Gateway HTTP" as G
 participant "Participants HTTP\n/internal lookup" as P
 participant "Ngân hàng nhận\n(adapter riêng)" as R
@@ -33,7 +33,7 @@ else Chưa có
   break Participants lỗi / credential sai
     S --> C: 503 PARTICIPANTS_UNAVAILABLE; chưa tạo payment, worker RETRY
   end
-  S -> D: BEGIN IMMEDIATE; kiểm tra lại receipt hoặc sender+MsgId
+  S -> D: BEGIN; khóa ghi switching; kiểm tra lại receipt hoặc sender+MsgId
   alt Đã có, fingerprint khác
     S -> D: ROLLBACK
     S --> C: 409 PAYMENT_IDEMPOTENCY_CONFLICT
@@ -63,8 +63,8 @@ else Chưa có
       R --x S: Chưa rõ ngân hàng nhận đã commit hay chưa
       S -> S: Kết quả UNKNOWN; không tự giải phóng tiền
     end
-    S -> D: BEGIN IMMEDIATE; chỉ đổi PROCESSING/UNKNOWN; COMMIT
-    S --> C: Payment; ACCEPTED vẫn settlement PENDING
+    S -> D: BEGIN; khóa ghi switching; chỉ đổi PROCESSING/UNKNOWN;\nACCEPTED gán clearing_sequence + accepted_at; COMMIT
+    S --> C: Payment; ACCEPTED nhận clearing_sequence (vào feed settlement), chưa bù trừ
   end
 end
 

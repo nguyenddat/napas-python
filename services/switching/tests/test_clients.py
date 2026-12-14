@@ -9,7 +9,8 @@ import httpx
 from fastapi import HTTPException
 
 from core.settings import Settings
-from modules.payments.services import clients
+from modules.payments.schemas.payments import AccountInquiryRequest
+from modules.payments.services import clients, inquiry
 
 EXAMPLE = (Path(__file__).resolve().parents[3] / "docs/services/gateway/handbook/modules/ingress/examples/pacs.008.001.08.xml").read_bytes()
 PAYLOAD = EXAMPLE.replace(b"SIMULATOR", b"BANK_DEMO")
@@ -82,6 +83,67 @@ class ClientTests(unittest.TestCase):
             with patch("modules.payments.services.clients.request") as request:
                 self.assertEqual(clients.credit_receiver(identifier, "BANK_C", {"message_id": "demo"})["status"], "UNKNOWN")
                 request.assert_not_called()
+
+    def test_account_inquiry_goes_through_receiver_adapter_after_membership_checks(self) -> None:
+        settings = Settings(
+            _env_file=None,
+            bank_endpoints={"BANK_A": "http://bank-a.test", "BANK_B": "http://bank-b.test/"},
+            bank_keys={"BANK_A": "a" * 32, "BANK_B": "b" * 32},
+        )
+        data = AccountInquiryRequest(source_bank="BANK_A", destination_bank="BANK_B", account_number="200001")
+
+        def reply(**changes):
+            def answer(method, url, header, key, json):
+                body = {"inquiry_id": json["inquiry_id"], "status": "FOUND", "account_name": "TRAN BINH", **changes}
+                return httpx.Response(200, json=body, request=httpx.Request(method, url))
+
+            return answer
+
+        with (
+            patch("modules.payments.services.inquiry.get_settings", return_value=settings),
+            patch("modules.payments.services.inquiry.require_active") as active,
+        ):
+            # 1. Gọi đúng adapter ngân hàng nhận bằng khóa riêng của ngân hàng đó, sau khi kiểm tra hai bên ACTIVE.
+            with patch("modules.payments.services.inquiry.request", side_effect=reply()) as request:
+                result = inquiry.inquire(data)
+            self.assertEqual((result.status, result.account_name, result.source_bank), ("FOUND", "TRAN BINH", "BANK_A"))
+            method, url, header, key = request.call_args.args
+            self.assertEqual(
+                (method, url, header, key.get_secret_value()),
+                ("POST", "http://bank-b.test/internal/switch/accounts/inquiry", "X-Switch-Key", "b" * 32),
+            )
+            self.assertEqual([call.args[0] for call in active.call_args_list], ["BANK_A", "BANK_B"])
+            with patch("modules.payments.services.inquiry.request", side_effect=reply(status="NOT_FOUND", account_name=None)):
+                self.assertEqual(inquiry.inquire(data).status, "NOT_FOUND")
+            # 2. Phản hồi sai hợp đồng, sai inquiry_id hoặc lỗi mạng trả 503, không đoán tên.
+            for side_effect in [
+                reply(inquiry_id=str(uuid4())),
+                reply(status="MAYBE"),
+                reply(account_name=None),
+                reply(status="NOT_FOUND"),
+                httpx.ReadTimeout("timeout"),
+            ]:
+                with patch("modules.payments.services.inquiry.request", side_effect=side_effect):
+                    with self.assertRaises(HTTPException) as caught:
+                        inquiry.inquire(data)
+                    self.assertEqual(caught.exception.detail["code"], "BANK_INQUIRY_UNAVAILABLE")
+            # 3. Cùng ngân hàng hoặc ngân hàng chưa có trong danh bạ bị từ chối trước khi gọi ra ngoài.
+            with patch("modules.payments.services.inquiry.request") as request:
+                for changes, code in [({"destination_bank": "BANK_A"}, 422), ({"destination_bank": "BANK_C"}, 404)]:
+                    with self.assertRaises(HTTPException) as caught:
+                        inquiry.inquire(data.model_copy(update=changes))
+                    self.assertEqual(caught.exception.status_code, code)
+                request.assert_not_called()
+        # 4. Thành viên chưa ACTIVE: lỗi 409 từ participants được giữ nguyên, không gọi ngân hàng nhận.
+        with (
+            patch("modules.payments.services.inquiry.get_settings", return_value=settings),
+            patch("modules.payments.services.clients.participant_status", return_value="SUSPENDED"),
+            patch("modules.payments.services.inquiry.request") as request,
+        ):
+            with self.assertRaises(HTTPException) as caught:
+                inquiry.inquire(data)
+            self.assertEqual(caught.exception.status_code, 409)
+            request.assert_not_called()
 
     def test_participant_status_uses_switching_lookup_credential(self) -> None:
         settings = Settings(_env_file=None, participants_lookup_key="s" * 32)

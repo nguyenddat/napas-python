@@ -3,12 +3,12 @@ from contextlib import contextmanager
 from datetime import timedelta
 from uuid import UUID, uuid4
 
-from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from database.session import get_engine
 from database.settings import DatabaseNotConfiguredError
+from database.transactions import begin_read, begin_write
 from services.gateway.common.type_formatters import utc_now
 from services.gateway.modules.ingress.models.local_auth import ReceiptHandoff
 from services.gateway.modules.ingress.models.receipt import IngressReceipt
@@ -22,11 +22,11 @@ from .local_auth import failure
 @contextmanager
 def transaction(*, write: bool = False) -> Iterator[Session]:
     try:
-        engine = get_engine()
-        if engine.dialect.name != "sqlite":
-            raise failure(503, "LOCAL_DATABASE_UNSUPPORTED", "Outbox local chỉ hỗ trợ SQLite.")
-        with Session(engine) as session, session.begin():
-            session.execute(text("BEGIN IMMEDIATE" if write else "BEGIN"))
+        with Session(get_engine()) as session, session.begin():
+            if write:
+                begin_write(session, "gateway")
+            else:
+                begin_read(session)
             yield session
     except (SQLAlchemyError, DatabaseNotConfiguredError) as error:
         raise ReceiptStorageError from error

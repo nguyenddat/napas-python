@@ -1,8 +1,10 @@
 # Module payments
 
-**Đã triển khai, 13/12/2026:** chuyển mạch local, bù trừ theo kỳ thủ công và quyết toán sổ giả.
+**Đã triển khai, 13/12/2026:** chuyển mạch local. Bù trừ/quyết toán đã tách sang [service settlement](../../../../settlement/handbook/README.md);
+switching chỉ cung cấp feed giao dịch ACCEPTED.
 
 - [Luồng xử lý thanh toán](api-thanh-toan.md).
-- [Luồng bù trừ và quyết toán](api-bu-tru-quyet-toan.md).
+- [Feed giao dịch ACCEPTED cho bù trừ](api-feed-bu-tru.md).
+- [Tra cứu tên người nhận](../../../../gateway/handbook/modules/ingress/api-tra-cuu-nguoi-nhan.md): `POST /internal/payments/account-inquiries`, chỉ gateway; kiểm tra ACTIVE hai bên rồi hỏi adapter ngân hàng nhận, không ghi dữ liệu.
 - [Dữ liệu](du-lieu.md).
 - [Setup](../../setup.md).

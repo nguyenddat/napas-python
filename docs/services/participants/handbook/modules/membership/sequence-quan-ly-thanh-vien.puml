@@ -7,7 +7,7 @@ skinparam maxMessageSize 260
 actor "Quản trị" as A
 participant "Participants HTTP" as P
 participant "MembershipService\n+ repository / crypto" as S
-database "DB toàn cục\nbảng membership" as D
+database "DB toàn cục PostgreSQL\nbảng membership" as D
 participant "OpenBao Transit local\n(nếu cấu hình)" as K
 
 A -> P: POST /v1/membership-applications

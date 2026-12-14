@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { PaymentConsole } from "@/components/payment-console";
+import type { Payment } from "@/components/payment-status";
 import { Settlement } from "@/components/settlement";
 import { Button } from "@/components/ui/button";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -109,7 +110,16 @@ export default function OperatorPage() {
           if (response.status === 422) return { error: "Dữ liệu không phù hợp với hồ sơ mô phỏng." };
           if (response.status >= 500) throw new Error("Chưa xác nhận phản hồi từ dịch vụ.");
           if (!response.ok) return { error: "Chưa xác nhận kết quả. Hãy tra cứu trước khi gửi lại." };
-          return { payment: await response.json() };
+          // Trạng thái bù trừ thuộc service settlement; lỗi settlement không che kết quả xử lý của switching.
+          const payment = await response.json();
+          let clearing: Pick<Payment, "settlement_state" | "batch_id"> = { settlement_state: "NOT_ELIGIBLE", batch_id: null };
+          if (payment.processing_state === "ACCEPTED") {
+            const reply = await fetch(`/api/operator/clearing/payments/${payment.id}`, { cache: "no-store" }).catch(() => undefined);
+            if (reply?.status === 404) clearing = { settlement_state: "PENDING", batch_id: null };
+            else if (reply?.ok) clearing = await reply.json();
+            else clearing = { settlement_state: "UNAVAILABLE", batch_id: null };
+          }
+          return { payment: { ...payment, ...clearing } };
         }} />
         <Settlement onExpired={() => {
           setSignedIn(false);

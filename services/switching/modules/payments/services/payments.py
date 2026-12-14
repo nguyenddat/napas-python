@@ -1,31 +1,23 @@
 from uuid import UUID
 
-from sqlalchemy.orm import Session
-
 from core.settings import get_settings
+from services.switching.common.type_formatters import utc_now
 
 from ..exceptions import failure
-from ..models.payments import ClearingBatch, Payment
+from ..models.payments import Payment
 from ..repositories.payments import PaymentRepository, transaction
 from ..schemas.payments import PaymentResult, ProcessReceipt
 from . import clients
 
 
-def result(session: Session, payment: Payment) -> PaymentResult:
-    settlement = "NOT_ELIGIBLE"
-    if payment.processing_state == "ACCEPTED":
-        settlement = "PENDING"
-        if payment.batch_id:
-            batch = session.get(ClearingBatch, payment.batch_id)
-            settlement = "SETTLED_LOCAL" if batch.state == "SETTLED_LOCAL" else "BATCHED"
-    return PaymentResult(
-        **{name: getattr(payment, name) for name in PaymentResult.model_fields if hasattr(payment, name)}, settlement_state=settlement
-    )
+def result(payment: Payment) -> PaymentResult:
+    # Trạng thái bù trừ/quyết toán thuộc service settlement; switching chỉ báo thời điểm ACCEPTED và sequence feed.
+    return PaymentResult(**{name: getattr(payment, name) for name in PaymentResult.model_fields if hasattr(payment, name)})
 
 
 def get(identifier: UUID) -> PaymentResult:
     with transaction() as session:
-        return result(session, PaymentRepository(session).get(identifier))
+        return result(PaymentRepository(session).get(identifier))
 
 
 def get_by_receipt(identifier: UUID) -> PaymentResult:
@@ -33,12 +25,12 @@ def get_by_receipt(identifier: UUID) -> PaymentResult:
         payment = PaymentRepository(session).find(identifier)
         if payment is None:
             raise failure(404, "PAYMENT_NOT_FOUND", "Receipt chưa có payment.")
-        return result(session, payment)
+        return result(payment)
 
 
 def list_payments(limit: int, offset: int) -> list[PaymentResult]:
     with transaction() as session:
-        return [result(session, payment) for payment in PaymentRepository(session).list(limit, offset)]
+        return [result(payment) for payment in PaymentRepository(session).list(limit, offset)]
 
 
 def process(data: ProcessReceipt) -> PaymentResult:
@@ -46,7 +38,7 @@ def process(data: ProcessReceipt) -> PaymentResult:
     with transaction() as session:
         existing = PaymentRepository(session).find(data.receipt_id)
         if existing:
-            return result(session, existing)
+            return result(existing)
 
     # 2. Đọc hồ sơ qua HTTP; quyền local không phải xác thực chữ ký ISO.
     instruction, fingerprint = clients.load_instruction(data.receipt_id)
@@ -67,7 +59,7 @@ def process(data: ProcessReceipt) -> PaymentResult:
         if existing:
             if existing.fingerprint != fingerprint:
                 raise failure(409, "PAYMENT_IDEMPOTENCY_CONFLICT", "Ngân hàng gửi/MsgId đã dùng với nội dung khác.")
-            return result(session, existing)
+            return result(existing)
         payment = repository.add(
             Payment(
                 receipt_id=data.receipt_id,
@@ -83,7 +75,7 @@ def process(data: ProcessReceipt) -> PaymentResult:
             )
         )
         if rejection:
-            return result(session, payment)
+            return result(payment)
         identifier = payment.id
     return dispatch(identifier)
 
@@ -93,17 +85,22 @@ def dispatch(identifier: UUID) -> PaymentResult:
     with transaction() as session:
         payment = PaymentRepository(session).get(identifier)
         if payment.processing_state not in {"PROCESSING", "UNKNOWN"}:
-            return result(session, payment)
+            return result(payment)
         destination_bank, instruction = payment.destination_bank, payment.instruction
     bank_result = clients.credit_receiver(identifier, destination_bank, instruction)
 
     # 5. Lưu bằng chứng sau phản hồi; ngân hàng gửi đọc kết quả qua status ký để chốt ghi nợ hoặc giải phóng giữ chỗ.
     # UNKNOWN không được đưa vào bù trừ hoặc tự giải phóng tiền.
     with transaction(write=True) as session:
-        payment = PaymentRepository(session).get(identifier)
+        repository = PaymentRepository(session)
+        payment = repository.get(identifier)
         if payment.processing_state in {"PROCESSING", "UNKNOWN"}:
             payment.processing_state = bank_result["status"]
             payment.bank_reference = bank_result["reference"]
             payment.reason = bank_result["reason"]
+            # 5.1. ACCEPTED nhận sequence feed bù trừ trong cùng commit; REJECTED/UNKNOWN không vào feed.
+            if payment.processing_state == "ACCEPTED":
+                payment.clearing_sequence = repository.next_clearing_sequence()
+                payment.accepted_at = utc_now()
             session.flush()
-        return result(session, payment)
+        return result(payment)

@@ -12,9 +12,9 @@ database "Kho ngân hàng nhận\nSQLite riêng" as K
 participant "Worker B / payment service\ntiến trình khởi động lại" as N
 
 A -> G: Claim bằng key nội bộ
-G -> D: BEGIN IMMEDIATE; lease token A; COMMIT
+G -> D: BEGIN; khóa ghi gateway; lease token A; COMMIT
 G --> A: Receipt + token A
-A -> D: BEGIN IMMEDIATE; lưu payment PROCESSING; COMMIT ý định
+A -> D: BEGIN; khóa ghi switching; lưu payment PROCESSING; COMMIT ý định
 A -> B: POST /internal/switch/credits\nkhóa riêng ngân hàng nhận + cùng payment ID
 B -> K: BEGIN IMMEDIATE; kiểm tra tài khoản nhận/idempotency
 B -> K: Ghi có + bằng chứng incoming_credits cùng COMMIT

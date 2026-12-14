@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     secure_cookies: bool = True
     gateway_url: str = "http://127.0.0.1:8000"
     gateway_key: SecretStr | None = Field(default=None, min_length=32, max_length=512)
+    # Khóa riêng cho service settlement kéo feed giao dịch ACCEPTED; khác khóa gateway/admin.
+    settlement_key: SecretStr | None = Field(default=None, min_length=32, max_length=512)
     participants_url: str = "http://127.0.0.1:8001"
     participants_lookup_key: SecretStr | None = Field(default=None, min_length=32, max_length=512)
     # Danh bạ kết nối tới từng ngân hàng thành viên: mã ngân hàng -> base URL adapter nhận lệnh và khóa riêng của ngân hàng đó.

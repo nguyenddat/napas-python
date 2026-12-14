@@ -3,6 +3,7 @@ import json
 import os
 import secrets
 import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 
 import uvicorn
@@ -10,11 +11,14 @@ from alembic import command
 from alembic.config import Config
 from pydantic import SecretStr
 
+from database.testing import temporary_database
+
 
 def main() -> None:
-    # 1. Tạo database mới trong thư mục tạm; không đọc URL database đang cấu hình.
+    # 1. Tạo database PostgreSQL mới (NAPAS_TEST_DATABASE_URL) cho fixture; không đọc URL database đang cấu hình.
     directory = Path(tempfile.mkdtemp(prefix="napas-portal-test-"))
-    os.environ["NAPAS_DATABASE_URL"] = f"sqlite:///{(directory / 'test.db').as_posix()}"
+    database = ExitStack()
+    os.environ["NAPAS_DATABASE_URL"] = database.enter_context(temporary_database()).render_as_string(hide_password=False)
     os.environ["NAPAS_PARTICIPANTS_ADMIN_KEY"] = secrets.token_urlsafe(40)
     os.environ["NAPAS_PARTICIPANTS_KEY_DELIVERY_SECRET"] = base64.b64encode(secrets.token_bytes(32)).decode()
     origin = os.environ.get("NAPAS_TEST_ORIGIN", "http://localhost:3108")
@@ -52,7 +56,10 @@ def main() -> None:
     state.write_text(json.dumps({"password": password.get_secret_value(), "origin": origin}), encoding="utf-8")
     print(json.dumps({"state_file": str(state)}), flush=True)
     # 3. Chỉ lắng nghe loopback; tắt access log trong kiểm tra chứa khóa.
-    uvicorn.run(app, host=os.environ.get("NAPAS_TEST_HOST", "127.0.0.1"), port=8108, access_log=False)
+    try:
+        uvicorn.run(app, host=os.environ.get("NAPAS_TEST_HOST", "127.0.0.1"), port=8108, access_log=False)
+    finally:
+        database.close()
 
 
 if __name__ == "__main__":

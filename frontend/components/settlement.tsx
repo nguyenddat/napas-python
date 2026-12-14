@@ -6,12 +6,22 @@ import { Input } from "@/components/ui/input";
 import { reconciliationSummary } from "@/lib/reconciliation";
 import { Field, FieldLabel } from "@/components/ui/field";
 
+type Total = { count: number; amount: number };
+type Obligation = { payable: number; receivable: number; net: number; sent_count: number; received_count: number };
 type Batch = {
   id: string;
   business_date: string;
+  cycle_number: number;
+  cutoff_at: string;
+  cutoff_trigger: "MANUAL" | "AUTO" | "LEGACY";
   state: "CLEARED" | "SETTLED_LOCAL";
-  positions: Record<string, number>;
+  transaction_count: number;
+  gross_amount: number;
+  obligations: Record<string, Obligation>;
+  carry_over: { processing: Total; unknown: Total; accepted_remaining: Total } | null;
 };
+const vnd = (value: number) => value.toLocaleString("vi-VN");
+const triggers = { MANUAL: "Chốt thủ công", AUTO: "Chốt tự động", LEGACY: "Kỳ trước khi tách service" };
 
 export function Settlement({ onExpired }: { onExpired: () => void }) {
   const [batches, setBatches] = useState<Batch[]>([]);
@@ -30,7 +40,10 @@ export function Settlement({ onExpired }: { onExpired: () => void }) {
     if (response.status === 401) onExpired();
     if (response.status === 409) {
       if (path.endsWith("settle-local")) setError("Chưa quyết toán được. Kiểm tra nguồn tiền của từng ngân hàng.");
-      else setError("Yêu cầu xung đột hoặc không có lệnh đủ điều kiện. Kiểm tra lại trước khi thử lại.");
+      else setError("Không có giao dịch ACCEPTED mới trước điểm chốt, hoặc feed switching lệch dữ liệu đã nhận. Kiểm tra lại trước khi thử lại.");
+    }
+    if (response.status === 503 && path === "clearing/batches") {
+      setError("Chưa kéo được feed giao dịch từ switching; phiên chưa được chốt. Thử lại cùng yêu cầu.");
     }
     if (!response.ok) throw new Error();
     return response.json();
@@ -61,7 +74,7 @@ export function Settlement({ onExpired }: { onExpired: () => void }) {
         }
         setNotice(path === "settlement/fundings"
           ? `Đã nạp ${result.amount.toLocaleString("vi-VN")} VND cho ${result.bank}. Mã nạp ${result.id}`
-          : `Kỳ ${result.id} · ${result.state === "SETTLED_LOCAL" ? "Đã quyết toán mô phỏng" : "Đã bù trừ"}`);
+          : `Kỳ ${result.business_date} phiên ${result.cycle_number} · ${result.transaction_count} lệnh · ${result.state === "SETTLED_LOCAL" ? "Đã quyết toán mô phỏng" : "Đã bù trừ"}`);
       }
       const [list, balances] = await Promise.all([request("clearing/batches"), request("settlement/accounts")]);
       setBatches(list);
@@ -91,12 +104,11 @@ export function Settlement({ onExpired }: { onExpired: () => void }) {
           e.preventDefault();
           void run("clearing/batches", e.currentTarget);
         }}>
-          <Field>
-            <FieldLabel htmlFor="date">Ngày nghiệp vụ</FieldLabel>
-            <Input id="date" name="business_date" type="date" required />
-          </Field>
-          <p className="text-sm text-muted-foreground">Chốt tối đa 1.000 lệnh đủ điều kiện cũ nhất, không lọc theo ngày.</p>
-          <Button disabled={busy} type="submit">Chốt kỳ bù trừ</Button>
+          <p className="text-sm text-muted-foreground">
+            Hệ thống chụp điểm chốt từ feed switching, tự gán ngày làm việc (giờ Việt Nam) và số phiên trong ngày. Mỗi phiên tối đa
+            1.000 lệnh ACCEPTED; phần vượt và lệnh PROCESSING/UNKNOWN được ghi nhận, chuyển sang phiên sau.
+          </p>
+          <Button disabled={busy} type="submit">Chốt phiên bù trừ</Button>
         </form>
         <form className="grid gap-4" onSubmit={(e) => {
           e.preventDefault();
@@ -118,18 +130,38 @@ export function Settlement({ onExpired }: { onExpired: () => void }) {
           <dt className="wrap-anywhere">Số dư {bank}</dt><dd className="tabular-nums">{balance.toLocaleString("vi-VN")} VND</dd>
         </div>)}
       </dl>}
-      {batches.length > 0 && <h3 className="mt-6 font-semibold">50 kỳ gần nhất · Vị thế ròng (VND)</h3>}
+      {batches.length > 0 && <h3 className="mt-6 font-semibold">50 kỳ gần nhất · Nghĩa vụ từng ngân hàng (VND)</h3>}
       {batches.map((batch) => (
-        <article key={batch.id} className="grid gap-3 border-b py-4 text-sm sm:grid-cols-3">
-          <div>{batch.business_date}<p className="wrap-anywhere text-muted-foreground">{batch.id}</p></div>
-          <dl>{Object.entries(batch.positions).map(([bank, value]) => (
-            <div key={bank} className="flex flex-wrap justify-between gap-2">
-              <dt className="wrap-anywhere">{bank}</dt><dd className="tabular-nums">{value.toLocaleString("vi-VN")}</dd>
+        <article key={batch.id} className="grid gap-3 border-b py-4 text-sm">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="font-medium">{batch.business_date} · Phiên {batch.cycle_number} · {triggers[batch.cutoff_trigger]}</p>
+              <p className="text-muted-foreground">
+                Chốt lúc {new Date(batch.cutoff_at).toLocaleString("vi-VN")} · {batch.transaction_count} lệnh · Tổng gộp {vnd(batch.gross_amount)}
+              </p>
+              <p className="wrap-anywhere text-muted-foreground">{batch.id}</p>
             </div>
-          ))}</dl>
-          <div className="sm:text-right">{batch.state === "CLEARED"
-            ? <Button disabled={busy} onClick={() => run(`clearing/batches/${batch.id}/settle-local`)}>Quyết toán mô phỏng</Button>
-            : "Đã quyết toán mô phỏng"}</div>
+            <div>{batch.state === "CLEARED"
+              ? <Button disabled={busy} onClick={() => run(`clearing/batches/${batch.id}/settle-local`)}>Quyết toán mô phỏng</Button>
+              : "Đã quyết toán mô phỏng"}</div>
+          </div>
+          <table className="w-full text-left tabular-nums">
+            <thead className="text-muted-foreground"><tr><th>Ngân hàng</th><th>Phải trả</th><th>Phải nhận</th><th>Ròng</th></tr></thead>
+            <tbody>{Object.entries(batch.obligations).map(([bank, item]) => (
+              <tr key={bank}>
+                <td className="wrap-anywhere">{bank}</td>
+                <td>{vnd(item.payable)} ({item.sent_count})</td>
+                <td>{vnd(item.receivable)} ({item.received_count})</td>
+                <td>{item.net > 0 ? "+" : ""}{vnd(item.net)}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+          {batch.carry_over && (batch.carry_over.processing.count + batch.carry_over.unknown.count + batch.carry_over.accepted_remaining.count > 0) && (
+            <p role="note" className="text-amber-700">
+              Chuyển phiên sau: {batch.carry_over.processing.count} PROCESSING, {batch.carry_over.unknown.count} UNKNOWN
+              ({vnd(batch.carry_over.unknown.amount)} VND chờ đối soát), {batch.carry_over.accepted_remaining.count} ACCEPTED vượt giới hạn phiên.
+            </p>
+          )}
         </article>
       ))}
     </section>

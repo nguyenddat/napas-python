@@ -36,7 +36,7 @@ Xem [dữ liệu và phục hồi profile ký](profile-local-ed25519.md), [tra c
 
 `created_at`/`updated_at` có default ORM và server default khi insert.
 `updated_at` tự cập nhật qua ORM; không có trigger để tự cập nhật timestamp/actor cho câu SQL viết tay.
-`UTCDateTime` chuẩn hóa timezone khi ghi/đọc, kể cả SQLite trả datetime không kèm múi giờ.
+`UTCDateTime` chuẩn hóa timezone khi ghi/đọc, kết nối PostgreSQL đặt `timezone=UTC`.
 Audit actor không lấy từ mã ngân hàng tự khai; các trường này không thay thế nhật ký lịch sử audit.
 
 ## Ràng buộc và ID
@@ -106,7 +106,7 @@ Lưu hash không đồng nghĩa đã xác thực chữ ký hoặc bảo đảm d
 
 ## Kiểm chứng
 
-Đã kiểm tra trên SQLite tạm: upgrade/downgrade, metadata khớp migration qua `alembic check`,
+Đã kiểm tra trên database PostgreSQL tạm: upgrade/downgrade, metadata khớp migration qua `alembic check`,
 ghi/đọc hồ sơ nguyên bytes/hash, UUID và UTC, audit update, rollback sau flush, gửi lặp có ID khác nhau,
 request sai không mở DB, lỗi storage trả 503 và không lộ thông tin DB.
 Chưa áp dụng migration vào DB thật hoặc kiểm thử trên DBMS production.

@@ -1,13 +1,14 @@
 import tempfile
 import unittest
 from datetime import timedelta
-from pathlib import Path
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 
 from core.settings import Settings
+from database.session import create_database_engine
+from database.testing import temporary_database
 from main import app
 from modules.operator.models.access import OperatorSession
 from modules.operator.services.access import hash_password
@@ -24,7 +25,7 @@ class OperatorTests(unittest.TestCase):
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory(prefix="napas-operator-test-")
         self.addCleanup(temporary.cleanup)
-        engine = create_engine(f"sqlite:///{Path(temporary.name).as_posix()}/test.db")
+        engine = create_database_engine(self.enterContext(temporary_database()))
         self.addCleanup(engine.dispose)
         Base.metadata.create_all(engine)
         self.settings = Settings(
@@ -58,8 +59,8 @@ class OperatorTests(unittest.TestCase):
         self.assertNotIn(token, response.text)
         self.assertEqual(self.client.get("/v1/operator/me").json()["role"], "LOCAL_OPERATOR")
         self.assertEqual(self.client.get("/v1/payments").status_code, 200)
-        self.assertEqual(self.client.post("/v1/clearing/batches", json={}).status_code, 403)
-        self.assertEqual(self.client.post("/v1/clearing/batches", headers=self.origin, json={}).status_code, 422)
+        self.assertEqual(self.client.post("/v1/payments", json={}).status_code, 403)
+        self.assertEqual(self.client.post("/v1/payments", headers=self.origin, json={}).status_code, 422)
         self.assertEqual(self.client.post("/v1/operator/logout").status_code, 403)
         self.assertEqual(self.client.post("/v1/operator/logout", headers={"Origin": "https://other.test"}).status_code, 403)
         self.assertEqual(self.client.get("/v1/payments", headers={"X-Admin-Key": "wrong"}).status_code, 401)

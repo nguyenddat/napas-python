@@ -58,7 +58,7 @@ Sau chữ ký: một `CdtTrfTxInf`, `NbOfTxs=1`, amount nguyên VND 1..999999999
 tài khoản Othr/Id không rỗng, EndToEndId bằng MsgId. Sai trả 422 `UNSUPPORTED_LOCAL_PROFILE`.
 Đây là profile mô phỏng tiền giả, chưa có hạn mức nghĩa vụ/AML/FX/phí của rail thật.
 
-Trong **cùng SQLite BEGIN IMMEDIATE**:
+Trong **cùng một transaction giữ khóa ghi gateway** (`pg_advisory_xact_lock`, PostgreSQL):
 
 1. Sender+nonce đã có: timestamp/hash payload phải giống envelope đã lưu; trả cùng receipt.
    Khác timestamp hoặc payload trả 409 `INGRESS_NONCE_CONFLICT`.
@@ -87,7 +87,7 @@ Hai bảng mới của revision `.08` nối `.07`:
 - `ingress_local_authorizations`: receipt FK unique, sender+MsgId unique, fingerprint SHA256 PEM public key dùng xác thực.
 - `ingress_local_nonces`: sender+nonce unique, receipt FK, timestamp ms, hash bytes payload.
 
-Chỉ SQLite local đã kiểm tra; DBMS khác từ chối 503 khi ghi profile ký. Upgrade không đổi dữ liệu cũ.
+Database toàn cục chỉ hỗ trợ PostgreSQL; đã kiểm tra trên PostgreSQL local. Upgrade không đổi dữ liệu cũ.
 Downgrade `.08` xóa bằng chứng/nonce; receipt còn PENDING, secured switching sẽ từ chối chúng.
 Không downgrade DB đang dùng để thử lỗi. Thay đổi tư cách thành viên trong lúc HTTP/commit vẫn có race;
 không dùng mô hình này để khẳng định production an toàn.

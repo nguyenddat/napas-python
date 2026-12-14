@@ -13,14 +13,18 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event, func, select
+from sqlalchemy import event, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from core.settings import Settings
+from database.session import create_database_engine
+from database.testing import temporary_database
 from main import app
 from modules.health.routes import ready
 from modules.ingress.exceptions import ReceiptStorageError
+from modules.ingress.routes.account_inquiry import inquire
+from modules.ingress.routes.clearing_report import report
 from modules.ingress.routes.status import lookup
 from modules.ingress.schemas.messages import IngressHeaders
 from modules.ingress.services.local_auth import authenticate, signed_bytes, validate_profile
@@ -40,7 +44,7 @@ class LocalIngressTests(unittest.TestCase):
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory(prefix="napas-signed-ingress-")
         self.addCleanup(temporary.cleanup)
-        self.engine = create_engine(f"sqlite:///{Path(temporary.name).as_posix()}/test.db")
+        self.engine = create_database_engine(self.enterContext(temporary_database()))
         self.addCleanup(self.engine.dispose)
         Base.metadata.create_all(self.engine)
         self.settings = Settings(
@@ -49,6 +53,7 @@ class LocalIngressTests(unittest.TestCase):
             participants_url="http://127.0.0.1:8001",
             participants_lookup_key="l" * 32,
             internal_key="i" * 32,
+            settlement_key="t" * 32,
         )
         self.key = Ed25519PrivateKey.generate()
         self.pem = self.key.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()
@@ -56,6 +61,7 @@ class LocalIngressTests(unittest.TestCase):
         self.participants = {}
         self.participant_error = None
         self.switch_response = None
+        self.settlement_responses = {}
         self.requests = []
 
         def upstream(request: httpx.Request) -> httpx.Response:
@@ -65,6 +71,9 @@ class LocalIngressTests(unittest.TestCase):
                     raise self.participant_error
                 code = request.url.path.rsplit("/", 1)[-1]
                 return httpx.Response(200, json=self.participants.get(code, {"status": "ACTIVE", "public_key": self.pem}))
+            if request.url.port == 8003:
+                assert request.headers["X-Gateway-Key"] == "t" * 32
+                return self.settlement_responses.get(request.url.path, httpx.Response(404))
             return self.switch_response
 
         client_type = httpx.Client
@@ -84,6 +93,11 @@ class LocalIngressTests(unittest.TestCase):
         headers = IngressHeaders(x_participant_id="DEMO-BANK-A", x_nonce=uuid4().hex, x_timestamp=int(self.now.timestamp() * 1000))
         headers = headers.model_copy(update=changes)
         headers.x_signature = base64.b64encode(self.key.sign(signed_bytes(payload, headers))).decode()
+        return headers
+
+    def sign_for(self, payload: bytes, path: str) -> IngressHeaders:
+        headers = self.sign(payload)
+        headers.x_signature = base64.b64encode(self.key.sign(signed_bytes(payload, headers, path))).decode()
         return headers
 
     def assert_failure(self, status: int, payload: bytes = PAYLOAD, headers: IngressHeaders | None = None) -> None:
@@ -271,21 +285,103 @@ class LocalIngressTests(unittest.TestCase):
                 lookup(payload, headers, self.now)
             self.assertEqual(caught.exception.status_code, 401)
             headers.x_signature = base64.b64encode(self.key.sign(signed_bytes(payload, headers, "/v1/gateway/status"))).decode()
-            payment = {
-                "id": str(uuid4()),
-                "receipt_id": str(receipt.receipt_id),
-                "source_bank": "DEMO-BANK-A",
-                "processing_state": "ACCEPTED",
-                "settlement_state": "PENDING",
-            }
+            payment_id = str(uuid4())
+            payment = {"id": payment_id, "receipt_id": str(receipt.receipt_id), "source_bank": "DEMO-BANK-A", "processing_state": "ACCEPTED"}
             self.switch_response = httpx.Response(200, json=payment)
-            result = lookup(payload, headers, self.now)
+            # Trạng thái bù trừ lấy từ settlement: chưa nhận feed là PENDING, lỗi settlement không chặn kết quả xử lý.
+            result = lookup(payload, self.sign_for(payload, "/v1/gateway/status"), self.now)
             self.assertEqual((result["processing_state"], result["settlement_state"]), ("ACCEPTED", "PENDING"))
+            clearing = f"/internal/payments/{payment_id}/clearing"
+            self.settlement_responses[clearing] = httpx.Response(200, json={"payment_id": payment_id, "settlement_state": "BATCHED"})
+            self.assertEqual(lookup(payload, self.sign_for(payload, "/v1/gateway/status"), self.now)["settlement_state"], "BATCHED")
+            self.settlement_responses[clearing] = httpx.Response(500)
+            self.assertEqual(lookup(payload, self.sign_for(payload, "/v1/gateway/status"), self.now)["settlement_state"], "UNAVAILABLE")
+            self.switch_response = httpx.Response(200, json={**payment, "processing_state": "UNKNOWN"})
+            self.assertEqual(lookup(payload, self.sign_for(payload, "/v1/gateway/status"), self.now)["settlement_state"], "NOT_ELIGIBLE")
+            headers = self.sign(payload)
             headers.x_participant_id = "OTHER"
             headers.x_signature = base64.b64encode(self.key.sign(signed_bytes(payload, headers, "/v1/gateway/status"))).decode()
             with self.assertRaises(HTTPException) as caught:
                 lookup(payload, headers, self.now)
             self.assertEqual(caught.exception.status_code, 404)
+
+    def test_signed_clearing_report_returns_only_own_obligations(self) -> None:
+        batch_id = str(uuid4())
+        summary = {"id": batch_id, "obligation": {"payable": 100, "receivable": 0, "net": -100, "sent_count": 1, "received_count": 0}}
+        self.settlement_responses["/internal/members/DEMO-BANK-A/clearing-batches"] = httpx.Response(200, json=[summary])
+        detail = {**summary, "transactions": [{"payment_id": str(uuid4()), "direction": "SENT"}]}
+        self.settlement_responses[f"/internal/members/DEMO-BANK-A/clearing-batches/{batch_id}"] = httpx.Response(200, json=detail)
+        path = "/v1/gateway/clearing-report"
+        with patch("modules.ingress.routes.clearing_report.get_settings", return_value=self.settings):
+            # 1. Chữ ký phải đúng path báo cáo; chữ ký của path khác hoặc body khác bị từ chối.
+            payload = b"{}"
+            with self.assertRaises(HTTPException) as caught:
+                report(payload, self.sign(payload), self.now)
+            self.assertEqual(caught.exception.status_code, 401)
+            signed = self.sign_for(payload, path)
+            result = report(payload, signed, self.now)
+            self.assertEqual((result["participant_id"], result["batches"]), ("DEMO-BANK-A", [summary]))
+            # 2. Chi tiết kỳ theo batch_id; kỳ không thuộc thành viên trả 404, settlement lỗi trả 503.
+            for body, expected in [
+                (json.dumps({"batch_id": batch_id}).encode(), 200),
+                (json.dumps({"batch_id": str(uuid4())}).encode(), 404),
+                (b'{"batch_id": "bad"}', 422),
+                (b'{"bank": "DEMO-BANK-B"}', 422),
+            ]:
+                signed = self.sign_for(body, path)
+                if expected == 200:
+                    self.assertEqual(report(body, signed, self.now)["batch"]["transactions"], detail["transactions"])
+                    continue
+                with self.assertRaises(HTTPException) as caught:
+                    report(body, signed, self.now)
+                self.assertEqual(caught.exception.status_code, expected)
+            self.settlement_responses["/internal/members/DEMO-BANK-A/clearing-batches"] = httpx.Response(500)
+            signed = self.sign_for(payload, path)
+            with self.assertRaises(HTTPException) as caught:
+                report(payload, signed, self.now)
+            self.assertEqual(caught.exception.detail["code"], "CLEARING_REPORT_UNAVAILABLE")
+
+    def test_signed_account_inquiry_routes_through_switching_with_signed_identity(self) -> None:
+        path = "/v1/gateway/account-inquiry"
+        body = {"destination_bank": "DEMO-BANK-B", "account_number": "200001"}
+        payload = json.dumps(body).encode()
+        found = {"inquiry_id": str(uuid4()), "source_bank": "DEMO-BANK-A", **body, "status": "FOUND", "account_name": "TRAN BINH"}
+        with patch("modules.ingress.routes.account_inquiry.get_settings", return_value=self.settings):
+            # 1. Chữ ký của path khác bị từ chối; chữ ký đúng path thì ngân hàng gửi lấy từ chữ ký, không từ body.
+            with self.assertRaises(HTTPException) as caught:
+                inquire(payload, self.sign(payload), self.now)
+            self.assertEqual(caught.exception.status_code, 401)
+            self.switch_response = httpx.Response(200, json=found)
+            result = inquire(payload, self.sign_for(payload, path), self.now)
+            self.assertEqual((result["participant_id"], result["status"], result["account_name"]), ("DEMO-BANK-A", "FOUND", "TRAN BINH"))
+            forwarded = self.requests[-1]
+            self.assertEqual(forwarded.url.path, "/internal/payments/account-inquiries")
+            self.assertEqual(forwarded.headers["X-Internal-Key"], "i" * 32)
+            self.assertEqual(json.loads(forwarded.content), {"source_bank": "DEMO-BANK-A", **body})
+            # 2. Body sai hoặc có trường lạ (kể cả tự khai ngân hàng gửi) bị từ chối trước khi gọi switching.
+            for invalid in [{**body, "source_bank": "DEMO-BANK-C"}, {**body, "account_number": "12 34"}, {"destination_bank": "bad bank"}]:
+                data = json.dumps(invalid).encode()
+                with self.assertRaises(HTTPException) as caught:
+                    inquire(data, self.sign_for(data, path), self.now)
+                self.assertEqual(caught.exception.status_code, 422)
+            # 3. Từ chối của switching giữ mã; phản hồi lệch hợp đồng hoặc lỗi khác trả 503.
+            for reply, expected in [
+                (httpx.Response(200, json={**found, "status": "NOT_FOUND", "account_name": None}), 200),
+                (httpx.Response(404, json={}), 404),
+                (httpx.Response(409, json={}), 409),
+                (httpx.Response(200, json={**found, "source_bank": "DEMO-BANK-C"}), 503),
+                (httpx.Response(200, json={**found, "account_number": "200002"}), 503),
+                (httpx.Response(200, json={**found, "account_name": None}), 503),
+                (httpx.Response(500, json={}), 503),
+            ]:
+                self.switch_response = reply
+                signed = self.sign_for(payload, path)
+                if expected == 200:
+                    self.assertEqual(inquire(payload, signed, self.now)["status"], "NOT_FOUND")
+                    continue
+                with self.assertRaises(HTTPException) as caught:
+                    inquire(payload, signed, self.now)
+                self.assertEqual(caught.exception.status_code, expected)
 
 
 if __name__ == "__main__":

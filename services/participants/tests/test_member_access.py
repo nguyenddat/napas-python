@@ -28,9 +28,6 @@ class MemberAccessTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self) -> None:
         await test_membership.MembershipTests.asyncSetUp(self)
-        # Cho phép các luồng kiểm tra chờ nhau khi máy đồng thời build image.
-        self.engine.dispose()
-        event.listen(self.engine, "connect", lambda connection, record: connection.execute("PRAGMA busy_timeout=30000"))
         self.password = secrets.token_urlsafe(20)
         settings = Settings(
             _env_file=None,

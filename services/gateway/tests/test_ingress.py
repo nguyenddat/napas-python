@@ -12,12 +12,14 @@ import httpx
 from alembic import command
 from alembic.config import Config
 from lxml import etree
-from sqlalchemy import create_engine, event, func, select
+from sqlalchemy import event, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from core.settings import Settings, get_settings
+from database.session import create_database_engine
 from database.settings import DatabaseNotConfiguredError
+from database.testing import temporary_database
 from main import app
 from modules.ingress.repositories.receipts import IngressReceiptRepository
 from services.gateway.modules.ingress.models.receipt import IngressReceipt
@@ -36,7 +38,7 @@ class IngressTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         directory = tempfile.TemporaryDirectory(prefix="napas-receipts-")
         self.addCleanup(directory.cleanup)
-        self.engine = create_engine(f"sqlite:///{(Path(directory.name) / 'test.db').as_posix()}")
+        self.engine = create_database_engine(self.enterContext(temporary_database()))
         self.addCleanup(self.engine.dispose)
         config = Config(str(Path(__file__).resolve().parents[3] / "database/alembic.ini"))
         with self.engine.begin() as connection:

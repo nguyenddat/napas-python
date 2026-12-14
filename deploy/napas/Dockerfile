@@ -1,4 +1,4 @@
-# Image của hệ thống NAPAS: gateway, participants, switching và migration; không chứa mã ngân hàng thành viên.
+# Image của hệ thống NAPAS: gateway, participants, switching, settlement và migration; không chứa mã ngân hàng thành viên.
 FROM python:3.12-slim-bookworm
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 WORKDIR /app
@@ -8,7 +8,7 @@ COPY database ./database
 COPY services ./services
 COPY ops/napas ./ops/napas
 COPY src_demo/pyproject.toml ./src_demo/
-# Workspace cài đủ dependency của ba service NAPAS; src_demo chỉ có pyproject để uv đọc workspace, không có mã nguồn.
+# Workspace cài đủ dependency của bốn service NAPAS; src_demo chỉ có pyproject để uv đọc workspace, không có mã nguồn.
 RUN uv sync --locked --all-packages --group database --no-dev
 RUN useradd --create-home napas && mkdir /data && chown napas /data
 USER napas

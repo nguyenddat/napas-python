@@ -39,17 +39,24 @@ Response 200/no-store:
 Delivery: PENDING/LEASED/DELIVERED/FAILED. Payment có thể chưa tồn tại (payment_id và processing_state null,
 settlement NOT_ELIGIBLE). UNKNOWN/PROCESSING vẫn chưa có kết quả cuối. ACCEPTED chỉ thực thi kho ngân hàng giả;
 BATCHED chưa settle, chỉ SETTLED_LOCAL xác nhận sổ local. FAILED delivery không phải REJECTED payment.
-Gateway đọc ownership/outbox trong snapshot, rồi HTTP tới switching để lấy trạng thái payment/settlement hiện tại,
+Gateway đọc ownership/outbox trong snapshot, rồi HTTP tới switching để lấy trạng thái xử lý payment,
 không đọc bảng switching trực tiếp. Không có transaction nguyên tử giữa hai lần đọc/HTTP.
+
+**Cập nhật 13/12/2026 (luồng 3):** bù trừ/quyết toán đã tách sang [service settlement](../../../../settlement/handbook/README.md).
+Khi payment `ACCEPTED`, gateway gọi `GET /internal/payments/{payment_id}/clearing` ở settlement bằng
+`NAPAS_SETTLEMENT_KEY` (header `X-Gateway-Key`): 404 (settlement chưa nhận từ feed) là `PENDING`, 200 trả `PENDING/BATCHED/SETTLED_LOCAL`.
+Settlement lỗi/chưa cấu hình trả `settlement_state="UNAVAILABLE"`, không chặn ngân hàng chốt kết quả xử lý.
+Payment chưa ACCEPTED luôn `NOT_ELIGIBLE`.
 
 Gateway cấu hình `NAPAS_SWITCHING_URL` (mặc định http://127.0.0.1:8002).
 `GET /internal/payments/receipts/{UUID}` ở switching dùng X-Internal-Key bằng cặp
 gateway `NAPAS_INTERNAL_KEY` / switching `NAPAS_SWITCHING_GATEWAY_KEY`; đây là API backend, không proxy browser.
-Switching trả PaymentResult hoặc 404 nếu chưa có payment; thiếu/sai key 503/401.
+Switching trả PaymentResult (không còn settlement_state/batch_id) hoặc 404 nếu chưa có payment; thiếu/sai key 503/401.
 Gateway lỗi upstream trả 503 STATUS_UPSTREAM_UNAVAILABLE, không suy lỗi mạng thành chưa thanh toán.
 Signed profile tắt trả 503 SIGNED_STATUS_DISABLED; JSON sai 422 INVALID_STATUS_REQUEST; quá lớn 413;
 signature/identity/freshness sai 401 như profile; storage lỗi 503.
 
 Chưa có callback/pacs.002 hoặc tự động cập nhật UI ngân hàng từ endpoint này; caller chủ động tra cứu.
 Unit tests kiểm tra domain/path, ownership và processing/settlement; integration automatic/response-loss
-kiểm tra trạng thái qua HTTP trước clearing và sau settlement. [Bàn giao](api-ban-giao-tu-dong.md).
+kiểm tra trạng thái qua HTTP trước clearing, BATCHED sau chốt phiên và SETTLED_LOCAL sau settlement. [Bàn giao](api-ban-giao-tu-dong.md).
+Báo cáo nghĩa vụ bù trừ theo kỳ: [API báo cáo bù trừ có ký](api-bao-cao-bu-tru.md).

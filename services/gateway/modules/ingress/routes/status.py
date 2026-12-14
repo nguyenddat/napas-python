@@ -48,14 +48,35 @@ def lookup(payload: bytes, headers: IngressHeaders, received_at: datetime) -> di
             payment["receipt_id"] != str(data.receipt_id)
             or payment["source_bank"] != headers.x_participant_id
             or payment["processing_state"] not in {"PROCESSING", "UNKNOWN", "ACCEPTED", "REJECTED"}
-            or payment["settlement_state"] not in {"NOT_ELIGIBLE", "PENDING", "BATCHED", "SETTLED_LOCAL"}
         ):
             raise ValueError
-        result.update({name: payment[name] for name in ["processing_state", "settlement_state", "id"]})
-        result["payment_id"] = result.pop("id")
-        return result
+        result.update({"processing_state": payment["processing_state"], "payment_id": payment["id"]})
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
         raise failure(503, "STATUS_UPSTREAM_UNAVAILABLE", "Chưa truy vấn được trạng thái switching.") from error
+    # Trạng thái bù trừ thuộc service settlement; lỗi settlement không chặn ngân hàng chốt kết quả xử lý.
+    result["settlement_state"] = settlement_state(result["payment_id"]) if result["processing_state"] == "ACCEPTED" else "NOT_ELIGIBLE"
+    return result
+
+
+def settlement_state(payment_id: str) -> str:
+    settings = get_settings()
+    if settings.settlement_key is None:
+        return "UNAVAILABLE"
+    try:
+        with httpx.Client(timeout=5, follow_redirects=False, trust_env=False) as client:
+            response = client.get(
+                settings.settlement_url.rstrip("/") + f"/internal/payments/{UUID(payment_id)}/clearing",
+                headers={"X-Gateway-Key": settings.settlement_key.get_secret_value()},
+            )
+        if response.status_code == 404:
+            return "PENDING"
+        response.raise_for_status()
+        data = response.json()
+        if data["payment_id"] != payment_id or data["settlement_state"] not in {"PENDING", "BATCHED", "SETTLED_LOCAL"}:
+            raise ValueError
+        return data["settlement_state"]
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        return "UNAVAILABLE"
 
 
 @router.post("/status")

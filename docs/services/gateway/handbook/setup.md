@@ -158,11 +158,12 @@ uv run --locked --directory services/gateway python main.py
 Gateway cần cấu hình database và chạy migration trước khi nhận message hợp lệ:
 
 ```powershell
-$env:NAPAS_DATABASE_URL = 'sqlite:///napas-local.db'
+$env:NAPAS_DATABASE_URL = 'postgresql+psycopg://napas@127.0.0.1:55433/napas_dev'
 uv run --locked alembic -c database/alembic.ini upgrade head
 ```
 
-Đây là ví dụ SQLite cho dữ liệu mô phỏng. URL file tương đối được quy về gốc workspace bởi package database dùng chung.
+Database toàn cục chỉ hỗ trợ PostgreSQL; URL khác PostgreSQL bị từ chối. Ví dụ dùng database dev riêng chứa dữ liệu mô phỏng.
+Kiểm thử cần thêm `NAPAS_TEST_DATABASE_URL`; xem [dữ liệu và migration](../../../handbook/du-lieu-va-migration.md#kiểm-chứng).
 Có thể đặt URL tại `database/.env`; service và Alembic cùng đọc cấu hình này.
 Thiếu URL, bảng hoặc DB không truy cập được thì ingress trả HTTP 503; không tự tạo bảng khi startup.
 

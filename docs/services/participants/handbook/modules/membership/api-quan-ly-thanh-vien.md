@@ -115,7 +115,7 @@ Gateway đọc trạng thái/public key mới cho từng request qua [tra cứu 
 
 Service sở hữu session và transaction; repository không commit. Mọi response ghi thành công được trả sau commit.
 Review và đổi trạng thái dùng update có điều kiện để phát hiện bản ghi đã được xử lý/thay đổi; DB giữ unique mã, số đăng ký và application_id.
-Chưa kiểm chứng cạnh tranh thực trên DBMS production; lỗi khóa DB được trả dưới dạng lỗi lưu trữ, không retry ngầm.
+Ghi được tuần tự hóa bằng khóa advisory phạm vi `participants`; chưa kiểm chứng cạnh tranh trên PostgreSQL production; lỗi khóa DB được trả dưới dạng lỗi lưu trữ, không retry ngầm.
 
 | HTTP / code | Tình huống | Dữ liệu |
 | --- | --- | --- |
@@ -138,7 +138,7 @@ Khóa quản trị chung chưa phân quyền theo người hoặc tách người
 Chỉ dùng dữ liệu giả trong bài tập: thông tin liên hệ và tham chiếu tài liệu hiện lưu trực tiếp, chưa có mã hóa trường hoặc chính sách lưu trữ.
 Chưa có upload, IAM, cấp khóa HSM, gateway client, hạn mức hoặc quyền sản phẩm.
 
-Kiểm thử API trên ASGI và SQLite tạm bao phủ vòng đời, phân quyền, validation, tra cứu/phân trang,
+Kiểm thử API trên ASGI và database PostgreSQL tạm bao phủ vòng đời, phân quyền, validation, tra cứu/phân trang,
 duyệt lặp, trùng mã/số đăng ký, rollback commit, chuyển trạng thái sai, audit và readiness.
 Đã kiểm tra ký/xác minh Ed25519, khác khóa giữa hai thành viên, liên kết public key, rollback lỗi sinh/xuất khóa,
 không sinh khóa khi thiếu quyền/validation sai/duyệt trùng, và không lưu hoặc trả private key qua các API đọc/đổi trạng thái.

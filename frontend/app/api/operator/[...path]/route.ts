@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 
 const uuid = "[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}";
-const read = new RegExp(`^(?:me|payments(?:/${uuid})?|clearing/batches(?:/${uuid})?|settlement/(?:accounts|entries|reconciliation))$`);
+const read = new RegExp(`^(?:me|payments(?:/${uuid})?|clearing/batches(?:/${uuid})?|clearing/payments/${uuid}|settlement/(?:accounts|entries|reconciliation))$`);
 const write = new RegExp(`^(?:login|logout|payments|payments/${uuid}/reconcile|clearing/batches|clearing/batches/${uuid}/settle-local|settlement/fundings)$`);
 const cookie = "napas_operator_session";
 const noStore = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
@@ -20,7 +20,11 @@ async function forward(request: NextRequest, context: { params: Promise<{ path: 
   const body = post ? await request.text() : "";
   if (body.length > 4096) return fail(413);
   const auth = ["login", "logout", "me"].includes(path);
-  const url = new URL(`/v1/${auth ? "operator/" : ""}${path}`, process.env.SWITCHING_URL ?? "http://127.0.0.1:8002");
+  // Bù trừ/quyết toán thuộc service settlement; settlement tự xác minh phiên operator với switching.
+  const base = /^(?:clearing|settlement)\//.test(path)
+    ? process.env.SETTLEMENT_URL ?? "http://127.0.0.1:8003"
+    : process.env.SWITCHING_URL ?? "http://127.0.0.1:8002";
+  const url = new URL(`/v1/${auth ? "operator/" : ""}${path}`, base);
   if (!post && !auth) {
     for (const key of ["limit", "offset"]) {
       const value = request.nextUrl.searchParams.get(key);

@@ -7,7 +7,7 @@ skinparam maxMessageSize 260
 actor "Client thành viên đã đăng nhập" as C
 participant "Participants route" as R
 participant "MemberAccessService" as S
-database "DB toàn cục\nmember_sessions / participants" as D
+database "DB toàn cục PostgreSQL\nmember_sessions / participants" as D
 participant "Giải mã escrow\nOpenBao Transit hoặc AES local" as K
 
 C -> R: POST /v1/member/private-key\nOrigin + cookie; không body/query/Transfer-Encoding

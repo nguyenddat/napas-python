@@ -21,3 +21,7 @@ wheels/
 *.db-journal
 *.db-wal
 *.db-shm
+
+# Giao diện ngân hàng demo: phụ thuộc Node và bản build sinh từ src_demo/ui
+src_demo/ui/node_modules/
+src_demo/web/

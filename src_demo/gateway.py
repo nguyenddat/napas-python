@@ -120,3 +120,54 @@ def query_status(receipt_id: str) -> dict | None:
         return result
     except (OSError, ValueError, TypeError, UnsupportedAlgorithm, httpx.HTTPError):
         return None
+
+
+def account_inquiry(destination_bank: str, account_number: str) -> dict | None:
+    settings = get_settings()
+    payload = json.dumps({"destination_bank": destination_bank, "account_number": account_number}, separators=(",", ":")).encode("ascii")
+    # 1. Tra cứu tên người nhận qua NAPAS bằng chữ ký của chính ngân hàng; gateway lấy ngân hàng gửi từ chữ ký.
+    try:
+        headers = signed_headers("/v1/gateway/account-inquiry", payload, "application/json")
+        if "X-Signature" not in headers:
+            return None
+        with httpx.Client(timeout=settings.gateway_timeout, follow_redirects=False, trust_env=False) as client:
+            response = client.post(settings.gateway_url.rstrip("/") + "/v1/gateway/account-inquiry", content=payload, headers=headers)
+        # 2. Ngân hàng nhận chưa kết nối hoặc chưa hoạt động là từ chối rõ ràng; lỗi khác coi như chưa tra cứu được.
+        if response.status_code in {404, 409}:
+            return {"status": "REFUSED"}
+        if response.status_code != 200:
+            return None
+        result = response.json()
+        if (
+            result.get("participant_id") != settings.bank_code
+            or result.get("destination_bank") != destination_bank
+            or result.get("account_number") != account_number
+            or result.get("status") not in {"FOUND", "NOT_FOUND"}
+            or (result["status"] == "FOUND") != isinstance(result.get("account_name"), str)
+        ):
+            return None
+        return result
+    except (OSError, ValueError, TypeError, UnsupportedAlgorithm, httpx.HTTPError):
+        return None
+
+
+def clearing_report(batch_id: str | None) -> dict | None:
+    settings = get_settings()
+    payload = json.dumps({"batch_id": batch_id} if batch_id else {}, separators=(",", ":")).encode("ascii")
+    # Báo cáo bù trừ của chính ngân hàng, ký LOCAL_ED25519_V1 trên path riêng; gateway lấy danh tính từ chữ ký.
+    try:
+        headers = signed_headers("/v1/gateway/clearing-report", payload, "application/json")
+        if "X-Signature" not in headers:
+            return None
+        with httpx.Client(timeout=settings.gateway_timeout, follow_redirects=False, trust_env=False) as client:
+            response = client.post(settings.gateway_url.rstrip("/") + "/v1/gateway/clearing-report", content=payload, headers=headers)
+        if response.status_code == 404:
+            return {"not_found": True}
+        if response.status_code != 200:
+            return None
+        result = response.json()
+        if result.get("participant_id") != settings.bank_code:
+            return None
+        return result
+    except (OSError, ValueError, TypeError, UnsupportedAlgorithm, httpx.HTTPError):
+        return None

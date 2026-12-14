@@ -1,4 +1,5 @@
 import json
+import unicodedata
 from datetime import UTC, datetime
 from hashlib import sha256
 from secrets import compare_digest
@@ -34,6 +35,20 @@ class Credit(BaseModel):
     currency: Literal["VND"]
     memo: str = Field(max_length=140)
     debtor_name: str = Field(default="", max_length=140)
+
+
+class AccountInquiry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    inquiry_id: UUID
+    source_bank: str = Field(pattern=BANK_CODE_PATTERN)
+    destination_bank: str = Field(pattern=BANK_CODE_PATTERN)
+    account_number: str = Field(min_length=1, max_length=34)
+
+
+def display_name(name: str) -> str:
+    # Tên hiển thị theo thông lệ chuyển khoản liên ngân hàng: in hoa, không dấu, một khoảng trắng.
+    text = unicodedata.normalize("NFD", name.replace("đ", "d").replace("Đ", "D"))
+    return " ".join("".join(char for char in text if unicodedata.category(char) != "Mn").upper().split())[:140]
 
 
 def outcome(row) -> dict:
@@ -96,3 +111,17 @@ def credit(data: Credit) -> dict:
             ),
         )
         return {"payment_id": str(data.payment_id), "message_id": data.message_id, "status": status, "reference": reference, "reason": reason}
+
+
+@router.post("/accounts/inquiry", dependencies=[Depends(require_switch)])
+def account_inquiry(data: AccountInquiry) -> dict:
+    bank_code = get_settings().bank_code
+    # 1. Chỉ trả lời tra cứu tài khoản của chính ngân hàng này, do ngân hàng khác hỏi qua NAPAS.
+    if data.destination_bank != bank_code or data.source_bank == bank_code:
+        raise HTTPException(422, "Yêu cầu tra cứu không thuộc ngân hàng nhận này.")
+    # 2. Tra sổ của chính ngân hàng; chỉ trả tên hiển thị, không trả số dư hay thông tin khác của khách hàng.
+    with connect() as connection:
+        row = connection.execute("SELECT u.name FROM accounts a JOIN users u ON u.id=a.user_id WHERE a.number=?", (data.account_number,)).fetchone()
+    if row is None:
+        return {"inquiry_id": str(data.inquiry_id), "status": "NOT_FOUND", "account_name": None}
+    return {"inquiry_id": str(data.inquiry_id), "status": "FOUND", "account_name": display_name(row["name"])}

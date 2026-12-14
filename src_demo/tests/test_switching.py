@@ -95,6 +95,22 @@ class IncomingCreditTests(BankStoreCase):
         incoming = banking.incoming(1)
         self.assertEqual((incoming[0]["amount"], incoming[0]["debtor_name"], incoming[0]["status"]), (100000, "Nguyễn An", "ACCEPTED"))
 
+    def test_account_inquiry_returns_only_display_name_of_own_account(self) -> None:
+        inquiry = {"inquiry_id": str(uuid4()), "source_bank": "BANK_A", "destination_bank": "BANK_B", "account_number": "200001"}
+        with TestClient(app) as client:
+            # 1. Chỉ NAPAS có khóa kết nối được tra cứu.
+            self.assertEqual(client.post("/internal/switch/accounts/inquiry", json=inquiry).status_code, 401)
+            ok = {"X-Switch-Key": "x" * 32}
+            response = client.post("/internal/switch/accounts/inquiry", json=inquiry, headers=ok)
+            # 2. Tên in hoa không dấu, không kèm số dư hay thông tin khác.
+            self.assertEqual(response.json(), {"inquiry_id": inquiry["inquiry_id"], "status": "FOUND", "account_name": "TRAN BINH"})
+            missing = client.post("/internal/switch/accounts/inquiry", json={**inquiry, "account_number": "999999"}, headers=ok).json()
+            self.assertEqual((missing["status"], missing["account_name"]), ("NOT_FOUND", None))
+            # 3. Tra cứu không thuộc ngân hàng này hoặc từ chính ngân hàng này bị từ chối; trường lạ bị từ chối.
+            for changes in [{"destination_bank": "BANK_A"}, {"source_bank": "BANK_B"}, {"balance": 1}]:
+                self.assertEqual(client.post("/internal/switch/accounts/inquiry", json={**inquiry, **changes}, headers=ok).status_code, 422)
+        self.assertEqual(switching.display_name("  Đặng   Thị Ánh  "), "DANG THI ANH")
+
     def test_unknown_account_or_limit_is_final_rejection_without_credit(self) -> None:
         missing = self.credit(destination_number="999999")
         self.assertEqual(switching.credit(missing)["reason"], "ACCOUNT_NOT_FOUND")

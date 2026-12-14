@@ -1,3 +1,4 @@
+import re
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -10,6 +11,8 @@ DEMO_USERS = {
     "BANK_A": [(1, "alice", "Nguyễn An", "100001", 10_000_000), (2, "carol", "Lê Chi", "100002", 3_000_000)],
     "BANK_B": [(1, "bob", "Trần Bình", "200001", 5_000_000), (2, "dave", "Phạm Dũng", "200002", 2_000_000)],
 }
+# Nhân viên vận hành của từng ngân hàng: xem báo cáo bù trừ NAPAS của chính ngân hàng, không có tài khoản khách hàng.
+DEMO_STAFF = {"BANK_A": (9, "ops", "Vận hành BANK_A"), "BANK_B": (9, "ops", "Vận hành BANK_B")}
 SCHEMA = [
     "CREATE TABLE IF NOT EXISTS bank_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE, name TEXT NOT NULL, password_hash TEXT NOT NULL)",
@@ -23,6 +26,11 @@ SCHEMA = [
     "amount INTEGER NOT NULL CHECK(amount > 0), memo TEXT NOT NULL, "
     "status TEXT NOT NULL CHECK(status IN ('SUBMITTING', 'RECEIVED', 'UNKNOWN', 'REJECTED')), "
     "receipt_id TEXT, message_id TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, detail TEXT NOT NULL, UNIQUE(user_id, request_id))",
+    "CREATE TABLE IF NOT EXISTS staff (user_id INTEGER PRIMARY KEY REFERENCES users(id))",
+    # Thử thách OTP xác nhận lệnh chuyển: chỉ lưu hash mã, gắn với dấu vân tay nội dung lệnh, dùng một lần.
+    "CREATE TABLE IF NOT EXISTS otp_challenges (id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), "
+    "fingerprint TEXT NOT NULL, salt TEXT NOT NULL, code_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, "
+    "attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0), consumed_at INTEGER)",
     # Kết quả cuối do NAPAS xác nhận qua status ký; ACCEPTED trừ sổ, REJECTED chỉ giải phóng giữ chỗ.
     "CREATE TABLE IF NOT EXISTS transfer_outcomes (transfer_id TEXT PRIMARY KEY REFERENCES transfers(id), "
     "payment_id TEXT NOT NULL UNIQUE, status TEXT NOT NULL CHECK(status IN ('ACCEPTED','REJECTED')), "
@@ -77,3 +85,39 @@ def seed() -> None:
         for identifier, username, name, number, balance in DEMO_USERS[bank_code]:
             connection.execute("INSERT OR IGNORE INTO users VALUES (?, ?, ?, ?)", (identifier, username, name, hash_password("Demo@12345")))
             connection.execute("INSERT OR IGNORE INTO accounts VALUES (?, ?, ?, ?)", (identifier, identifier, number, balance))
+        identifier, username, name = DEMO_STAFF[bank_code]
+        connection.execute("INSERT OR IGNORE INTO users VALUES (?, ?, ?, ?)", (identifier, username, name, hash_password("Demo@12345")))
+        connection.execute("INSERT OR IGNORE INTO staff VALUES (?)", (identifier,))
+
+
+ACCOUNT_NUMBER = re.compile(r"[A-Za-z0-9-]{4,34}")
+
+
+def add_customer(username: str, name: str, number: str, balance: int, password: str) -> bool:
+    bank_code = get_settings().bank_code
+    if not username or len(username) > 64 or not name.strip() or not password or balance < 0 or not ACCOUNT_NUMBER.fullmatch(number):
+        raise ValueError("Thông tin khách hàng không hợp lệ.")
+    with connect(write=True) as connection:
+        # 1. Chỉ thêm vào kho đã seed và thuộc đúng ngân hàng của tiến trình.
+        try:
+            owner = connection.execute("SELECT value FROM bank_meta WHERE key='bank_code'").fetchone()
+        except sqlite3.OperationalError:
+            owner = None
+        if owner is None:
+            raise StoreMismatchError("Kho demo chưa được seed; chạy --seed trước.")
+        if owner[0] != bank_code:
+            raise StoreMismatchError(f"Kho demo thuộc {owner[0]}, không dùng cho {bank_code}.")
+
+        # 2. Chạy lặp lại không ghi đè mật khẩu, tên, số dư hoặc lịch sử đã có.
+        user = connection.execute("SELECT id FROM users WHERE username=?", (username,)).fetchone()
+        account = connection.execute("SELECT user_id FROM accounts WHERE number=?", (number,)).fetchone()
+        if user is not None and account is not None and account["user_id"] == user["id"]:
+            return False
+        if user is not None or account is not None:
+            raise StoreMismatchError("Tên đăng nhập hoặc số tài khoản đã thuộc người dùng khác.")
+
+        # 3. Tạo người dùng và tài khoản thanh toán trong cùng transaction.
+        password_hash = hash_password(password)
+        cursor = connection.execute("INSERT INTO users (username, name, password_hash) VALUES (?, ?, ?)", (username, name.strip(), password_hash))
+        connection.execute("INSERT INTO accounts (user_id, number, balance) VALUES (?, ?, ?)", (cursor.lastrowid, number, balance))
+        return True

@@ -1,0 +1,13 @@
+import path from 'node:path'
+import tailwindcss from '@tailwindcss/vite'
+import react from '@vitejs/plugin-react'
+import { defineConfig } from 'vite'
+
+// Bản build ghi vào src_demo/web; FastAPI phục vụ index.html tại "/" và tài nguyên tại "/static".
+export default defineConfig({
+  base: '/static/',
+  plugins: [react(), tailwindcss()],
+  resolve: { alias: { '@': path.resolve(import.meta.dirname, './src') } },
+  build: { outDir: '../web', emptyOutDir: true },
+  server: { proxy: { '/api': 'http://127.0.0.1:8010' } },
+})

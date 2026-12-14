@@ -1,3 +1,6 @@
+import base64
+import hashlib
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -12,9 +15,11 @@ import banking
 import gateway
 import httpx
 from config import Settings
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from store import StoreMismatchError, connect, seed
+from store import StoreMismatchError, add_customer, connect, seed
 
 from main import app
 
@@ -39,6 +44,11 @@ class DemoTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.client.headers["X-CSRF-Token"] = response.json()["csrf"]
         return response.json()
+
+    def confirmed(self, data: dict) -> dict:
+        response = self.client.post("/api/transfers/otp", json=data)
+        self.assertEqual(response.status_code, 200, response.text)
+        return {**data, "challenge_id": response.json()["challenge_id"], "otp": response.json()["demo_code"]}
 
     def payload(self, **changes) -> dict:
         return {
@@ -68,6 +78,21 @@ class DemoTests(unittest.TestCase):
             connection.execute("UPDATE sessions SET expires_at=0")
         self.assertEqual(self.client.get("/api/session").status_code, 401)
 
+    def test_add_customer_is_idempotent_and_never_overwrites(self) -> None:
+        self.assertTrue(add_customer("0967231469", "NGUYEN DINH DAT", "0967231469", 100_000_000, "1"))
+        self.assertFalse(add_customer("0967231469", "Tên khác", "0967231469", 1, "khac"))
+        for username, number in [("0967231469", "300001"), ("khac", "0967231469"), ("alice", "300002")]:
+            with self.assertRaises(StoreMismatchError):
+                add_customer(username, "NGUYEN DINH DAT", number, 0, "1")
+        with self.assertRaises(ValueError):
+            add_customer("moi", "NGUYEN DINH DAT", "12", 0, "1")
+        response = self.client.post("/api/login", json={"username": "0967231469", "password": "1"})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["name"], "NGUYEN DINH DAT")
+        self.client.headers["X-CSRF-Token"] = response.json()["csrf"]
+        accounts = self.client.get("/api/accounts").json()
+        self.assertEqual([(account["number"], account["balance"]) for account in accounts], [("0967231469", 100_000_000)])
+
     def test_csrf_and_cross_origin(self) -> None:
         self.login()
         self.assertEqual(self.client.post("/api/transfers", json=self.payload(), headers={"X-CSRF-Token": "wrong"}).status_code, 403)
@@ -91,13 +116,15 @@ class DemoTests(unittest.TestCase):
             ({"recipient_name": ""}, 422),
             ({"status": "SUCCESS"}, 422),
         ]:
-            self.assertEqual(self.client.post("/api/transfers", json=self.payload(**changes)).status_code, status, changes)
+            self.assertEqual(self.client.post("/api/transfers/otp", json=self.payload(**changes)).status_code, status, changes)
+        self.assertEqual(self.client.post("/api/transfers", json=self.payload()).status_code, 422)
         self.assertEqual(self.client.get("/api/transfers").json(), [])
 
     def test_received_holds_funds_without_credit_and_retry_is_idempotent(self) -> None:
         self.login()
         data = self.payload()
         with patch("gateway.submit", return_value=("RECEIVED", str(uuid4()), "Chờ xử lý")) as submit:
+            data = self.confirmed(data)
             first = self.client.post("/api/transfers", json=data)
             second = self.client.post("/api/transfers", json=data)
             self.assertEqual(first.status_code, 200, first.text)
@@ -109,6 +136,46 @@ class DemoTests(unittest.TestCase):
         self.login("carol")
         self.assertEqual(self.client.get("/api/transfers").json(), [])
         self.assertEqual(self.client.get("/api/accounts").json()[0]["balance"], 3000000)
+
+    def test_transfer_requires_single_use_otp_bound_to_content(self) -> None:
+        self.login()
+        data = self.payload()
+        issued = self.client.post("/api/transfers/otp", json=data).json()
+        self.assertRegex(issued["demo_code"], r"^[0-9]{6}$")
+        with connect() as connection:
+            stored = connection.execute("SELECT * FROM otp_challenges WHERE id=?", (issued["challenge_id"],)).fetchone()
+        self.assertNotIn(issued["demo_code"], dict(stored).values())
+        wrong = str((int(issued["demo_code"]) + 1) % 1_000_000).zfill(6)
+        with patch("gateway.submit", return_value=("RECEIVED", str(uuid4()), "Chờ xử lý")) as submit:
+            # Sai mã trừ lượt thử; mã đúng cho nội dung khác hoặc thử thách lạ đều không dùng được.
+            sent = {**data, "challenge_id": issued["challenge_id"], "otp": wrong}
+            response = self.client.post("/api/transfers", json=sent)
+            self.assertEqual((response.status_code, response.json()["detail"]), (422, "Mã OTP không đúng. Bạn còn 4 lần thử."))
+            right = {**sent, "otp": issued["demo_code"]}
+            self.assertEqual(self.client.post("/api/transfers", json={**right, "amount": 200000}).status_code, 410)
+            self.assertEqual(self.client.post("/api/transfers", json={**right, "challenge_id": str(uuid4())}).status_code, 410)
+            # Mã đúng tạo đúng một lệnh; gửi lại cùng request_id trả lệnh cũ, mã đã dùng không mở được lệnh mới.
+            first = self.client.post("/api/transfers", json=right)
+            self.assertEqual(first.status_code, 200, first.text)
+            self.assertEqual(self.client.post("/api/transfers", json=right).json()["id"], first.json()["id"])
+            self.assertEqual(self.client.post("/api/transfers", json={**right, "request_id": str(uuid4())}).status_code, 410)
+            self.assertEqual(submit.call_count, 1)
+
+            # Sai quá 5 lần khóa mã; mã hết hạn cũng bị từ chối.
+            other = self.payload()
+            issued = self.client.post("/api/transfers/otp", json=other).json()
+            wrong = str((int(issued["demo_code"]) + 1) % 1_000_000).zfill(6)
+            attempt = {**other, "challenge_id": issued["challenge_id"], "otp": wrong}
+            self.assertEqual([self.client.post("/api/transfers", json=attempt).status_code for _ in range(5)], [422, 422, 422, 422, 410])
+            self.assertEqual(self.client.post("/api/transfers", json={**attempt, "otp": issued["demo_code"]}).status_code, 410)
+            issued = self.client.post("/api/transfers/otp", json=other).json()
+            with connect(write=True) as connection:
+                connection.execute("UPDATE otp_challenges SET expires_at=0")
+            expired = {**other, "challenge_id": issued["challenge_id"], "otp": issued["demo_code"]}
+            self.assertEqual(self.client.post("/api/transfers", json=expired).status_code, 410)
+            self.assertEqual(submit.call_count, 1)
+        self.login("ops")
+        self.assertEqual(self.client.post("/api/transfers/otp", json=self.payload()).status_code, 403)
 
     def test_rejected_releases_hold_unknown_and_crash_keep_hold(self) -> None:
         for status, held in [("REJECTED", 0), ("UNKNOWN", 100000)]:
@@ -151,7 +218,8 @@ class DemoTests(unittest.TestCase):
         seed()
         self.assertEqual(banking.accounts(1)[0]["held"], 100000)
         with connect() as connection:
-            self.assertEqual(connection.execute("SELECT COUNT(*) FROM users").fetchone()[0], 2)
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM users").fetchone()[0], 3)
+            self.assertEqual([tuple(row) for row in connection.execute("SELECT user_id FROM staff")], [(9,)])
             self.assertTrue(connection.execute("SELECT password_hash FROM users WHERE id=1").fetchone()[0].startswith("scrypt$"))
 
     def test_store_belongs_to_one_bank_and_rejects_legacy_layout(self) -> None:
@@ -205,6 +273,97 @@ class DemoTests(unittest.TestCase):
                 self.assertIn("X-Timestamp", kwargs["headers"])
                 self.assertIn("X-Nonce", kwargs["headers"])
                 self.assertNotIn("X-Admin-Key", kwargs["headers"])
+
+    def test_clearing_report_only_for_bank_operator_and_signed_by_bank(self) -> None:
+        # 1. Khách hàng không xem được báo cáo bù trừ của ngân hàng.
+        self.assertEqual(self.login()["role"], "CUSTOMER")
+        self.assertEqual(self.client.get("/api/clearing").status_code, 403)
+        self.client.post("/api/logout")
+        self.assertEqual(self.login("ops")["role"], "OPERATOR")
+        self.assertEqual(self.client.get("/api/session").json()["role"], "OPERATOR")
+        self.assertEqual(self.client.get("/api/accounts").json(), [])
+        # 2. Chưa có khóa ký thì không gửi yêu cầu unsigned.
+        with patch("gateway.httpx.Client") as factory:
+            self.assertEqual(self.client.get("/api/clearing").status_code, 503)
+            factory.assert_not_called()
+        key = Ed25519PrivateKey.generate()
+        path = self.settings.database_path.parent / "bank.pem"
+        path.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+        self.settings.signing_key_file = path
+        batch_id = str(uuid4())
+        report = {"participant_id": "BANK_A", "batches": [{"id": batch_id, "obligation": {"net": -100}}]}
+        for status, body, expected in [
+            (200, report, 200),
+            (200, {**report, "participant_id": "BANK_B"}, 503),
+            (404, {}, 404),
+            (503, {}, 503),
+        ]:
+            client = MagicMock()
+            client.post.return_value = httpx.Response(status, json=body)
+            with patch("gateway.httpx.Client") as factory:
+                factory.return_value.__enter__.return_value = client
+                response = self.client.get("/api/clearing", params={"batch_id": batch_id} if status == 404 else None)
+                self.assertEqual(response.status_code, expected, response.text)
+                url, kwargs = client.post.call_args.args[0], client.post.call_args.kwargs
+            # 3. Chữ ký phủ đúng path báo cáo và body; gateway lấy danh tính từ chữ ký.
+            self.assertTrue(url.endswith("/v1/gateway/clearing-report"))
+            headers, content = kwargs["headers"], kwargs["content"]
+            envelope = "\n".join(
+                ["NAPAS-LOCAL-ED25519-V1", "POST", "/v1/gateway/clearing-report", "BANK_A", headers["X-Timestamp"], headers["X-Nonce"]]
+                + [hashlib.sha256(content).hexdigest()]
+            ).encode()
+            key.public_key().verify(base64.b64decode(headers["X-Signature"]), envelope)
+            if status == 404:
+                self.assertEqual(json.loads(content), {"batch_id": batch_id})
+        self.assertEqual(self.client.get("/api/clearing", params={"batch_id": "bad"}).status_code, 422)
+
+    def test_recipient_lookup_is_signed_and_maps_gateway_outcomes(self) -> None:
+        body = {"destination_bank": "BANK_B", "account_number": "200001"}
+        # 1. Chỉ khách hàng đã đăng nhập, có CSRF, tra cứu ngân hàng khác trong danh sách kết nối.
+        self.assertEqual(self.client.post("/api/recipient-lookup", json=body).status_code, 401)
+        self.login()
+        for invalid in [{**body, "destination_bank": "BANK_A"}, {**body, "destination_bank": "BANK_Z"}, {**body, "account_number": "12 34"}]:
+            self.assertEqual(self.client.post("/api/recipient-lookup", json=invalid).status_code, 422)
+        # 2. Chưa có khóa ký thì không gửi tra cứu unsigned.
+        with patch("gateway.httpx.Client") as factory:
+            self.assertEqual(self.client.post("/api/recipient-lookup", json=body).status_code, 503)
+            factory.assert_not_called()
+        key = Ed25519PrivateKey.generate()
+        path = self.settings.database_path.parent / "bank.pem"
+        path.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+        self.settings.signing_key_file = path
+        found = {"participant_id": "BANK_A", **body, "inquiry_id": str(uuid4()), "status": "FOUND", "account_name": "TRAN BINH"}
+        for status, reply, expected in [
+            (200, found, 200),
+            (200, {**found, "status": "NOT_FOUND", "account_name": None}, 404),
+            (200, {**found, "account_number": "200002"}, 503),
+            (200, {**found, "participant_id": "BANK_B"}, 503),
+            (409, {}, 409),
+            (404, {}, 409),
+            (503, {}, 503),
+        ]:
+            client = MagicMock()
+            client.post.return_value = httpx.Response(status, json=reply)
+            with patch("gateway.httpx.Client") as factory:
+                factory.return_value.__enter__.return_value = client
+                response = self.client.post("/api/recipient-lookup", json=body)
+            self.assertEqual(response.status_code, expected, response.text)
+            if expected == 200:
+                self.assertEqual(response.json(), {**body, "account_name": "TRAN BINH"})
+            # 3. Chữ ký phủ đúng path tra cứu và body; không gửi tên ngân hàng gửi trong body.
+            url, kwargs = client.post.call_args.args[0], client.post.call_args.kwargs
+            self.assertTrue(url.endswith("/v1/gateway/account-inquiry"))
+            headers, content = kwargs["headers"], kwargs["content"]
+            self.assertEqual(json.loads(content), body)
+            envelope = "\n".join(
+                ["NAPAS-LOCAL-ED25519-V1", "POST", "/v1/gateway/account-inquiry", "BANK_A", headers["X-Timestamp"], headers["X-Nonce"]]
+                + [hashlib.sha256(content).hexdigest()]
+            ).encode()
+            key.public_key().verify(base64.b64decode(headers["X-Signature"]), envelope)
+        # 4. Nhân viên vận hành không dùng chức năng tra cứu của khách hàng.
+        self.client.post("/api/logout")
+        self.login("ops")
+        self.assertEqual(self.client.post("/api/recipient-lookup", json=body).status_code, 403)
 
 
 if __name__ == "__main__":

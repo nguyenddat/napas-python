@@ -54,8 +54,25 @@ def incoming(user_id: int) -> list[dict]:
         return [dict(row) for row in rows]
 
 
-def create_transfer(user: dict, data: dict) -> dict:
+def check_transfer(connection, user: dict, data: dict):
     settings = get_settings()
+    source = connection.execute("SELECT * FROM accounts WHERE id=? AND user_id=?", (data["account_id"], user["id"])).fetchone()
+    if source is None:
+        raise HTTPException(404, "Không tìm thấy tài khoản của bạn.")
+    # Ngân hàng gửi không biết sổ của ngân hàng nhận; tài khoản nhận được ngân hàng nhận kiểm tra khi NAPAS chuyển lệnh.
+    if data["destination_bank"] == settings.bank_code or data["destination_bank"] not in settings.counterparty_banks:
+        raise HTTPException(422, "Ngân hàng nhận không nằm trong danh sách liên ngân hàng của demo.")
+    if data["amount"] > source["balance"] - held_amount(connection, source["id"]):
+        raise HTTPException(409, "Số dư khả dụng không đủ.")
+    return source
+
+
+def has_request(user: dict, request_id: str) -> bool:
+    with connect() as connection:
+        return connection.execute("SELECT 1 FROM transfers WHERE user_id=? AND request_id=?", (user["id"], request_id)).fetchone() is not None
+
+
+def create_transfer(user: dict, data: dict) -> dict:
     # 1. Khóa ghi SQLite để kiểm tra quyền, chống gửi lặp và giữ tiền nguyên tử.
     with connect(write=True) as connection:
         existing = connection.execute(TRANSFER_QUERY + "WHERE t.user_id=? AND t.request_id=?", (user["id"], data["request_id"])).fetchone()
@@ -64,14 +81,7 @@ def create_transfer(user: dict, data: dict) -> dict:
                 if existing[field] != data[field]:
                     raise HTTPException(409, "Mã yêu cầu đã được dùng với nội dung khác.")
             return transfer_view(existing)
-        source = connection.execute("SELECT * FROM accounts WHERE id=? AND user_id=?", (data["account_id"], user["id"])).fetchone()
-        if source is None:
-            raise HTTPException(404, "Không tìm thấy tài khoản của bạn.")
-        # Ngân hàng gửi không biết sổ của ngân hàng nhận; tài khoản nhận được ngân hàng nhận kiểm tra khi NAPAS chuyển lệnh.
-        if data["destination_bank"] == settings.bank_code or data["destination_bank"] not in settings.counterparty_banks:
-            raise HTTPException(422, "Ngân hàng nhận không nằm trong danh sách liên ngân hàng của demo.")
-        if data["amount"] > source["balance"] - held_amount(connection, source["id"]):
-            raise HTTPException(409, "Số dư khả dụng không đủ.")
+        source = check_transfer(connection, user, data)
 
         # 2. Ghi lệnh SUBMITTING và giữ chỗ trước khi gọi gateway; chưa trừ sổ.
         identifier = uuid4().hex

@@ -2,19 +2,31 @@ import argparse
 import base64
 import os
 import socket
-import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
-from contextlib import ExitStack, closing
+from contextlib import ExitStack
 from pathlib import Path
 from uuid import uuid4
 
 import httpx
 from cryptography.hazmat.primitives import serialization
+from sqlalchemy import text as sql
+
+# Chỉ kịch bản tích hợp dựng cả hệ thống NAPAS mới dùng hạ tầng database NAPAS; mã ngân hàng demo không import phần này.
+from database.session import create_database_engine
+from database.testing import temporary_database
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def confirm(client: httpx.Client, data: dict) -> dict:
+    # Lệnh chuyển cần OTP; demo nhận mã qua kênh tin nhắn mô phỏng trong phản hồi phát mã.
+    draft = {key: value for key, value in data.items() if key not in {"challenge_id", "otp"}}
+    issued = client.post("/api/transfers/otp", json=draft)
+    assert issued.status_code == 200, issued.text
+    return {**draft, "challenge_id": issued.json()["challenge_id"], "otp": issued.json()["demo_code"]}
 
 
 def free_port() -> int:
@@ -39,6 +51,10 @@ def wait_for_server(url: str, process: subprocess.Popen) -> None:
 def run(*, serve: bool = False) -> None:
     with tempfile.TemporaryDirectory(prefix="napas-bank-http-") as temporary, ExitStack() as stack:
         directory = Path(temporary)
+        # Database NAPAS là PostgreSQL tạm cho lần chạy; kho ngân hàng demo vẫn là SQLite riêng.
+        database_url = stack.enter_context(temporary_database())
+        central = create_database_engine(database_url)
+        stack.callback(central.dispose)
         gateway_port, demo_port, participants_port = free_port(), free_port(), free_port()
         while len({gateway_port, demo_port, participants_port}) != 3:
             gateway_port, demo_port, participants_port = free_port(), free_port(), free_port()
@@ -47,7 +63,7 @@ def run(*, serve: bool = False) -> None:
         environment = {
             **{key: value for key, value in os.environ.items() if not key.startswith(("NAPAS_", "BANK_DEMO_"))},
             "PYTHONIOENCODING": "utf-8",
-            "NAPAS_DATABASE_URL": f"sqlite:///{(directory / 'gateway.db').as_posix()}",
+            "NAPAS_DATABASE_URL": database_url.render_as_string(hide_password=False),
             "NAPAS_HOST": "127.0.0.1",
             "NAPAS_PORT": str(gateway_port),
             # Kịch bản demo legacy UNSIGNED có chủ ý: chỉ kiểm tra hai bên ACTIVE, không phải xác thực ngân hàng.
@@ -84,7 +100,7 @@ def run(*, serve: bool = False) -> None:
                 processes.append(subprocess.Popen([sys.executable, "main.py"], cwd=folder, env=environment, stdout=log, stderr=log))
             wait_for_server(f"http://127.0.0.1:{gateway_port}/health", processes[0])
             base_url = f"http://127.0.0.1:{demo_port}"
-            wait_for_server(base_url + "/", processes[1])
+            wait_for_server(base_url + "/api/bank", processes[1])
             participants_url = f"http://127.0.0.1:{participants_port}"
             wait_for_server(participants_url + "/health", processes[2])
             with httpx.Client(base_url=participants_url, headers={"X-Admin-Key": admin_key}, timeout=10, trust_env=False) as admin:
@@ -138,6 +154,7 @@ def run(*, serve: bool = False) -> None:
                     "amount": 250000,
                     "memo": "Chuyển thử qua gateway thật",
                 }
+                data = confirm(client, data)
                 sent = client.post("/api/transfers", json=data)
                 assert sent.status_code == 200, sent.text
                 result = sent.json()
@@ -147,10 +164,10 @@ def run(*, serve: bool = False) -> None:
                 assert retry["id"] == result["id"]
                 account = client.get("/api/accounts").json()[0]
                 assert account["balance"] == 10000000 and account["held"] == 250000 and account["available"] == 9750000
-                with closing(sqlite3.connect(directory / "gateway.db")) as database:
+                with central.connect() as database:
                     rows = database.execute(
-                        "SELECT message_id, claimed_participant_id, verification_status, payload FROM ingress_receipts"
-                    ).fetchall()
+                        sql("SELECT message_id, claimed_participant_id, verification_status, payload FROM ingress_receipts")
+                    ).all()
                     assert len(rows) == 1, rows
                     assert rows[0][:3] == (result["message_id"], "BANK_A", "PENDING")
                     assert b"pacs.008.001.08" in rows[0][3]
@@ -159,27 +176,27 @@ def run(*, serve: bool = False) -> None:
                 # 4. Một bên bị treo: từ chối và giải phóng giữ chỗ, không tạo thêm receipt.
                 with httpx.Client(base_url=participants_url, headers={"X-Admin-Key": admin_key}, trust_env=False) as admin:
                     assert admin.patch("/v1/participants/BANK_B/status", json={"status": "SUSPENDED", "reason": "Demo"}).status_code == 200
-                rejected = client.post("/api/transfers", json={**data, "request_id": str(uuid4()), "amount": 100000}).json()
+                rejected = client.post("/api/transfers", json=confirm(client, {**data, "request_id": str(uuid4()), "amount": 100000})).json()
                 assert rejected["status"] == "REJECTED", rejected
                 assert client.get("/api/accounts").json()[0]["held"] == 250000
-                with closing(sqlite3.connect(directory / "gateway.db")) as database:
-                    assert database.execute("SELECT COUNT(*) FROM ingress_receipts").fetchone()[0] == 1
+                with central.connect() as database:
+                    assert database.execute(sql("SELECT COUNT(*) FROM ingress_receipts")).scalar() == 1
                 print("PASS: receiver SUSPENDED -> 422 -> REJECTED, giải phóng giữ chỗ, không thêm receipt.", flush=True)
 
                 # 5. Participants ngừng phục vụ: gateway trả 503, demo giữ tiền và không thêm receipt.
                 processes[2].terminate()
                 processes[2].wait(timeout=10)
-                unavailable = client.post("/api/transfers", json={**data, "request_id": str(uuid4()), "amount": 100000}).json()
+                unavailable = client.post("/api/transfers", json=confirm(client, {**data, "request_id": str(uuid4()), "amount": 100000})).json()
                 assert unavailable["status"] == "UNKNOWN", unavailable
                 assert client.get("/api/accounts").json()[0]["held"] == 350000
-                with closing(sqlite3.connect(directory / "gateway.db")) as database:
-                    assert database.execute("SELECT COUNT(*) FROM ingress_receipts").fetchone()[0] == 1
+                with central.connect() as database:
+                    assert database.execute(sql("SELECT COUNT(*) FROM ingress_receipts")).scalar() == 1
                 print("PASS: participants mất kết nối -> 503 -> UNKNOWN, giữ chỗ, không thêm receipt.", flush=True)
 
                 # 6. Gateway ngừng phục vụ: giữ tiền, ghi UNKNOWN, không báo chuyển thành công.
                 processes[0].terminate()
                 processes[0].wait(timeout=10)
-                failed = client.post("/api/transfers", json={**data, "request_id": str(uuid4()), "amount": 100000}).json()
+                failed = client.post("/api/transfers", json=confirm(client, {**data, "request_id": str(uuid4()), "amount": 100000})).json()
                 assert failed["status"] == "UNKNOWN", failed
                 assert client.get("/api/accounts").json()[0]["held"] == 450000
                 print("PASS: gateway mất kết nối -> UNKNOWN, giữ chỗ, không ghi có.", flush=True)

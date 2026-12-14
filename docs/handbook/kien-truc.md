@@ -1,6 +1,6 @@
 # Kiến trúc workspace
 
-**Trạng thái:** uv workspace có gateway, participants và switching; thanh toán/bù trừ/quyết toán chỉ mô phỏng local SQLite.
+**Trạng thái:** uv workspace có gateway, participants, switching và settlement; thanh toán/bù trừ/quyết toán chỉ mô phỏng local trên PostgreSQL (database toàn cục).
 
 ```text
 napas-python/
@@ -12,6 +12,8 @@ napas-python/
 │   └── migrations/versions/
 ├── services/
 │   ├── participants/       # main.py, core/, common/, modules/
+│   ├── switching/          # chuyển mạch, operator, feed ACCEPTED
+│   ├── settlement/         # bù trừ (clearing) và quyết toán giả (settlement)
 │   └── gateway/
 │       ├── pyproject.toml
 │       ├── main.py
@@ -39,7 +41,9 @@ Service này chạy riêng cổng 8001, cùng cấu trúc ứng dụng phẳng. 
 Escrow dev dùng [OpenBao Transit local](../services/participants/handbook/kms-local.md) qua HTTPS để bảo vệ PEM chờ bàn giao,
 giữ AES tương thích; không phải HSM phần cứng, không thêm dịch vụ ký/xác thực gateway hoặc schema database riêng.
 [Switching](../services/switching/handbook/README.md) chạy cổng 8002, xử lý payment qua HTTP gateway/participants (lookup chỉ đọc) và adapter riêng của ngân hàng nhận,
-chốt kỳ bù trừ và sổ quyết toán giả có nguồn, có phiên operator riêng. Không thay thế RTGS hoặc xác thực ngân hàng thật.
+cấp phiên operator và mở feed giao dịch ACCEPTED. Không thay thế RTGS hoặc xác thực ngân hàng thật.
+[Settlement](../services/settlement/handbook/README.md) chạy cổng 8003 (tách khỏi switching ngày 13/12/2026 để scale độc lập):
+kéo feed switching theo con trỏ, chốt phiên bù trừ, nghĩa vụ từng ngân hàng, báo cáo thành viên qua gateway và sổ quyết toán giả.
 Các service giao tiếp qua hợp đồng HTTP/thông điệp khi triển khai, không import trực tiếp package của nhau.
 Môi trường Docker dev tách NAPAS và từng ngân hàng thành deployment riêng, xem [docker-local](docker-local.md).
 Database dùng chung cho toàn hệ thống theo quyết định đơn giản hóa bài tập lớn.
@@ -56,8 +60,9 @@ Giữ một lịch sử migration và một head chung để các service không
 Alembic và baseline `a10d00000001` nằm trong `database/`; `.02` tạo `ingress_receipts`, `.03` thêm hồ sơ và thành viên,
 `.04` thêm public key, `.05` thêm phiên thành viên và bản mã khóa chờ giao,
 `.06` thêm payment/bù trừ/sổ giả, `.07` thêm phiên operator, `.08` thêm auth/nonce của
-profile ký local (hiện mặc định bắt buộc ký), `.09` thêm outbox, head `.10` thêm bằng chứng sở hữu khóa thành viên;
-worker switching là tiến trình riêng opt-in, chưa chốt DBMS production.
+profile ký local (hiện mặc định bắt buộc ký), `.09` thêm outbox, `.10` thêm bằng chứng sở hữu khóa thành viên,
+`.11` thêm sequence feed bù trừ, head `.12` chuyển kỳ/sổ sang bảng `settlement_*`;
+worker switching là tiến trình riêng opt-in, database toàn cục là PostgreSQL.
 Frontend Next.js tại `frontend/` gọi HTTP participants qua proxy chỉ dành cho thành viên; [setup](../../frontend/README.md).
 Không khởi tạo thêm baseline độc lập trên cùng database khi thêm service.
 

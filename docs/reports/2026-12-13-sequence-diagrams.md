@@ -34,6 +34,16 @@ Sau khi hợp nhất `870b15a` vào HEAD, đã sửa/thêm và render lại bằ
 Lệnh Linux (từ root, thay danh sách file):
 `docker run --rm --network none --user $(id -u):$(id -g) --mount type=bind,source=$PWD,target=/work --workdir /work plantuml/plantuml@sha256:2cf2f097652701319e29b9e6a809e68d4ddb06fbeeb696705c097da8fa6d0507 -charset UTF-8 -tsvg -nometadata <files>`.
 
+## Luồng 3 — bù trừ (đang chờ duyệt gate, 13/12/2026)
+
+Đối chiếu code service `settlement` mới, feed switching và báo cáo ký tại gateway; `-checkonly` và `-tsvg` exit 0 cùng image digest, `--network none`:
+
+| Sơ đồ | Nội dung | Code đối chiếu |
+| --- | --- | --- |
+| [sequence-chot-phien.puml](../services/settlement/handbook/modules/clearing/sequence-chot-phien.puml), [SVG](../services/settlement/handbook/modules/clearing/sequence-chot-phien.svg) | Operator/worker tự động → settlement, snapshot feed theo watermark, transaction nhập item, chốt kỳ, idempotency `request_id`, 409/503 | `modules/clearing/services/feed.py`, `cutoff.py`, `cutoff_worker.py`, switching `clearing_feed.py` |
+| [sequence-bao-cao-bu-tru.puml](../services/gateway/handbook/modules/ingress/sequence-bao-cao-bu-tru.puml), [SVG](../services/gateway/handbook/modules/ingress/sequence-bao-cao-bu-tru.svg) | Ngân hàng ký yêu cầu, gateway xác thực (không tiêu thụ nonce), gọi settlement bằng `X-Gateway-Key`, chỉ trả nghĩa vụ của mình | gateway `routes/clearing_report.py`, settlement `services/reports.py` |
+| [sequence-thanh-toan.puml](../services/switching/handbook/modules/payments/sequence-thanh-toan.puml), [SVG](../services/switching/handbook/modules/payments/sequence-thanh-toan.svg) | Cập nhật: gán `clearing_sequence`/`accepted_at` cùng commit ACCEPTED, bỏ bù trừ trong switching | switching `services/payments.py` |
+
 ## Công cụ và lệnh
 
 Host không có Java/PlantUML CLI; có Docker. Chỉ pull image công cụ, không mount source lúc pull.
@@ -67,6 +77,6 @@ Các nháp đã viết trước khi chỉ đạo thu hẹp được giữ nguyê
 - `services/gateway/handbook/modules/ingress/sequence-outbox-worker.puml` dưới docs.
 - `services/gateway/handbook/modules/ingress/sequence-phuc-hoi-worker.puml` dưới docs.
 
-Clearing/funding/settlement/reconciliation/signed-status diagrams chưa mở rộng sau gate mới.
+Funding/settlement/reconciliation (luồng 4) chưa vẽ lại sau khi tách service settlement; chờ gate luồng 3.
 Health probes đơn giản không vẽ riêng; biểu đồ không thay kiểm thử runtime hoặc quyết định nghiệp vụ.
 Xem [checklist 4 luồng](2026-12-13-business-flow-checklist.md) về bằng chứng mới, default fix, compatibility và gap local/production.

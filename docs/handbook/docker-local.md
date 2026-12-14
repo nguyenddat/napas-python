@@ -1,24 +1,29 @@
 # Môi trường Docker dev: hệ thống NAPAS và hai ngân hàng thành viên tách biệt
 
-**Đã triển khai**, cập nhật 13/12/2026. Môi trường dev của bài tập lớn gồm **ba deployment Docker Compose độc lập**:
+**Đã triển khai**, cập nhật 14/12/2026. Môi trường dev của bài tập lớn gồm **ba deployment Docker Compose độc lập**:
 hệ thống NAPAS và mỗi ngân hàng thành viên một deployment riêng. Các bên không dùng chung network, volume hay image;
 chỉ gọi nhau qua cổng đã publish trên host, giống hai tổ chức kết nối qua mạng ngoài. Secret dev cố định nằm trong file cấu hình,
 chỉ dùng cho dữ liệu giả.
 
 | Deployment | File | Project / network | Cổng publish | Thành phần |
 | --- | --- | --- | --- | --- |
-| NAPAS | [deploy/napas/compose.yaml](../../deploy/napas/compose.yaml) | `napas` / `napas_core` | 38000 gateway, 38030 cổng thành viên + vận hành | migrate, participants, gateway, switching, worker, frontend, admin (tools) |
+| NAPAS | [deploy/napas/compose.yaml](../../deploy/napas/compose.yaml) | `napas` / `napas_core` | 38000 gateway, 38030 cổng thành viên + vận hành | postgres, migrate, participants, gateway, switching, worker, settlement, auto-cutoff (profile `auto-clearing`), frontend, admin (tools) |
 | BANK_A | [deploy/bank/compose.yaml](../../deploy/bank/compose.yaml) + [bank-a.env](../../deploy/bank/bank-a.env) | `napas-bank-a` / `napas-bank-a_default` | 38110 | seed, bank, reconciler, onboard (tools) |
 | BANK_B | cùng compose + [bank-b.env](../../deploy/bank/bank-b.env) | `napas-bank-b` / `napas-bank-b_default` | 38120 | như BANK_A |
 
-Participants, switching và worker của NAPAS **không publish cổng**; ngân hàng chỉ thấy gateway và cổng thành viên.
+Participants, switching, worker và settlement của NAPAS **không publish cổng**; ngân hàng chỉ thấy gateway và cổng thành viên.
+Database toàn cục là service `postgres` (PostgreSQL 18, volume `postgres-data`, chỉ trên network `core`, không publish cổng);
+`migrate` chờ `postgres` healthy rồi chạy Alembic tới head. Mật khẩu PostgreSQL trong compose là secret dev cố định.
+Volume `napas_central-data` của bản SQLite cũ không còn được mount; có thể xóa thủ công khi không cần đối chiếu nữa.
+Kho của từng ngân hàng demo vẫn là SQLite trong volume `bank-data` riêng của deployment ngân hàng.
 Image NAPAS ([deploy/napas/Dockerfile](../../deploy/napas/Dockerfile)) không chứa mã ngân hàng;
-image ngân hàng ([deploy/bank/Dockerfile](../../deploy/bank/Dockerfile)) chỉ chứa `src_demo`.
+image ngân hàng ([deploy/bank/Dockerfile](../../deploy/bank/Dockerfile)) chỉ chứa `src_demo`; giao diện React `src_demo/ui` được build trong stage Node riêng, image chạy không chứa Node.
 
 ## Chạy và dừng
 
 ```bash
 deploy/up.sh                 # dựng NAPAS, onboarding và dựng từng ngân hàng theo đúng thứ tự
+NAPAS_AUTO_CLEARING=1 NAPAS_AUTO_CUTOFF_INTERVAL=120 deploy/up.sh   # thêm chốt phiên bù trừ tự động (opt-in)
 deploy/down.sh               # dừng ba deployment, giữ dữ liệu
 deploy/down.sh --volumes     # xóa toàn bộ dữ liệu dev; lần sau onboarding lại từ đầu
 ```
@@ -46,7 +51,7 @@ ví dụ `172.17.0.1`, trên máy dev hiện tại là `10.0.0.1`). Container c�
 | Ngân hàng → gateway `:38000` | Gửi lệnh, tra status | Chữ ký `LOCAL_ED25519_V1` bằng khóa của ngân hàng |
 | Ngân hàng (onboard) → cổng thành viên `:38030/api/member` | Nhận khóa, chứng minh sở hữu | Phiên thành viên + Origin |
 | Switching/worker → ngân hàng nhận `:38110`/`:38120` | Lệnh ghi có | `X-Switch-Key` riêng từng ngân hàng (`NAPAS_SWITCHING_BANK_KEYS`) |
-| Trong NAPAS (network `napas_core`) | gateway ↔ participants ↔ switching | Lookup key riêng gateway/switching, internal key |
+| Trong NAPAS (network `napas_core`) | gateway ↔ participants ↔ switching ↔ settlement | Lookup key riêng gateway/switching/settlement, internal key, feed key, gateway key của settlement |
 
 Mạng nội bộ NAPAS dev chưa có TLS nên gateway đặt rõ `NAPAS_PARTICIPANTS_ALLOW_PRIVATE_HTTP=true`;
 mặc định ngoài Docker vẫn bắt buộc HTTPS ngoài loopback ([setup gateway](../services/gateway/handbook/setup.md)).
@@ -55,8 +60,8 @@ mặc định ngoài Docker vẫn bắt buộc HTTPS ngoài loopback ([setup gat
 
 | Thành phần | Địa chỉ | Tài khoản dev |
 | --- | --- | --- |
-| BANK_A (khách hàng) | `http://localhost:38110` | `alice` (100001), `carol` (100002), mật khẩu `Demo@12345` |
-| BANK_B (khách hàng) | `http://localhost:38120` | `bob` (200001), `dave` (200002), mật khẩu `Demo@12345` |
+| BANK_A (khách hàng) | `http://localhost:38110` | `alice` (100001), `carol` (100002), vận hành `ops`, mật khẩu `Demo@12345` |
+| BANK_B (khách hàng) | `http://localhost:38120` | `bob` (200001), `dave` (200002), vận hành `ops`, mật khẩu `Demo@12345` |
 | Cổng thành viên NAPAS | `http://localhost:38030` | `BANK_A` / `Member-A@12345`, `BANK_B` / `Member-B@12345` |
 | Vận hành NAPAS | `http://localhost:38030/operator` | `operator` / `Operator@12345` |
 | Gateway | `http://localhost:38000` | Chỉ nhận lệnh ký của thành viên ACTIVE |
@@ -76,7 +81,9 @@ BANK_A và BANK_B khác origin nên mở cùng trình duyệt được. Khi làm
    Kích hoạt lại bằng `admin status BANK_B ACTIVE`.
 5. Dừng container `bank` của BANK_B rồi chuyển tiền: lệnh treo, tiền giữ; khởi động lại thì worker retry cùng payment và hoàn tất,
    BANK_B ghi có đúng một lần.
-6. Mở `/operator`, xem lệnh và lý do, chốt kỳ bù trừ, nạp tiền giả và quyết toán local (luồng 3, 4 đang chờ rà soát).
+6. Mở `/operator`, xem lệnh và lý do, bấm “Chốt phiên bù trừ” (luồng 3): kỳ hiển thị ngày làm việc, số phiên, nghĩa vụ từng ngân hàng
+   và phần chuyển phiên sau. Đăng nhập `ops` / `Demo@12345` tại BANK_A/BANK_B để xem báo cáo bù trừ của ngân hàng qua API ký gateway.
+7. Nạp tiền giả và quyết toán local (luồng 4, đang chờ rà soát).
 
 Kịch bản 1–5 và màn hình vận hành đã được kiểm tra tự động trên chính các deployment này ngày 13/12/2026.
 
@@ -117,15 +124,19 @@ note over U,B: Lỗi bất kỳ làm up.sh dừng; chạy lại tiếp tục t�
 @enduml
 ```
 
-Luồng thanh toán giữa các deployment: [sequence thanh toán](../services/switching/handbook/modules/payments/sequence-thanh-toan.puml).
+Luồng thanh toán giữa các deployment: [sequence thanh toán](../services/switching/handbook/modules/payments/sequence-thanh-toan.puml);
+bù trừ: [sequence chốt phiên](../services/settlement/handbook/modules/clearing/sequence-chot-phien.puml),
+[báo cáo thành viên](../services/gateway/handbook/modules/ingress/sequence-bao-cao-bu-tru.puml).
 
 ## Hướng mở rộng (dự kiến, chưa triển khai)
 
 Tách deployment là bước chuẩn bị cho bài toán scale của NAPAS: thêm ngân hàng chỉ cần một env file mới, một mục trong
 `NAPAS_SWITCHING_BANK_ENDPOINTS`/`BANK_KEYS` và onboarding; readiness của switching không phụ thuộc ngân hàng nào.
-Gateway, switching và worker không giữ trạng thái trong tiến trình, worker đã có lease/fencing để chạy nhiều bản.
-Điểm nghẽn hiện tại là SQLite dùng chung trên một volume: chưa thể scale ngang qua nhiều máy cho tới khi chọn DBMS production
-(chưa quyết định) và kiểm chứng lại các transaction `BEGIN IMMEDIATE`.
+Gateway, switching, settlement và worker không giữ trạng thái trong tiến trình, worker đã có lease/fencing để chạy nhiều bản;
+settlement là service riêng nên scale/triển khai độc lập với switching. Hiện mọi service NAPAS dùng chung một image
+(`napas-system:dev`); tách image theo service là bước dự kiến tiếp theo.
+Database đã là PostgreSQL nên các service có thể chạy nhiều bản trên nhiều máy; ghi trong mỗi service được tuần tự hóa
+bằng khóa advisory theo phạm vi service, đây là điểm nghẽn throughput tiếp theo. Chưa có replication/HA hoặc pooler.
 
 ## Giới hạn
 

@@ -7,7 +7,8 @@ Repository là uv workspace; có `services/gateway` (`napas-gateway`) và `servi
 Mỗi service có `pyproject.toml`, mã Python và cấu hình cục bộ; công cụ phát triển và `uv.lock` dùng chung ở gốc.
 Đã chốt một database toàn cục dùng chung cho bài tập lớn; không tự tách database/tài khoản riêng theo service.
 Giữ trách nhiệm bảng/repository rõ ràng theo module. Schema dùng một lịch sử Alembic và một head chung;
-cấu hình/migration nằm tại `database/` cùng cấp `services/`, đã có migration bảng `ingress_receipts`; chưa chọn DBMS production.
+cấu hình/migration nằm tại `database/` cùng cấp `services/`, đã có migration bảng `ingress_receipts`; đã chốt chỉ PostgreSQL (psycopg),
+ghi dùng `begin_write` khóa advisory theo service, test dùng `NAPAS_TEST_DATABASE_URL` tạo DB tạm; bank demo vẫn SQLite riêng.
 Service participants sở hữu hồ sơ đăng ký, phê duyệt/từ chối, thành viên và lịch sử trạng thái; revision `a10d00000003` nối head `.02`.
 Đọc `docs/services/participants/handbook/README.md` và setup/API/dữ liệu liên quan khi sửa service này.
 API nghiệp vụ participants chỉ dành cho quản trị, xác thực `X-Admin-Key` với `NAPAS_PARTICIPANTS_ADMIN_KEY`; thiếu cấu hình phải từ chối.
@@ -20,15 +21,19 @@ Token/CA chỉ ở directory private ngoài source, app mount read-only và đ�
 Phê duyệt tạo thành viên `INACTIVE`; kích hoạt thủ công sau proof sở hữu khóa, chưa kiểm tra HSM. Gateway đọc ACTIVE/public key qua
 `/internal/v1/participants/{code}` với `X-Gateway-Key`, không giữ admin key participants.
 Không import trực tiếp package của service khác. Chỉ thêm member khi có code thực sự cần dùng.
-Switching local tại `services/switching`, cổng 8002; payments/bù trừ/sổ giả qua HTTP, operator session riêng.
+Switching local tại `services/switching`, cổng 8002; payments qua HTTP, operator session riêng, feed ACCEPTED cho settlement.
 Đọc `docs/services/switching/handbook/README.md` và `docs/handbook/backend-frontend-integration.md` khi sửa.
 Switching gọi adapter ngân hàng nhận theo danh bạ `BANK_ENDPOINTS/BANK_KEYS`, tra participants bằng lookup key riêng, không giữ admin key.
 Docker dev: NAPAS và mỗi ngân hàng là deployment riêng tại `deploy/`, không chung compose/network; đọc `docs/handbook/docker-local.md`.
-Schema `.06` thêm payments/ledger, `.07` thêm operator; chỉ SQLite local, không tuyên bố RTGS/finality.
+Schema `.06` thêm payments/ledger, `.07` thêm operator; chạy PostgreSQL local, không tuyên bố RTGS/finality.
 Revision `.08` thêm auth/nonce profile LOCAL_ED25519_V1 ở gateway; mặc định bắt buộc ký, giữ RECEIVED/PENDING,
 switching có require_signed_ingress để từ chối receipt legacy. Xem tài liệu profile ingress trước khi sửa signer.
 `.09` thêm outbox receipt ký, worker switching opt-in riêng tại `worker.py`, lease/retry/FAILED/requeue và status có chữ ký.
-Head `.10` thêm bằng chứng sở hữu khóa: kích hoạt ACTIVE cần thành viên ký challenge; gateway tra cứu status/public key bằng lookup key riêng.
+`.10` thêm bằng chứng sở hữu khóa: kích hoạt ACTIVE cần thành viên ký challenge; gateway tra cứu status/public key bằng lookup key riêng.
+Settlement (bù trừ/quyết toán) là service riêng `services/settlement`, cổng 8003, tách khỏi switching theo quyết định người dùng;
+kéo feed `/internal/clearing-feed` bằng khóa riêng, xác minh phiên operator qua switching. Đọc `docs/services/settlement/handbook/README.md`.
+Chốt phiên: hệ thống gán ngày làm việc UTC+7/số phiên; PROCESSING/UNKNOWN chỉ ghi nhận, chuyển kỳ sau; auto cut-off opt-in (`cutoff_worker.py`).
+Báo cáo bù trừ thành viên qua `POST /v1/gateway/clearing-report` có ký. `.11` thêm sequence feed, head `.12` chuyển kỳ/sổ sang `settlement_*`.
 Đọc `docs/services/gateway/handbook/modules/ingress/api-ban-giao-tu-dong.md` trước khi sửa delivery/recovery; FAILED không phải REJECTED.
 Phân tích module theo nghiệp vụ trước khi quyết định cách chia service và công nghệ.
 
@@ -153,4 +158,4 @@ Không thêm lại lớp package `gateway/` hoặc `src/` khi chưa có yêu c�
 Giữ đúng ngữ nghĩa gateway hiện có: `RECEIVED/PENDING` là tiếp nhận/chờ xử lý, không phải chuyển thành công.
 Tiền nguyên VND được giữ chỗ trước khi gửi; UNKNOWN/SUBMITTING không tự retry hoặc giải phóng khi chưa đối soát.
 Mỗi tiến trình demo là một ngân hàng (`BANK_DEMO_BANK_CODE`), kho/khóa riêng; chỉ trừ sổ khi reconciler đọc status ký ACCEPTED.
-Không import code gateway/participants vào demo. Mở rộng compileall thành `database services src_demo ops` và chạy tests demo trong tiến trình riêng.
+Giao diện demo là React/Vite/shadcn tại `src_demo/ui`, build vào `src_demo/web` (không commit). Không import code gateway/participants vào demo. Mở rộng compileall thành `database services src_demo ops` và chạy tests demo trong tiến trình riêng.

@@ -36,7 +36,7 @@ Cookie member chỉ dùng cho portal và nhận khóa. Cookie operator/admin key
    (gateway không giữ admin key participants); lỗi registry từ chối, không tin khóa do request tự khai.
 4. Gateway verify Ed25519 (`DbtrAgt` đã được kiểm tra khớp sender ở bước 2), kiểm tra một message BANK_DEMO nguyên VND,
    rồi tra cứu ngân hàng nhận: khác ACTIVE trả một 422 chung, không nêu bên nào.
-5. Trong BEGIN IMMEDIATE SQLite: kiểm tra sender+nonce và sender+MsgId, rồi commit receipt/auth/nonce/handoff nguyên tử.
+5. Trong transaction giữ khóa ghi gateway (`pg_advisory_xact_lock`, PostgreSQL): kiểm tra sender+nonce và sender+MsgId, rồi commit receipt/auth/nonce/handoff nguyên tử.
    Retry trùng trả cùng receipt, conflict rollback; lỗi commit không được trả thành công.
 6. Kết thúc luồng ở HTTP201 RECEIVED/PENDING. Không gọi execution hoặc quyết toán trong request này.
 
@@ -99,6 +99,10 @@ chứng thư/CRL/OCSP hoặc chính sách thời điểm hiệu lực. SUSPENDED
 không phải triển khai đầy đủ PKI revocation. Production còn cần quy tắc kết nối/TLS/mTLS, IAM và vòng đời khóa được phê duyệt.
 
 ## Kiểm chứng riêng luồng 1
+
+**Chạy lại trên PostgreSQL, 14/12/2026** (sau khi bỏ hỗ trợ SQLite cho database NAPAS): unit test gateway 40, participants 52,
+database 12 đều đạt trên database PostgreSQL tạm; harness HTTP 40 ca bên dưới chạy lại trên PostgreSQL tạm đã migrate head `.12`,
+40/40 đạt. Đoạn dưới giữ mô tả lượt 13/12 trên SQLite làm lịch sử.
 
 Bằng chứng hiện hành là lượt rà soát lại trên HEAD `7f7ec73` + bản hợp nhất (Linux, 13/12/2026), thay cho bằng chứng Windows trước đó
 vì code tại HEAD đã không còn khớp. Unit test: gateway 37, participants 51 (gồm `test_key_registration.py`), database 10 đều đạt;

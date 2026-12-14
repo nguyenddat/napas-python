@@ -7,7 +7,7 @@
 | [Luồng 1: xác thực ngân hàng tại gateway](handbook/luong-1-xac-thuc-thanh-vien.md) | Tiền đề membership/key, chữ ký ngân hàng, replay và giới hạn local |
 | [Checklist nghiệp vụ theo thứ tự](reports/2026-12-13-business-flow-checklist.md) | Gate gateway authentication → switching → clearing → settlement; bằng chứng riêng từng luồng |
 | [Coverage sequence diagrams](reports/2026-12-13-sequence-diagrams.md) | Source PlantUML, SVG, render local và phần đang chờ gate |
-| [Hợp đồng thanh toán local](handbook/backend-frontend-integration.md) | Switching, bù trừ, sổ quyết toán giả, trạng thái và API cho frontend |
+| [Hợp đồng thanh toán local](handbook/backend-frontend-integration.md) | Switching, settlement (bù trừ, sổ quyết toán giả), trạng thái và API cho frontend |
 | [Service](services/README.md) | Handbook, setup, dữ liệu, module và từng luồng API của mỗi service |
 | [Ngân hàng demo](../src_demo/README.md) | Ứng dụng participant giả lập, cách seed/chạy, API và giới hạn giữ tiền/chờ xử lý |
 | [Cổng thành viên](../frontend/README.md) | Frontend Next.js, đăng nhập thật, nhận khóa riêng một lần và kiểm tra Docker cô lập |

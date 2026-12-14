@@ -2,13 +2,15 @@
 
 Đánh giá **từng luồng nghiệp vụ**, không thay bằng checklist service/công nghệ hay tổng số test lịch sử.
 Luồng 1 đã được coordinator rà bằng chứng và chốt trong phạm vi local ngày 13/12/2026.
-Luồng 2 được mở để đánh giá riêng; luồng 3–4 tiếp tục chờ, không suy hoàn tất từ code/test lịch sử.
+Luồng 2 được người dùng duyệt gate ngày 13/12/2026. Ngày 14/12/2026 database NAPAS chuyển hẳn sang PostgreSQL theo yêu cầu người dùng;
+luồng 1–2 đã chạy lại trên PostgreSQL, luồng 3 đạt trên PostgreSQL và **được người dùng duyệt gate ngày 14/12/2026**;
+luồng 4 tiếp tục chờ, không suy hoàn tất từ code/test lịch sử.
 
 | Thứ tự | Luồng nghiệp vụ | Trạng thái đánh giá hiện tại |
 | --- | --- | --- |
-| 1 | Xác thực ngân hàng/thành viên tại gateway | **Đạt phạm vi local sau khi sửa hồi quy** (rà soát lại bên dưới); HEAD `7f7ec73` trước sửa không đạt |
-| 2 | Chuyển mạch/xử lý lệnh | **Đã sửa, chờ người dùng duyệt gate** (rà soát bên dưới); không suy hoàn tất từ receipt hoặc test lịch sử |
-| 3 | Bù trừ | **Chờ đánh giá riêng** sau luồng 2 |
+| 1 | Xác thực ngân hàng/thành viên tại gateway | **Đạt phạm vi local sau khi sửa hồi quy** (rà soát lại bên dưới); chạy lại đạt trên PostgreSQL 14/12/2026 |
+| 2 | Chuyển mạch/xử lý lệnh | **Đạt phạm vi local, người dùng duyệt gate 13/12/2026** (commit `fb33b54`); chạy lại đạt trên PostgreSQL 14/12/2026 |
+| 3 | Bù trừ | **Đạt phạm vi local trên PostgreSQL, người dùng duyệt gate 14/12/2026** (chưa commit, rà soát bên dưới) |
 | 4 | Quyết toán | **Chờ đánh giá riêng** sau luồng 3; không suy từ ACCEPTED hoặc bù trừ |
 
 ## Rà soát lại luồng 1 trên HEAD 7f7ec73
@@ -86,6 +88,80 @@ legacy unsigned không có status ký nên ngân hàng gửi giữ chỗ tới �
 tư cách thành viên đánh giá tại lookup, không nguyên tử với thay đổi trạng thái; SQLite dùng chung chặn scale ngang nhiều máy.
 Chưa kiểm tra click giao diện bằng trình duyệt thật (chỉ HTTP API của chính UI).
 
+## Rà soát luồng 3 — bù trừ tại service settlement riêng
+
+**Ngày 13/12/2026, Linux, working tree sau commit `fb33b54` (chưa commit).** Phát hiện trước khi sửa:
+
+| Phát hiện | Bằng chứng | Hệ quả |
+| --- | --- | --- |
+| Bù trừ, quyết toán và sổ giả nằm trong switching, cùng bảng `switch_*` | `switching/services/settlement.py`, bảng `switch_clearing_batches` | Không tách được thành phần bù trừ/quyết toán như hệ thống tham khảo (`go-settlement` riêng) |
+| Kỳ bù trừ do operator tự nhập ngày, chọn mọi payment ACCEPTED chưa có `batch_id` | `BatchCreate.business_date`, query theo `batch_id IS NULL` | Không có điểm chốt hệ thống gán; lệnh ACCEPTED trong lúc chốt có thể vào hoặc không vào kỳ tùy thời điểm |
+| Lệnh PROCESSING/UNKNOWN tại thời điểm chốt không được ghi nhận | Kết quả kỳ chỉ có positions/obligations | Operator không biết giá trị đang treo chuyển kỳ sau |
+| Ngân hàng thành viên không xem được nghĩa vụ bù trừ | Chỉ có API operator | Thành viên không đối chiếu được kỳ với sổ riêng |
+
+**Quyết định người dùng:** chốt theo chuẩn ACH/DNS (hệ thống gán ngày làm việc UTC+7 và số phiên, lệnh sau điểm chốt vào phiên sau);
+PROCESSING/UNKNOWN chỉ ghi nhận và chuyển kỳ sau; báo cáo thành viên qua API ký tại gateway; cut-off tự động opt-in;
+tách service `settlement` riêng (cổng 8003), kéo feed HTTP từ switching.
+
+| Thay đổi | Nội dung |
+| --- | --- |
+| Switching | Gán `clearing_sequence`/`accepted_at` cùng commit ACCEPTED; `GET /internal/clearing-feed` với `X-Settlement-Key`; bỏ toàn bộ route/bảng bù trừ, quyết toán |
+| Settlement (mới) | Snapshot feed theo watermark, nhập item trong transaction riêng (xung đột → 409), chốt tối đa 1000 item ≤ watermark, kiểm tra bất biến `sum(net)=0`, `sum(payable)=sum(receivable)=gross`; idempotency `request_id`; `carry_over`; trigger MANUAL/AUTO/LEGACY; xác minh phiên operator qua switching |
+| `cutoff_worker.py` | Opt-in, slot theo `interval`, `request_id` uuid5 theo slot nên nhiều worker/restart không tạo trùng kỳ; phiên rỗng bỏ qua |
+| Gateway | `POST /v1/gateway/clearing-report` ký LOCAL_ED25519_V1 (không tiêu thụ nonce), chỉ trả nghĩa vụ của ngân hàng ký; `settlement_state` trong status đọc từ settlement |
+| Participants | Lookup nội bộ nhận thêm `X-Settlement-Key` (đúng một header) |
+| Migration | `.11` thêm sequence feed và backfill ACCEPTED; head `.12` chuyển kỳ/item/sổ sang `settlement_*`, bỏ `batch_id`, có downgrade |
+| Ngân hàng demo | Vai trò vận hành `ops`, `GET /api/clearing` gọi báo cáo ký; khách hàng 403 |
+| Frontend NAPAS | Proxy `clearing/*`, `settlement/*` tới settlement; bỏ ô nhập ngày; bảng nghĩa vụ và `carry_over` từng kỳ |
+| Docker | Service `settlement`, `auto-cutoff` (profile `auto-clearing`, `NAPAS_AUTO_CLEARING=1`); image ngân hàng copy thêm pyproject settlement để `uv sync --locked` |
+
+| Kiểm chứng | Kết quả |
+| --- | --- |
+| Unit test từng service (tiến trình riêng) | gateway 39, participants 52, switching 18, settlement 11, demo 18, database 11: tất cả đạt |
+| `ruff check`, `ruff format --check` (223 tệp), `compileall database services src_demo ops`, `git diff --check`, liên kết nội bộ Markdown | Đạt |
+| `services/switching/tests/integration_local.py` năm biến thể | 5/5 PASS với sáu tiến trình HTTP (thêm settlement): chốt qua settlement, báo cáo thành viên, rollback quyết toán |
+| `src_demo/tests/integration_local.py` | PASS |
+| Docker: `deploy/up.sh` trên volume dev cũ | Migration lên `a10d00000012`, bảng `switch_clearing*` đã bỏ; DB cũ không có kỳ legacy nên chưa thấy bản sao LEGACY thật (đã có unit test migration) |
+| Docker E2E bù trừ ngoài source (`/tmp/napas-audit/docker_e2e_clearing.py`) | 25/25 đạt: 401/403 chốt phiên, A→B/B→A, item chưa nhập feed 404 (UI hiển thị PENDING), ngân hàng B sập → chốt thủ công ghi nhận UNKNOWN vào `carry_over`, bất biến, retry cùng kỳ, 409 phiên rỗng, BATCHED, báo cáo ops A/B chỉ nghĩa vụ của mình, khách hàng 403, B phục hồi → worker AUTO chốt kỳ kế tiếp chứa lệnh chuyển kỳ |
+| Docker E2E luồng 2 chạy lại trên image mới | 14/14 đạt (hồi quy) |
+| PlantUML `sequence-chot-phien`, `sequence-bao-cao-bu-tru`, `sequence-thanh-toan` | `-checkonly` đạt, SVG render offline |
+| Frontend `tsc --noEmit`, `eslint` | Đạt |
+
+**Chạy lại 14/12/2026 trên SQLite, Linux, working tree sau `fb33b54` (chưa commit).** Giữ làm lịch sử;
+khi đó code còn từ chối DBMS khác SQLite nên lượt này không dùng cho gate (xem lượt PostgreSQL bên dưới):
+
+| Kiểm tra | Kết quả |
+| --- | --- |
+| Unit test từng service (tiến trình riêng) | gateway 40, participants 52, switching 19, settlement 11, demo 22, database 11: tất cả đạt |
+| Docker E2E bù trừ (`/tmp/napas-audit/docker_e2e_clearing_otp.py`, bản sao gửi lệnh qua OTP của ngân hàng gửi) | 25/25 đạt; các kỳ cũ (11 kỳ) giữ bất biến; sau kịch bản, ngân hàng B và auto cut-off đã chạy lại |
+
+Thay đổi giữa hai lần chạy chỉ ở ngân hàng demo và tra cứu tên người nhận (gateway/switching); không đổi code bù trừ.
+
+**Chạy lại 14/12/2026 trên PostgreSQL 18 (bằng chứng cho gate), Linux, working tree sau `fb33b54` (chưa commit).**
+Database NAPAS chỉ còn PostgreSQL: driver psycopg 3, URL khác PostgreSQL bị từ chối; `BEGIN IMMEDIATE` được thay bằng
+`pg_advisory_xact_lock` theo phạm vi service (ghi READ COMMITTED, đọc REPEATABLE READ), nên sequence feed vẫn commit theo thứ tự.
+Migration `.12` đổi câu chuyển dữ liệu JSON sang `json_object_agg`/`json_build_object` (chưa từng áp dụng trên PostgreSQL trước đó).
+Kho ngân hàng demo vẫn là SQLite riêng, ngoài phạm vi database NAPAS.
+
+| Kiểm tra | Kết quả |
+| --- | --- |
+| Unit test (mỗi test một database PostgreSQL tạm qua `NAPAS_TEST_DATABASE_URL`) | gateway 40, participants 52, switching 19, settlement 11, database 12 (gồm upgrade/downgrade, `alembic check`, chép kỳ legacy qua `.12`): tất cả đạt; demo 22 đạt |
+| `services/switching/tests/integration_local.py` (DB trung tâm PostgreSQL tạm) | 5/5 biến thể PASS: mặc định, `--signed`, `--signed --automatic --response-loss`, `--signed --unknown`, `--switching-only --signed --unknown` |
+| `src_demo/tests/integration_local.py` | 4/4 PASS (gửi lệnh qua OTP) |
+| Docker `deploy/up.sh` với service `postgres` mới | Migration lên `a10d00000012`; BANK_A/BANK_B onboarding lại và ACTIVE (volume khóa ngân hàng tạo lại; volume SQLite cũ `napas_central-data` giữ làm bản đối chiếu, không mount) |
+| Luồng 1 runtime (`/tmp/napas-audit/flow1_runtime_pg.py`) | 40/40 đạt |
+| Luồng 2 Docker E2E (`/tmp/napas-audit/docker_e2e_otp.py`) | 14/14 đạt |
+| Luồng 3 Docker E2E (`/tmp/napas-audit/docker_e2e_clearing_otp.py`) | 25/25 đạt, `E2E_CLEARING=PASS` |
+| Stack KMS local (`compose.kms-local.yaml`, PostgreSQL riêng) | provision, credentials, unavailable, rotation, snapshot, export, restore ở project tách biệt, claim: tất cả PASS |
+| Trình duyệt (Playwright) chuyển tiền DAT A → B | Biên nhận chuyển trạng thái cuối sau ~2,3 s, không lỗi |
+| `ruff check`, `ruff format --check` (229 tệp), `compileall database services src_demo ops`, `git diff --check`, liên kết nội bộ | Đạt |
+| PlantUML đổi nhãn khóa/DB | SVG render lại bằng image `plantuml/plantuml`, không lỗi cú pháp |
+
+**Giới hạn còn lại:** lịch cut-off thật của NAPAS chưa xác nhận (interval cố định, mặc định 300 s, Docker 120 s);
+một database PostgreSQL dùng chung (chưa HA/replication), ghi mỗi service tuần tự qua khóa advisory; settlement đọc feed qua HTTP nhưng chung DB vật lý; chưa có báo cáo file/thông điệp ISO (camt) cho thành viên;
+chưa có hủy/unwind kỳ khi thành viên mất khả năng thanh toán; UNKNOWN chỉ chuyển kỳ, đối soát vẫn ngoài hệ thống;
+quyết toán (luồng 4) giữ nguyên code đã chuyển sang settlement, **chưa rà soát**. Chưa click giao diện bằng trình duyệt thật.
+
 ## Luồng 1 — ranh giới và điều kiện nghiệm thu local
 
 Ngân hàng gửi dùng backend signer với private key tương ứng public key hiện hành của participant ACTIVE.
@@ -103,7 +179,7 @@ Xem [mô tả nghiệp vụ duy nhất](../handbook/luong-1-xac-thuc-thanh-vien.
 | Domain/method/path/sender/body được ràng buộc | LOCAL_ED25519_V1, POST, /v1/gateway/message, sender, decimal ms, nonce, hash nguyên XML; signature Ed25519/base64 chuẩn | Đạt local, không phải profile NAPAS thật |
 | Timestamp/nonce/replay/idempotency | ±300 giây; sender+nonce bind timestamp/hash; sender+MsgId bind nguyên bytes; retry trả cùng receipt | Đạt; 5-thread test chỉ một receipt |
 | Inactive/suspended/terminated/invalid signature/key/upstream | Runtime riêng luồng 1, lỗi401/503/409 như bảng dưới | Đạt với phân biệt identity/signature và cấu hình/upstream |
-| Auth boundary trước dữ liệu bền vững | Validate/auth/profile trước DB write; BEGIN IMMEDIATE commit receipt/auth/nonce/handoff cùng nhau | Đạt; test commit lỗi rollback cả bốn bảng |
+| Auth boundary trước dữ liệu bền vững | Validate/auth/profile trước DB write; khóa ghi gateway (PostgreSQL advisory) commit receipt/auth/nonce/handoff cùng nhau | Đạt; test commit lỗi rollback cả bốn bảng |
 | Default readiness | Có key nội bộ/participants, bảng và dependency; thiếu cấu hình trả503, không coi health là auth readiness | Đạt local |
 | Frontend cần cho tiền đề | frontend README và member-session/member-key PUML+SVG | Đã được frontend worker kiểm tra; không coi portal sample-signing là fresh gateway runtime |
 | Docs/diagram editable | Bốn backend PUML+SVG, API links, guide nghiệp vụ và report sequence | Đã đối chiếu code, syntax/render offline |

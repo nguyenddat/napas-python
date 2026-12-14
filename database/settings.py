@@ -19,6 +19,8 @@ class DatabaseSettings(BaseSettings):
     )
 
     database_url: SecretStr | None = None
+    # PostgreSQL quản trị dùng cho kiểm thử: mỗi test tạo rồi xóa một database riêng, không đụng database đang chạy.
+    test_database_url: SecretStr | None = None
 
 
 @lru_cache(maxsize=1)
@@ -26,13 +28,16 @@ def get_database_settings() -> DatabaseSettings:
     return DatabaseSettings()
 
 
+def postgresql_url(value: str, setting: str) -> URL:
+    url = make_url(value)
+    if url.get_backend_name() != "postgresql":
+        raise DatabaseNotConfiguredError(f"{setting} phải trỏ tới PostgreSQL; database NAPAS không hỗ trợ DBMS khác.")
+    # Driver duy nhất được cài là psycopg 3; URL "postgresql://" mặc định của SQLAlchemy sẽ tìm psycopg2.
+    return url.set(drivername="postgresql+psycopg") if url.drivername == "postgresql" else url
+
+
 def get_database_url() -> URL:
     value = get_database_settings().database_url
     if value is None or not value.get_secret_value().strip():
         raise DatabaseNotConfiguredError("Cần đặt NAPAS_DATABASE_URL trước khi truy cập dữ liệu.")
-    url = make_url(value.get_secret_value())
-    if url.get_backend_name() == "sqlite" and url.database not in {None, "", ":memory:"} and not url.query.get("uri"):
-        path = Path(url.database)
-        if not path.is_absolute():
-            url = url.set(database=str(Path(__file__).resolve().parents[1] / path))
-    return url
+    return postgresql_url(value.get_secret_value(), "NAPAS_DATABASE_URL")

@@ -1,6 +1,8 @@
 # KMS dev: OpenBao Transit
 
 **13/12/2026 — triển khai local bằng dữ liệu giả, chưa review implementation độc lập.**
+**14/12/2026:** stack chuyển database participants sang PostgreSQL (service `postgres`, volume `postgres-data`); toàn bộ phase acceptance
+và diễn tập restore bên dưới đã chạy lại đạt trên kho mới.
 Quyết định và giới hạn nằm ở [ADR](../../../architecture/adr-key-management.md);
 [bằng chứng thực thi](../../../reports/kms-local-2026-12-13.md) phân biệt kiểm tra đã chạy với phần chưa kiểm chứng.
 Không phải HSM phần cứng, chứng nhận NAPAS/PCI/FIPS, HA hoặc cơ chế ký giao dịch gateway.
@@ -32,7 +34,7 @@ Browser HTTP chỉ trên loopback; ngoài loopback cần HTTPS và cookie Secure
 
 Kiểm tra Docker Linux engine, RAM/CPU và không có build cạnh tranh; chỉ chạy serial.
 Project mặc định `napas-kms-local`, app publish **127.0.0.1:8119**, Bao không publish port,
-network internal, Bao Raft một node/non-dev, dữ liệu và audit volume riêng, root filesystem read-only,
+network internal, Bao Raft một node/non-dev, PostgreSQL riêng của stack (không publish, mật khẩu dev cố định), dữ liệu và audit volume riêng, root filesystem read-only,
 `/tmp` tmpfs32MiB để API snapshot restore có chỗ ghi tạm.
 
 ```powershell
@@ -40,7 +42,7 @@ docker compose -f compose.kms-local.yaml build participants
 docker compose -f compose.kms-local.yaml run --rm --no-deps operator prepare
 docker compose -f compose.kms-local.yaml up -d --no-deps openbao
 docker compose -f compose.kms-local.yaml run --rm --no-deps operator init --test-expiry
-docker compose -f compose.kms-local.yaml up -d --no-deps --wait participants
+docker compose -f compose.kms-local.yaml up -d --no-deps --wait postgres participants
 docker compose -f compose.kms-local.yaml run --rm --no-deps operator verify
 ```
 
@@ -98,7 +100,7 @@ docker compose -f compose.kms-local.yaml run --rm --no-deps operator snapshot
 
 Snapshot nằm ở volume `bao-backup:/private/backup/raft.snap`. Sao lưu DB nhất quán sau dừng app/ghi,
 snapshot Bao, TLS/CA/config cùng manifest và recovery shares riêng, giữ owner/mode và ACL ngoài repo.
-Snapshot không gồm token/CA/unseal directory, audit hoặc DB. Không in/export Transit key.
+Snapshot không gồm token/CA/unseal directory, audit hoặc DB; DB sao lưu riêng bằng `pg_dump` sau khi dừng app. Không in/export Transit key.
 Backup ở `D:/Backups/NAPAS/checkpoint-20261213-015724/` là checkpoint lịch sử có cold archives8 volume;
 hash/owner/mode đã được đối chiếu lại trước resume, không ghi đè backup này. Archive secret không mã hóa, dựa vào ACL owner/SYSTEM.
 
@@ -110,13 +112,15 @@ giữ uid/gid/mode. Sau unseal bằng shares bản sao, dùng operator bản sao
 docker compose -p napas-kms-restore -f compose.kms-local.yaml up -d --no-deps openbao
 docker compose -p napas-kms-restore -f compose.kms-local.yaml run --rm --no-deps operator unseal
 docker compose -p napas-kms-restore -f compose.kms-local.yaml run --rm --no-deps operator restore --apply
-docker compose -p napas-kms-restore -f compose.kms-local.yaml run --rm --no-deps -v napas-kms-local_app-data:/source-data:ro --entrypoint /app/.venv/bin/python operator /app/ops/openbao/acceptance.py restored
+docker compose -f compose.kms-local.yaml run --rm --no-deps --entrypoint /app/.venv/bin/python operator /app/ops/openbao/acceptance.py export
+docker compose -p napas-kms-restore -f compose.kms-local.yaml run --rm --no-deps -v napas-kms-local_escrow-export:/source-data:ro --entrypoint /app/.venv/bin/python operator /app/ops/openbao/acceptance.py restored
 docker compose -p napas-kms-restore -f compose.kms-local.yaml stop openbao
 ```
 
 Các lệnh này **không tự tạo bản sao backup/recovery**: chuẩn bị và kiểm tra chúng trước, không bootstrap mới lên volume restore.
 Khi dùng snapshot mới hơn cold backup, chép snapshot vào backup volume của project restore, giữ nguyên original/archives;
-credential bản sao phải còn hợp lệ trong snapshot đó. `restored` đọc source DB read-only và đối chiếu PEM/public key trong bộ nhớ.
+credential bản sao phải còn hợp lệ trong snapshot đó. Phase `export` (chạy ở project gốc) đọc PostgreSQL và ghi UUID/ciphertext/public key escrow chờ giao vào volume `escrow-export`
+(root 0600, không có PEM/token); `restored` mount bản xuất đó read-only và đối chiếu PEM/public key trong bộ nhớ.
 Không restore DB cũ lên hệ thống đang chạy: backup có thể mở lại quyền nhận khóa đã claim; cần dừng ghi và bảo toàn claim marker qua đối soát.
 Rollback code phải dùng bản đọc cả AES/Transit; code cũ không đọc được envelope Transit. Không giảm min_decryption_version/xóa key versions còn cần.
 

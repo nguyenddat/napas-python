@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Shared database foundation for the NAPAS coursework."
 requires-python = ">=3.12"
 dependencies = [
+    "psycopg[binary]>=3.2",
     "pydantic-settings>=2.16.4",
     "sqlalchemy>=2.1.10",
 ]
@@ -33,6 +34,7 @@ select = ["E4", "E7", "E9", "E501", "F", "I"]
 [dependency-groups]
 database = [
     "alembic>=1.20.1",
+    "psycopg[binary]>=3.2",
     "pydantic-settings>=2.16.4",
     "sqlalchemy>=2.1.10",
 ]

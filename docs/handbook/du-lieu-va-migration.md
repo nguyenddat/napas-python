@@ -1,18 +1,22 @@
 # Dữ liệu và migration toàn cục
 
 **Trạng thái:** đã có Alembic tập trung tại `database/`, cấu hình kết nối riêng và baseline `a10d00000001`.
-Đã có ORM và migration bảng `ingress_receipts`; chưa chọn DBMS/driver production.
+Đã có ORM và migration bảng `ingress_receipts`. **Đã chốt 14/12/2026:** database toàn cục NAPAS chỉ chạy PostgreSQL (driver psycopg 3);
+không còn hỗ trợ SQLite cho gateway/participants/switching/settlement. Kho SQLite của ngân hàng demo `src_demo/` nằm ngoài phạm vi này.
 Revision `a10d00000003` thêm `membership_applications`, `participants`, `participant_status_events` do service participants sở hữu.
 Revision `a10d00000005` nối `.04`, thêm bản mã chờ giao, hash mật khẩu, khóa tạm và phiên đăng nhập thành viên.
 `.06` thêm [payment/bù trừ/sổ giả](../services/switching/handbook/modules/payments/du-lieu.md),
 `.07` thêm [phiên operator](../services/switching/handbook/modules/operator/api-phien.md), `.08` thêm
 [bằng chứng/nonce ingress ký local](../services/gateway/handbook/modules/ingress/profile-local-ed25519.md); một chuỗi toàn cục.
 `.09` thêm [outbox ký local](../services/gateway/handbook/modules/ingress/api-ban-giao-tu-dong.md), không backfill receipt legacy.
-Head `.10` thêm [bằng chứng sở hữu khóa](../services/participants/handbook/modules/membership/du-lieu.md#chứng-minh-sở-hữu-khóa-và-dữ-liệu-cũ) cho participants/member_sessions;
+`.10` thêm [bằng chứng sở hữu khóa](../services/participants/handbook/modules/membership/du-lieu.md#chứng-minh-sở-hữu-khóa-và-dữ-liệu-cũ) cho participants/member_sessions;
 revision này từng mang số `.06` trên nhánh membership và được đánh số lại khi hợp nhất để giữ một head.
 Giữ public key và dữ liệu cũ, không backfill hoặc khôi phục khóa.
+`.11` (switching/payments) thêm [sequence feed bù trừ](../services/switching/handbook/modules/payments/api-feed-bu-tru.md) cho payment ACCEPTED;
+head `.12` (settlement/clearing) tạo bảng `settlement_*`, chép kỳ/sổ cũ từ switching rồi xóa bảng cũ và `switch_payments.batch_id`;
+xem [dữ liệu clearing](../services/settlement/handbook/modules/clearing/du-lieu.md). Câu lệnh chuyển dữ liệu dùng hàm JSON của PostgreSQL.
 Xem [dữ liệu thành viên](../services/participants/handbook/modules/membership/du-lieu.md).
-**Ngày cập nhật:** 12/12/2026.
+**Ngày cập nhật:** 14/12/2026.
 
 ## Phạm vi và cấu trúc
 
@@ -99,24 +103,23 @@ uv run --locked alembic -c database/alembic.ini revision --head head --version-p
 Đối chiếu head và sửa `upgrade()`/`downgrade()` trước khi áp dụng; không phát hành revision rỗng.
 Khi cần DDL, thêm `from alembic import op` và `import sqlalchemy as sa` tương ứng.
 Template giữ type hints, không tạo module/function docstring; comment và mô tả viết tiếng Việt UTF-8.
-Thêm driver bằng `uv add --group database <ten-driver>` sau khi chọn DBMS.
+Driver `psycopg[binary]` đã khai báo trong nhóm `database` và dependency gốc; URL `postgresql://` được chuẩn hóa thành `postgresql+psycopg://`.
 
 Nếu các nhánh phát triển cùng tạo revision từ một head, phải thống nhất lại chuỗi trước khi tích hợp,
 giữ một head chung. Không sửa lịch sử đã áp dụng để thay thế dữ liệu; phát hành revision tiếp theo.
 
 ## Chạy migration
 
-Chỉ thử trên database riêng của dự án. Ví dụ SQLite phục vụ kiểm tra, không phải lựa chọn production:
+Chỉ thử trên database PostgreSQL riêng của dự án. URL khác PostgreSQL bị từ chối trước khi chạy migration:
 
 ```powershell
-$env:NAPAS_DATABASE_URL = 'sqlite:///napas-local.db'
+$env:NAPAS_DATABASE_URL = 'postgresql+psycopg://napas@127.0.0.1:55433/napas_dev'
 uv run --locked alembic -c database/alembic.ini upgrade head
 uv run --locked alembic -c database/alembic.ini current
 uv run --locked alembic -c database/alembic.ini downgrade base
 ```
 
-URL SQLite file tương đối được `get_database_url()` quy về gốc workspace, nên Alembic và gateway dùng cùng tệp dù chạy khác thư mục.
-SQLite URI có `uri=true` giữ quy tắc URI của SQLAlchemy; ví dụ hiện tại dùng file thông thường.
+`get_database_url()` chỉ nhận backend `postgresql`; engine đặt `timezone=UTC` cho mỗi kết nối và bật `pool_pre_ping`.
 Baseline chỉ thiết lập mốc lịch sử; revision `a10d00000002` tạo bảng `ingress_receipts` và các ràng buộc.
 Downgrade từ head về baseline sẽ xóa cả bảng ingress, hồ sơ thành viên, thành viên và lịch sử trạng thái cùng dữ liệu của chúng.
 Downgrade nghiệp vụ có thể mất dữ liệu, cần đọc revision và kiểm tra bản sao lưu trước khi thực hiện.
@@ -150,22 +153,42 @@ Khi module có lưu trữ, viết `docs/services/<service>/handbook/modules/<mod
 thực thể/trường, ràng buộc, quan hệ, đơn vị tiền, thời gian, transaction, concurrency,
 migration, ảnh hưởng dữ liệu và phương án khôi phục. Cập nhật file API chịu ảnh hưởng trong cùng thay đổi.
 
+## Transaction và khóa ghi trên PostgreSQL
+
+`database/transactions.py` thay cơ chế `BEGIN IMMEDIATE` của SQLite trước đây:
+
+- `begin_write(session, scope)` chạy `pg_advisory_xact_lock(key)` làm câu lệnh đầu tiên của transaction ghi (READ COMMITTED).
+  Mỗi service có một phạm vi khóa riêng: `gateway`, `participants`, `switching`, `settlement`; khóa tự nhả khi commit/rollback.
+  Ghi trong cùng service được tuần tự hóa, nên thứ tự commit trùng thứ tự `clearing_sequence` của switching và các kiểm tra
+  chống trùng (nonce, MsgId, request_id) không đua nhau. Service khác nhau không chặn lẫn nhau.
+- `begin_read(session)` đặt REPEATABLE READ cho transaction chỉ đọc để có ảnh chụp nhất quán.
+- Ràng buộc unique vẫn là lớp chống trùng cuối cùng; khóa không thay thế ràng buộc dữ liệu.
+
+Mô hình này phù hợp tải bài tập lớn, chưa tối ưu throughput hoặc kiểm chứng HA/replication.
+
 ## Kiểm chứng
 
-Các kiểm tra migration phải dùng SQLite và bản sao cây migration trong thư mục tạm,
-không để lại revision thử nghiệm trong repository hoặc chạy trên database đang sử dụng.
-Đã có 8 kiểm thử database: 6 kiểm thử migration và 2 kiểm thử chuẩn hóa URL.
-Bao phủ baseline/SQL offline, sinh revision nối chuỗi giữa service/module, upgrade/downgrade,
-giữ dữ liệu ingress qua migration thành viên, URL thiếu/trống và ưu tiên cấu hình môi trường so với `database/.env`.
-Hai bộ kiểm thử service có 16 kiểm thử gateway và 13 kiểm thử participants, dùng SQLite tạm đã chạy migration.
+Kiểm thử chỉ chạy trên PostgreSQL. `NAPAS_TEST_DATABASE_URL` trỏ tới tài khoản quản trị có quyền `CREATE DATABASE`;
+`database/testing.py` tạo database `napas_test_<hex>` ngẫu nhiên cho từng test rồi `DROP DATABASE ... WITH (FORCE)`.
+Không chạy kiểm thử trên database đang sử dụng. Container PostgreSQL kiểm thử local (chỉ dữ liệu giả, trust auth trên loopback):
+
+```bash
+docker run -d --name napas-test-postgres --restart unless-stopped -p 127.0.0.1:55433:5432 \
+  -e POSTGRES_USER=napas -e POSTGRES_DB=napas -e POSTGRES_HOST_AUTH_METHOD=trust postgres:18-alpine
+echo 'NAPAS_TEST_DATABASE_URL=postgresql+psycopg://napas@127.0.0.1:55433/napas' >> database/.env
+```
+
+Biến có thể đặt trong môi trường hoặc `database/.env` (gitignore). Thiếu biến thì kiểm thử cần DB sẽ lỗi rõ ràng.
 
 ```powershell
 uv run --locked --only-group database python -m unittest discover -s database/tests -v
 ```
 
-Các revision và bảng kiểm tra chỉ tồn tại trong thư mục tạm.
-Đã bổ sung kiểm thử ORM/migration khớp bằng `alembic check`, ghi/đọc hồ sơ và rollback trên SQLite tạm.
-Chưa áp dụng migration trên DB thật hoặc kiểm chứng DBMS production.
+Bộ database có 12 kiểm thử: 9 kiểm thử migration (baseline/SQL offline, revision nối chuỗi, upgrade/downgrade,
+bảo toàn dữ liệu ingress/membership/settlement qua revision, URL thiếu/trống/khác PostgreSQL, ưu tiên môi trường so với `database/.env`)
+và 3 kiểm thử cấu hình (chuẩn hóa psycopg, từ chối sqlite/mysql, khóa ổn định). Các revision thử nghiệm chỉ tồn tại trong thư mục tạm.
+Kiểm thử service (gateway, participants, switching, settlement) và harness integration dùng database PostgreSQL tạm đã migrate head.
+Docker dev NAPAS chạy service `postgres` riêng; xem [Docker local](docker-local.md). Chưa kiểm chứng PostgreSQL production/HA.
 Đã bổ sung kiểm thử revision `.03` bảo toàn dữ liệu ingress khi upgrade/downgrade và đối chiếu cả hai metadata bằng `alembic check`.
 
 Tham khảo [Alembic tutorial](https://alembic.sqlalchemy.org/en/latest/tutorial.html)

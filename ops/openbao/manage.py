@@ -69,9 +69,12 @@ def prepare():
         directory.mkdir(parents=True, exist_ok=True)
         os.chown(directory, 0, 0 if directory == PRIVATE else 1000)
         os.chmod(directory, 0o700 if directory == PRIVATE else 0o750)
-    BACKUP.mkdir(parents=True, exist_ok=True)
-    os.chmod(BACKUP, 0o700)
-    for directory in [Path("/bao/data"), Path("/bao/audit"), Path("/data")]:
+    # 1.1. Thư mục xuất escrow cho diễn tập restore chỉ root đọc/ghi; database nằm ở PostgreSQL, không ở volume này.
+    for directory in [BACKUP, Path("/data")]:
+        directory.mkdir(parents=True, exist_ok=True)
+        os.chown(directory, 0, 0)
+        os.chmod(directory, 0o700)
+    for directory in [Path("/bao/data"), Path("/bao/audit")]:
         os.chown(directory, 1000, 1000)
         os.chmod(directory, 0o700)
     if (CA / "ca.pem").exists() or (SERVER / "server-key.pem").exists():

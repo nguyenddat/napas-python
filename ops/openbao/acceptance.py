@@ -2,17 +2,31 @@ import argparse
 import base64
 import hashlib
 import json
+import os
 import secrets
-import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from uuid import UUID
 
 import httpx
 import manage
+import psycopg
 from cryptography.hazmat.primitives import serialization
 
 STATE = manage.PRIVATE / "acceptance.json"
 ORIGIN = "http://localhost:3119"
+EXPORT = Path("/data/escrow-source.json")
+SOURCE = Path("/source-data/escrow-source.json")
+
+
+def database():
+    # Database toàn cục chỉ chạy PostgreSQL; psycopg dùng URL không kèm tên driver SQLAlchemy.
+    return psycopg.connect(os.environ["NAPAS_DATABASE_URL"].replace("postgresql+psycopg://", "postgresql://", 1))
+
+
+def envelope(code):
+    with database() as connection:
+        return connection.execute("SELECT key_envelope FROM participants WHERE code=%s", (code,)).fetchone()[0]
 
 
 def request(method, path, expected=200, headers=None, **options):
@@ -32,10 +46,10 @@ def login(code):
 
 
 def rows():
-    with sqlite3.connect("/data/participants.db") as connection:
+    with database() as connection:
         return {
-            code: [hashlib.sha256((envelope or "").encode()).hexdigest(), claimed]
-            for code, envelope, claimed in connection.execute("SELECT code, key_envelope, key_claimed_at FROM participants")
+            code: [hashlib.sha256((value or "").encode()).hexdigest(), claimed and claimed.isoformat()]
+            for code, value, claimed in connection.execute("SELECT code, key_envelope, key_claimed_at FROM participants")
         }
 
 
@@ -130,16 +144,14 @@ def credentials():
 
 def rotation():
     state = json.loads(STATE.read_text())
-    with sqlite3.connect("/data/participants.db") as connection:
-        before = connection.execute("SELECT key_envelope FROM participants WHERE code=?", (state["accounts"][1]["code"],)).fetchone()[0]
+    before = envelope(state["accounts"][1]["code"])
     manage.call("transit/keys/napas-member-escrow/rotate", manage.operator_token())
     for account in state["accounts"][:2]:
         assert request("GET", "/v1/member/me", headers=login(account["code"])).json()["key_status"] == "AVAILABLE"
     account = state["accounts"][2]
     approved = approve(account["application"], account["code"]).json()
     assert approved["private_key"] is None
-    with sqlite3.connect("/data/participants.db") as connection:
-        after = connection.execute("SELECT key_envelope FROM participants WHERE code=?", (account["code"],)).fetchone()[0]
+    after = envelope(account["code"])
     assert before.split(":")[3] != after.split(":")[3]
     print("PASS: old ciphertext decrypts after rotation; new escrow uses new key version")
 
@@ -167,31 +179,39 @@ def request_claim(headers):
         return client.post("/v1/member/private-key", headers={"Origin": ORIGIN, **headers})
 
 
+def export():
+    # Bản xuất chỉ gồm UUID, ciphertext và public key để diễn tập restore ở project tách biệt; không có PEM/token.
+    with database() as connection:
+        pending = connection.execute("SELECT id, key_envelope, public_key FROM participants WHERE key_envelope IS NOT NULL").fetchall()
+    assert pending, "Need pending escrow to export"
+    manage.save(EXPORT, json.dumps([[str(identifier), value, public] for identifier, value, public in pending]))
+    print(f"PASS: exported {len(pending)} pending escrow rows for restore drill")
+
+
 def restored():
     manage.unseal()
     manage.issue()
     manage.verify()
     token = (manage.APP / "token").read_text().strip()
-    with sqlite3.connect("file:/source-data/participants.db?mode=ro", uri=True) as connection:
-        pending = connection.execute("SELECT id, key_envelope, public_key FROM participants WHERE key_envelope IS NOT NULL").fetchall()
+    pending = json.loads(SOURCE.read_text(encoding="ascii"))
     assert pending, "Need pending escrow to verify restored key versions"
-    for identifier, envelope, public in pending:
+    for identifier, value, public in pending:
         plaintext = manage.call(
             "transit/decrypt/napas-member-escrow",
             token,
             {
-                "ciphertext": envelope.removeprefix("openbao:v1:"),
+                "ciphertext": value.removeprefix("openbao:v1:"),
                 "associated_data": base64.b64encode(str(UUID(identifier)).encode()).decode(),
             },
         ).json()["data"]["plaintext"]
         private = serialization.load_pem_private_key(base64.b64decode(plaintext), password=None)
         serialization.load_pem_public_key(public.encode()).verify(private.sign(b"restore-check"), b"restore-check")
-    print(f"PASS: restored snapshot decrypts {len(pending)} pending member escrows; source DB mounted read-only")
+    print(f"PASS: restored snapshot decrypts {len(pending)} pending member escrows; source export mounted read-only")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Kiểm tra stack KMS giả; không in PEM/token/ciphertext.")
-    parser.add_argument("phase", choices=["provision", "unavailable", "credentials", "rotation", "claim", "restored"])
+    parser.add_argument("phase", choices=["provision", "unavailable", "credentials", "rotation", "export", "claim", "restored"])
     args = parser.parse_args()
     try:
         globals()[args.phase]()

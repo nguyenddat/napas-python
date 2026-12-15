@@ -1,0 +1,48 @@
+@startuml quyet-toan-fifo
+hide footbox
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "DejaVu Sans"
+skinparam defaultFontSize 16
+skinparam ParticipantFontStyle bold
+skinparam ParticipantBackgroundColor #FFFFFF
+skinparam DatabaseBackgroundColor #FFFFFF
+skinparam ActorBackgroundColor #FFFFFF
+skinparam NoteBackgroundColor #FFFFFF
+skinparam SequenceGroupBackgroundColor #FFFFFF
+skinparam SequenceGroupBodyBackgroundColor #FFFFFF
+skinparam SequenceDividerBackgroundColor #FFFFFF
+skinparam SequenceLifeLineBackgroundColor #FFFFFF
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 300
+autonumber
+actor "Người vận hành" as O
+participant "Settlement" as ST
+participant "Switching" as SW
+database "CSDL trung tâm\n(sổ quyết toán\nmô phỏng NHNN)" as D
+
+O -> ST : Quyết toán kỳ K + khóa idempotency
+ST -> SW : Xác minh phiên vận hành
+SW --> ST : Hợp lệ
+ST -> D : Tra khóa idempotency
+alt Khóa đã có kết quả thành công
+  ST --> O : Phát lại kết quả cũ
+end
+ST -> D : BEGIN; khóa ghi settlement
+ST -> D : Đọc kỳ K và kỳ chờ cũ nhất
+alt K đã quyết toán
+  ST -> D : COMMIT, không ghi gì
+  ST --> O : Kết quả cũ
+else Còn kỳ cũ hơn chưa quyết toán
+  ST -> D : ROLLBACK
+  ST --> O : 409 – chưa tới lượt
+else Đủ nguồn
+  ST -> D : Cập nhật số dư, bút toán kép,\nlần thử thành công, kỳ đã\nquyết toán; COMMIT
+  ST -> D : Lưu kết quả idempotency
+  ST --> O : 200 – kỳ đã quyết toán
+else Thiếu nguồn
+  ST -> D : Ghi lần thử bị từ chối\nkèm số thiếu; COMMIT
+  ST --> O : 409 – thiếu nguồn,\nsố dư và kỳ không đổi
+end
+@enduml

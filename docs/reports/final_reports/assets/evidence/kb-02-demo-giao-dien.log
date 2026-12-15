@@ -1,0 +1,53 @@
+# KB-02 demo trên giao diện (15/12/2026), k3s một node + năm ngân hàng Docker. Lần chạy chính (lần 3):
+2026-12-15T19:46:54+07:00 KB-02 demo: B tra loi cham 8s (> han cho 5s cua NAPAS), ap dung ca lan gui lai
+2026-12-15T19:46:54+07:00 $ BANK_DEMO_FAULT_CREDIT_RESPONSE_DELAY=8 BANK_DEMO_FAULT_DELAY_REPLAYS=true docker compose -f deploy/bank/compose.yaml --env-file deploy/bank/bank-b.env up -d --no-build --wait bank
+2026-12-15T19:47:04+07:00   B env: BANK_DEMO_FAULT_DELAY_REPLAYS=true BANK_DEMO_FAULT_CREDIT_RESPONSE_DELAY=8
+2026-12-15T19:47:05+07:00 [truoc] A 0967231469 so du so=99,000,000 dang giu=0 kha dung=99,000,000; B 0392035115 so du=101,000,000
+2026-12-15T19:47:08+07:00   anh kb02-demo-01-ban-dau.png
+2026-12-15T19:47:12+07:00   anh kb02-demo-02-otp.png
+2026-12-15T19:47:12+07:00 Dat nhap OTP, lenh duoc gui
+2026-12-15T19:47:17+07:00   anh kb02-demo-03-dat-khoa-hieu-nhan-tien.png
+2026-12-15T19:47:17+07:00   nut tren man hinh khoa cua Dat: ['Thoát']
+2026-12-15T19:47:17+07:00   A transfers: [{'id': 'd59f5f7884ac45c994557debf736882a', 'request_id': 'fd3ea48a-13f8-43f3-84d9-2dbc1e586fc3', 'status': 'RECEIVED', 'receipt_id': '64c29764-9249-46ac-b0eb-d90c9bbf3a20', 'message_id': 'Dd59f5f7884ac45c994557debf736882a'}]
+2026-12-15T19:47:17+07:00   B incoming_credits: [{'payment_id': 'fbc0ae51-1488-4ddb-8abd-5502d5b2ceed', 'status': 'ACCEPTED', 'amount': 500000, 'created_at': '2026-12-15T12:47:13.085440+00:00'}] (sau 5.1s)
+2026-12-15T19:47:20+07:00   anh kb02-demo-04-van-hanh-chua-ro.png
+2026-12-15T19:47:20+07:00   NAPAS payment: [{'id': 'fbc0ae51-1488-4ddb-8abd-5502d5b2ceed', 'processing_state': 'UNKNOWN', 'reason': 'BANK_RESULT_UNKNOWN'}]
+2026-12-15T19:47:21+07:00   NAPAS handoff: [{'state': 'LEASED', 'attempts': 2, 'last_error': 'PAYMENT_UNKNOWN', 'processing_state': 'UNKNOWN', 'available_at': '2026-12-15T12:47:20.050668+00:00'}]
+2026-12-15T19:47:23+07:00   anh kb02-demo-06-dat-vao-lai.png
+2026-12-15T19:47:24+07:00 [dang xu ly] A 0967231469 so du so=99,000,000 dang giu=500,000 kha dung=98,500,000; B 0392035115 so du=101,500,000
+2026-12-15T19:47:25+07:00   anh kb02-demo-07-dat-chi-tiet-dang-xu-ly.png
+2026-12-15T19:47:26+07:00   +13s handoff [{'state': 'PENDING', 'attempts': 2, 'last_error': 'PAYMENT_UNKNOWN', 'processing_state': 'UNKNOWN', 'available_at': '2026-12-15T12:47:29.162853+00:00'}]; B ghi co 1 lan
+2026-12-15T19:47:36+07:00   +23s handoff [{'state': 'PENDING', 'attempts': 3, 'last_error': 'PAYMENT_UNKNOWN', 'processing_state': 'UNKNOWN', 'available_at': '2026-12-15T12:47:42.259186+00:00'}]; B ghi co 1 lan
+2026-12-15T19:47:47+07:00   +34s handoff [{'state': 'LEASED', 'attempts': 4, 'last_error': 'PAYMENT_UNKNOWN', 'processing_state': 'UNKNOWN', 'available_at': '2026-12-15T12:47:42.259186+00:00'}]; B ghi co 1 lan
+2026-12-15T19:47:58+07:00   +45s handoff [{'state': 'PENDING', 'attempts': 4, 'last_error': 'PAYMENT_UNKNOWN', 'processing_state': 'UNKNOWN', 'available_at': '2026-12-15T12:48:03.52717+00:00'}]; B ghi co 1 lan
+2026-12-15T19:48:08+07:00   +55s handoff [{'state': 'LEASED', 'attempts': 5, 'last_error': 'PAYMENT_UNKNOWN', 'processing_state': 'UNKNOWN', 'available_at': '2026-12-15T12:48:03.52717+00:00'}]; B ghi co 1 lan
+2026-12-15T19:48:20+07:00   anh kb02-demo-08-van-hanh-van-chua-ro.png
+2026-12-15T19:48:20+07:00 Tat loi o B
+2026-12-15T19:48:20+07:00 $ BANK_DEMO_FAULT_CREDIT_RESPONSE_DELAY=0 BANK_DEMO_FAULT_DELAY_REPLAYS=false docker compose -f deploy/bank/compose.yaml --env-file deploy/bank/bank-b.env up -d --no-build --wait bank
+2026-12-15T19:48:31+07:00   B env: BANK_DEMO_FAULT_CREDIT_RESPONSE_DELAY=0 BANK_DEMO_FAULT_DELAY_REPLAYS=false
+2026-12-15T19:48:42+07:00 A thay Thanh cong sau 11s ke tu khi tat loi (90s ke tu khi gui)
+2026-12-15T19:48:43+07:00   anh kb02-demo-09-dat-thanh-cong.png
+2026-12-15T19:48:45+07:00   anh kb02-demo-10-dat-chi-tiet-thanh-cong.png
+2026-12-15T19:48:48+07:00   anh kb02-demo-11-van-hanh-da-chap-nhan.png
+2026-12-15T19:48:48+07:00 [sau] A 0967231469 so du so=98,500,000 dang giu=0 kha dung=98,500,000; B 0392035115 so du=101,500,000
+2026-12-15T19:48:48+07:00   A transfers: [{'status': 'RECEIVED', 'outcome': 'ACCEPTED', 'payment_id': 'fbc0ae51-1488-4ddb-8abd-5502d5b2ceed'}]
+2026-12-15T19:48:48+07:00   B incoming_credits: [{'payment_id': 'fbc0ae51-1488-4ddb-8abd-5502d5b2ceed', 'status': 'ACCEPTED', 'amount': 500000, 'reference': 'CReb895b45795848df917a9df9d0b7bf89'}]
+2026-12-15T19:48:49+07:00   NAPAS payment: [{'id': 'fbc0ae51-1488-4ddb-8abd-5502d5b2ceed', 'processing_state': 'ACCEPTED', 'reason': 'CREDITED_LOCAL', 'clearing_sequence': 861}]
+2026-12-15T19:48:49+07:00   NAPAS handoff: [{'state': 'DELIVERED', 'attempts': 6, 'last_error': None, 'processing_state': 'ACCEPTED', 'available_at': '2026-12-15T12:48:40.576241+00:00'}]
+2026-12-15T19:48:49+07:00 PASS A tru so dung mot lan
+2026-12-15T19:48:49+07:00 PASS A khong con khoan giu
+2026-12-15T19:48:49+07:00 PASS B cong dung mot lan
+
+# Đối chiếu cả ba lần chạy KB-02 (lần 1, 2 dừng/chạy lại do lỗi script chụp ảnh, không phải lỗi hệ thống):
+# BANK_A: memo | số tiền | trạng thái gửi | kết quả cuối | payment_id
+KB02 thu cham phan hoi 194010|500000|RECEIVED|ACCEPTED|e69aed8e-2a14-41f8-ad88-11c76097556c
+KB02 thu cham phan hoi 194401|500000|RECEIVED|ACCEPTED|2908181a-f9e3-4144-89bd-40755d0dc816
+KB02 thu cham phan hoi 194653|500000|RECEIVED|ACCEPTED|fbc0ae51-1488-4ddb-8abd-5502d5b2ceed
+# BANK_B: memo | payment_id | số lần ghi có | tổng tiền
+KB02 thu cham phan hoi 194010|e69aed8e-2a14-41f8-ad88-11c76097556c|1|500000
+KB02 thu cham phan hoi 194401|2908181a-f9e3-4144-89bd-40755d0dc816|1|500000
+KB02 thu cham phan hoi 194653|fbc0ae51-1488-4ddb-8abd-5502d5b2ceed|1|500000
+# NAPAS: payment | trạng thái | số lượt giao | trạng thái giao
+e69aed8e-2a14-41f8-ad88-11c76097556c|ACCEPTED|6|DELIVERED
+2908181a-f9e3-4144-89bd-40755d0dc816|ACCEPTED|6|DELIVERED
+fbc0ae51-1488-4ddb-8abd-5502d5b2ceed|ACCEPTED|6|DELIVERED

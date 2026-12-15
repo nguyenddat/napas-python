@@ -1,28 +1,69 @@
-﻿# Báo cáo thiết kế hệ thống phân tán — Chuyển tiền liên ngân hàng mô phỏng NAPAS
+# Báo cáo kết thúc học phần — Hệ thống chuyển mạch, bù trừ và quyết toán liên ngân hàng mô phỏng NAPAS
 
-[Bản PDF](bao-cao.pdf) lấy nội dung từ các tệp Markdown trong thư mục [contents](contents/). Bố cục dựa trên mẫu Báo cáo thiết kế hệ thống phân tán, với phần thiết kế và phần đối chiếu bằng chứng thực nghiệm.
+> **Trạng thái** — Đã viết đủ bảy phần theo bố cục của báo cáo mẫu. Còn chờ kết quả phần mở rộng KB-02 (giao diện), KB-03/S1, KB-03/S2 và bảng phân công. [Đọc bản PDF](bao-cao.pdf).
+> Các tệp Markdown trong `contents/` là nguồn nội dung chính thức. Sau mỗi lần viết xong một chương, sửa hoặc xóa nội dung,
+> xuất lại toàn bộ PDF theo thứ tự chương từ các tệp còn lại. Dàn ý này không đưa vào PDF.
 
 | Mục | Nội dung |
 | --- | --- |
 | Học phần | Các hệ thống phân tán |
-| Giảng viên | [cần điền] |
-| Nhóm / sinh viên | [cần điền] |
+| Giảng viên | TS. Nguyễn Khánh Tùng |
+| Nhóm / sinh viên | Nguyễn Đình Đạt (B23DCCC032), Nguyễn Minh Quang (B23DCCC140), Nguyễn Chí Minh Hiếu (B23DCCC064) |
+| Mã nguồn nộp kèm | [cần điền] |
 | Ngày nộp | [cần điền] |
 
-## Cấu trúc nội dung
+## Phần đầu
 
-| Phần | Nội dung |
-| --- | --- |
-| [Phần đầu](contents/phan_dau.md) | Mục lục, danh mục hình, bảng và từ viết tắt |
-| [1. Giới thiệu đề tài](contents/chuong_1.md) | Bối cảnh, lý do phân tán, phạm vi và mục tiêu học tập |
-| [2. Phân tích nghiệp vụ](contents/chuong_2.md) | Trách nhiệm, dữ liệu, thứ tự bốn luồng và các bất biến về tiền |
-| [3. Yêu cầu và tiêu chí đánh giá](contents/chuong_3.md) | Dữ liệu cần đối chiếu và tiêu chí đạt cho từng kịch bản |
-| [4. Kiến trúc và giải pháp phân tán](contents/chuong_4.md) | Điểm cần phân tán, lựa chọn cơ chế ghi, phục hồi, triển khai |
-| [5. Thiết kế theo bốn kịch bản](contents/chuong_5.md) | Chuyển 500.000 đồng, mất phản hồi, tải và chịu lỗi, giao dịch bất thường |
-| [6. Thực nghiệm và đánh giá](contents/chuong_6.md) | Môi trường, cách gây lỗi, số liệu và bằng chứng theo bốn kịch bản |
-| [7. Kết luận](contents/chuong_7.md) | Kết quả, giới hạn và hướng phát triển |
-| [Tài liệu tham khảo](contents/tai_lieu_tham_khao.md) | Danh mục nguồn theo IEEE |
+- Trang bìa.
+- [Mục lục, Danh mục hình ảnh, Danh mục bảng biểu và Danh mục viết tắt](contents/phan_dau.md).
 
-Ghi rõ tài khoản và số liệu minh họa, kết quả chạy thật, môi trường đo và các tiêu chí còn thiếu bằng chứng. Bốn kịch bản thực nghiệm bao quát các điểm cần khảo sát trong hệ thống. Thứ tự xử lý nghiệp vụ vẫn là xác thực thành viên, chuyển mạch, bù trừ và quyết toán.
+## [1. Bài toán và nhu cầu phân tán](contents/chuong_1.md) — đã viết
 
-Xuất lại toàn bộ PDF sau khi sửa nội dung. Xem [ghi chú soạn báo cáo](../2026-12-15-ghi-chu-bao-cao-cuoi.md) và [nguồn hình](assets/README.md).
+Đoạn mở đầu chỉ ra vị trí ba nội dung bắt buộc. 1.1. Bối cảnh; 1.1.1. Mô hình tổ chức (Hình 1.1, Bảng 1.1).
+1.2. Vì sao cần phân tán (Bảng 1.2), mục tiêu học tập.
+1.3. Phân tán những điểm nào: 1.3.1. Không phân tán mọi thứ (Bảng 1.3, 1.4); 1.3.2. Bốn luồng phân tán trọng tâm (Hình 1.2), giới thiệu bốn kịch bản KB-01–KB-04.
+1.4. Yêu cầu: 1.4.1. YC1–YC12 (Bảng 1.5, YC12 kiểm soát hạn mức và tần suất); 1.4.2. Sáu ràng buộc dữ liệu; 1.4.3. Mức nhất quán (Bảng 1.6).
+1.5. Các quyết định nghiệp vụ Q01–Q12 (Bảng 1.7), phạm vi và giới hạn mô phỏng.
+
+## [2. Phân tích bốn luồng phân tán](contents/chuong_2.md) — đã viết
+
+2.1. Nguyên tắc chung: tác nhân (Hình 2.1, Bảng 2.1); RACI (Bảng 2.2); BFD 19 chức năng (Hình 2.2).
+2.2–2.5. Luồng 1 xác thực thành viên, luồng 2 chuyển mạch (có kiểm soát hạn mức và tần suất), luồng 3 bù trừ, luồng 4 quyết toán (Bảng 2.3–2.10).
+2.6. Các kịch bản kiểm chứng KB-01–KB-04 và phần mở rộng (Bảng 2.11).
+2.7. Tóm tắt quyền sở hữu dữ liệu (Bảng 2.12).
+
+## [3. Giải pháp phân tán](contents/chuong_3.md) — đã viết
+
+3.1. Tiêu chí đánh giá TĐ1–TĐ8 (Bảng 3.1).
+3.2. Bốn giải pháp tổ chức GP1–GP4 (Hình 3.1); 3.3. So sánh và lựa chọn GP4 (Bảng 3.2–3.4).
+3.4. Kỹ thuật bên trong: Saga giữ tiền trước (Hình 3.2), chống trùng, hộp thư đi, gom kỳ và quyết toán, xác thực, tổ chức dữ liệu, kiểm soát hạn mức và tần suất (Bảng 3.12), điểm phụ trợ.
+3.5. Công nghệ: giao tiếp, chuẩn thông điệp, CSDL và nhân bản, điều phối và co giãn, chữ ký và bảo vệ khóa, tổng hợp (Bảng 3.20).
+
+## [4. Thiết kế hệ thống phân tán](contents/chuong_4.md) — đã viết
+
+4.1. Kiến trúc logic (Hình 4.1 và sáu luồng đánh số, Bảng 4.1–4.3).
+4.2. Thiết kế dữ liệu phân tán (Hình 4.2, Bảng 4.4–4.6).
+4.3. Chống trùng và giao nhận tin cậy (Bảng 4.7–4.9).
+4.4. Các luồng xử lý: tiếp nhận, chuyển mạch (có kiểm soát hạn mức và tần suất), chốt kỳ, quyết toán, mất phản hồi, chuyển đổi dự phòng, tải đồng thời (Hình 4.3–4.8, Bảng 4.10–4.13).
+4.5. Bảo mật liên site (Bảng 4.14–4.16); 4.6. Triển khai vật lý (Hình 4.9, Bảng 4.17).
+
+## [5. Thực nghiệm và đánh giá](contents/chuong_5.md) — đã viết, còn chỗ trống phần mở rộng
+
+5.1. Môi trường và cách đối chiếu (Bảng 5.1, 5.2).
+5.2. KB-01 chuyển 500.000 đồng (Bảng 5.3, 5.4, Hình 5.1).
+5.3. KB-02 B hết thời gian chờ (Bảng 5.5, Hình 5.2); 5.3.3 minh họa giao diện — chờ kết quả, giữ chỗ Hình 5.3–5.6.
+5.4. KB-03 tải và dừng pod chuyển mạch (Bảng 5.6, Hình 5.7); 5.4.3 S1 — giữ chỗ Bảng 5.7, Hình 5.8–5.9; 5.4.4 S2 — giữ chỗ Bảng 5.8, Hình 5.10; 5.4.5 các lần đo trước (Bảng 5.9).
+5.5. KB-04 vượt hạn mức và tần suất (Bảng 5.10).
+5.6. Đánh giá tổng hợp theo TĐ1–TĐ8 (Bảng 5.11) và YC1–YC12 (Bảng 5.12), giới hạn.
+
+## [6. Kết luận](contents/chuong_6.md) — đã viết
+
+6.1. Kết quả đạt được theo tiêu chí hệ phân tán: trong suốt, mở rộng, sẵn sàng và chịu lỗi, nhất quán, đồng thời, bảo mật, tính mở và không đồng nhất (Bảng 6.1), đối chiếu mục tiêu học tập ở mục 1.2; 6.2. Hạn chế; 6.3. Hướng phát triển. Còn chỗ trống số liệu S1, S2 và giao diện KB-02.
+
+## [7. Phụ lục](contents/chuong_7.md) — còn trống phân công
+
+7.1. Lệnh quan sát và tạo sự cố trên cụm thực nghiệm; 7.2. Phân công công việc (Bảng 7.1).
+
+## [Tài liệu tham khảo](contents/tai_lieu_tham_khao.md)
+
+23 nguồn theo IEEE, đánh số theo thứ tự xuất hiện đầu tiên; [22], [23] là sách giáo khoa hệ phân tán dùng cho tiêu chí ở mục 6.1.

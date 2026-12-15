@@ -1,20 +1,20 @@
-# 2. Phân tích nghiệp vụ
+# 2. PHÂN TÍCH BỐN LUỒNG PHÂN TÁN
 
-Đạt có tài khoản tại ngân hàng A và muốn chuyển 500.000 đồng cho Hiếu tại ngân hàng B. Khi Đạt hỏi “Tiền đã đến chưa?”, nhân viên ngân hàng A nhìn thấy một khoản tiền đang được giữ và một biên nhận từ trung tâm. Hai thông tin này cho biết A đã dành tiền cho giao dịch và trung tâm đã tiếp nhận lệnh. Để trả lời Đạt, ngân hàng còn cần biết B đã xử lý yêu cầu ghi có như thế nào.
+## 2.1. Nguyên tắc chung
 
-Chương này phân tích cùng một giao dịch từ ba góc nhìn. Khách hàng quan tâm đến số tiền có thể sử dụng. Mỗi ngân hàng chịu trách nhiệm về các bút toán trên sổ của mình. Trung tâm cần theo dõi kết quả từng lệnh để xác định nghĩa vụ giữa các ngân hàng khi kết thúc kỳ.
+Bốn luồng dựa trên một nguyên tắc: mỗi dữ liệu có đúng một nơi ghi, các nơi khác chỉ đọc qua thông điệp (Bảng 1.1). Ngân hàng ghi sổ tài khoản của khách hàng mình. Trung tâm ghi biên nhận, kết quả chuyển mạch, kỳ bù trừ và sổ quyết toán mô phỏng. Hai site không sửa cùng một bản ghi, nên không có xung đột ghi cần hợp nhất. Thay cho giao dịch phân tán, các site phối hợp bằng thông điệp mang mã định danh cố định. Bên nhận dùng mã này để nhận ra lần gửi lại.
 
-## 2.1. Tác nhân và ranh giới hệ thống
+Nguyên tắc áp dụng cho từng bước chứ không cho cả tiến trình. Lệnh 500.000 đồng của Đạt đi qua sổ của A, của trung tâm và của B. Mỗi bước là một giao dịch cục bộ trọn vẹn tại một site, sau đó mới báo cho site tiếp theo. Mục này phân tích tác nhân và chức năng chung, các mục 2.2 đến 2.5 phân tích từng luồng.
 
-Hình 2.1 mô tả một giao dịch từ Đạt đến Hiếu qua ba hệ thống độc lập. Đạt xác nhận lệnh với ngân hàng A, còn Hiếu tra cứu tiền đến tại ngân hàng B. Hai ngân hàng trao đổi lệnh và kết quả qua trung tâm mô phỏng NAPAS.
+### 2.1.1. Tác nhân và ranh giới hệ thống
+
+Hình 2.1 mô tả một giao dịch từ Đạt đến Hiếu qua bốn hệ thống độc lập. Đạt xác nhận lệnh với ngân hàng A, còn Hiếu tra cứu tiền đến tại ngân hàng B. Hai ngân hàng trao đổi lệnh và kết quả qua trung tâm mô phỏng NAPAS. Ngân hàng Nhà nước Việt Nam (NHNN) quyết toán nghĩa vụ ròng giữa các ngân hàng sau khi trung tâm chốt kỳ.
 
 ![Đạt gửi lệnh tại ngân hàng A, trung tâm chuyển lệnh đến ngân hàng B và Hiếu kiểm tra tiền đến](../assets/diagrams/tac-nhan-chuyen-tien.png)
 
 *Hình 2.1. Các tác nhân trong giao dịch chuyển tiền liên ngân hàng*
 
-Các mũi tên ngang biểu diễn thông tin trao đổi giữa các bên. Mỗi ngân hàng tự ghi sổ cho khách hàng của mình. Sổ quyết toán tại trung tâm ghi nhận việc thanh toán nghĩa vụ ròng giữa các ngân hàng sau khi chốt kỳ.
-
-### 2.1.1. Khách hàng và ngân hàng thành viên
+Các mũi tên ngang biểu diễn thông tin trao đổi trong lúc xử lý lệnh. Mỗi ngân hàng tự ghi sổ cho khách hàng của mình. Trung tâm ghi nhận nghĩa vụ ròng của từng ngân hàng theo kỳ trên sổ bù trừ nhưng không trực tiếp chuyển tiền giữa các ngân hàng. Các mũi tên phía dưới biểu diễn bước quyết toán. Hệ thống Thanh toán điện tử liên ngân hàng Quốc gia (TTLNH) do NHNN quản lý tiếp nhận kết quả bù trừ ròng [2]. NHNN ghi nợ ngân hàng phải trả và ghi có ngân hàng được nhận trên tài khoản thanh toán của các ngân hàng. Trong ví dụ, A phải trả và B được nhận. Hệ thống trong đề tài không kết nối với NHNN. Vai trò này được mô phỏng bằng một sổ quyết toán riêng, tách khỏi phần chuyển mạch và bù trừ.
 
 Đạt và Hiếu sử dụng dịch vụ của hai ngân hàng khác nhau. Đạt có quyền yêu cầu A chuyển tiền từ tài khoản của mình. Hiếu có thể kiểm tra tiền đến tại B mà không cần tham gia xác nhận lệnh của Đạt. Khi có thắc mắc, mỗi người liên hệ với ngân hàng đang quản lý tài khoản của mình.
 
@@ -27,15 +27,11 @@ Các mũi tên ngang biểu diễn thông tin trao đổi giữa các bên. Mỗ
 | Ngân hàng gửi | Xác thực người chuyển, kiểm tra quyền chi tiền, giữ tiền, ký lệnh và theo dõi kết quả | Lệnh gốc, khoản giữ, biên nhận và bút toán ghi nợ nếu thành công |
 | Ngân hàng nhận | Xác minh tài khoản thụ hưởng, xử lý yêu cầu ghi có và trả kết quả | Mã lệnh, kết quả đã lưu và bút toán ghi có nếu chấp nhận |
 | Trung tâm chuyển mạch và bù trừ | Kiểm tra thành viên, định tuyến lệnh, ghi nhận phản hồi và tính nghĩa vụ theo kỳ | Biên nhận, lịch sử chuyển mạch, danh sách giao dịch và vị thế từng thành viên |
-| Bên thực hiện quyết toán | Kiểm tra nguồn và thực hiện nghĩa vụ của các ngân hàng trên sổ mô phỏng | Số dư tài khoản quyết toán, kết quả từng lần thử và bút toán của kỳ |
+| Đơn vị quyết toán ròng (NHNN) | Kiểm tra nguồn, ghi nợ và ghi có số ròng trên tài khoản thanh toán của các ngân hàng. Trong mô hình, vai trò này được thực hiện trên sổ quyết toán mô phỏng | Số dư tài khoản quyết toán, kết quả từng lần thử và bút toán của kỳ |
 
 Vai trò gửi và nhận thay đổi theo từng giao dịch. Khi Hiếu chuyển lại cho Đạt 200.000 đồng, B trở thành ngân hàng gửi và A trở thành ngân hàng nhận. Mỗi ngân hàng vì thế cần quản lý riêng lệnh đi và lệnh đến, đồng thời đối chiếu được cả hai chiều khi nhận báo cáo bù trừ.
 
-### 2.1.2. Trung tâm và các vai trò vận hành
-
-Trong mô hình, trung tâm quản lý tư cách thành viên và cung cấp danh bạ các ngân hàng có thể nhận lệnh. A chỉ cần biết mã của B để gửi yêu cầu qua trung tâm. B chịu trách nhiệm xác nhận tài khoản của Hiếu vì B nắm giữ dữ liệu tài khoản. A không được trực tiếp thay đổi số dư tại B.
-
-Việc quản lý thành viên, gửi lệnh và xử lý sự cố thuộc các vai trò khác nhau.
+Trong mô hình, trung tâm quản lý tư cách thành viên và cung cấp danh bạ các ngân hàng có thể nhận lệnh. A chỉ cần biết mã của B để gửi yêu cầu qua trung tâm. B chịu trách nhiệm xác nhận tài khoản của Hiếu vì B nắm giữ dữ liệu tài khoản. A không được trực tiếp thay đổi số dư tại B. Việc quản lý thành viên, gửi lệnh và xử lý sự cố thuộc các vai trò khác nhau.
 
 - **Quản trị viên trung tâm** xét duyệt hồ sơ, kích hoạt hoặc đình chỉ thành viên. Trước khi kích hoạt, ngân hàng phải chứng minh quyền sở hữu khóa ký.
 - **Đại diện ngân hàng thành viên** đăng nhập cổng thành viên để nhận khóa và chứng minh quyền sở hữu. Khi chuyển tiền, hệ thống của ngân hàng dùng khóa này để ký lệnh.
@@ -44,93 +40,169 @@ Việc quản lý thành viên, gửi lệnh và xử lý sự cố thuộc các
 
 Ví dụ, nếu Đạt cung cấp ảnh biên nhận còn Hiếu cho biết chưa nhận tiền, A dùng mã biên nhận để tra cứu tại trung tâm. Nếu trung tâm chưa nhận được kết quả, cần đối chiếu tiếp với B theo mã lệnh. Ảnh biên nhận giúp tìm giao dịch. Bút toán tại B mới cho biết tài khoản của Hiếu đã được ghi có hay chưa.
 
-## 2.2. Luồng chuyển tiền cơ bản
+### 2.1.2. Ma trận phân công trách nhiệm
 
-### 2.2.1. Điều kiện bắt đầu và xác nhận lệnh
+Bảng 2.1 nêu trách nhiệm của từng tác nhân trong một giao dịch. Khi một hoạt động có nhiều bên tham gia, cần biết thêm bên nào trực tiếp thực hiện, bên nào chịu trách nhiệm về kết quả và bên nào chỉ cần nhận thông tin. Nhóm sắp xếp các vai trò ở mục 2.1.1 thành ma trận phân công trách nhiệm theo mô hình RACI (Bảng 2.2). Mỗi ô dùng một hoặc hai ký hiệu sau:
 
-Giả sử A và B đều đang hoạt động, B đã có tuyến nhận tiền tại trung tâm, Đạt có 1.200.000 đồng khả dụng và Hiếu có 400.000 đồng. Giao dịch bằng đồng Việt Nam, không tính phí. Đạt đã đăng nhập và xác nhận đúng người thụ hưởng trên ứng dụng của A.
+- **R (Responsible – thực hiện):** trực tiếp thực hiện hoạt động.
+- **A (Accountable – chịu trách nhiệm cuối cùng):** quyết định và chịu trách nhiệm về kết quả. Mỗi hoạt động chỉ có một bên A.
+- **C (Consulted – tham vấn):** cung cấp thông tin hoặc xác nhận để hoạt động hoàn tất.
+- **I (Informed – được thông báo):** nhận kết quả để cập nhật sổ hoặc theo dõi.
 
-Trước khi xác nhận, Đạt chọn B từ danh bạ do A đồng bộ với trung tâm. A chuyển yêu cầu tra cứu số tài khoản qua trung tâm đến B. B trả tên chủ tài khoản để Đạt đối chiếu. Kết quả tra cứu phản ánh thông tin tại thời điểm hỏi. B vẫn phải kiểm tra lại tài khoản khi nhận lệnh ghi có.
+Trong Bảng 2.2, cột hệ thống trung tâm chỉ có R, C hoặc I. Các bước tự động như kiểm tra chữ ký, chuyển lệnh hay chốt kỳ vẫn cần một vai trò con người chịu trách nhiệm: quản trị viên chịu trách nhiệm về tư cách thành viên, còn người vận hành chịu trách nhiệm về việc xử lý lệnh và chốt kỳ. Danh bạ chỉ gồm thành viên đang hoạt động đã được người vận hành khai báo tuyến nhận lệnh, nên quản trị viên là bên A và người vận hành được tham vấn.
 
-Đạt xác nhận số tiền 500.000 đồng bằng mã dùng một lần (OTP) gắn với nội dung giao dịch. Trong mô hình, A kiểm tra lại số dư khả dụng khi tạo lệnh vì Đạt có thể đã thực hiện giao dịch khác trong thời gian nhập mã. Phần phân tích dưới đây bắt đầu khi A nhận được xác nhận hợp lệ của Đạt.
+Một số hoạt động không gắn với một lệnh cụ thể, gồm nhận khóa, đối chiếu báo cáo và bổ sung nguồn. Ở các dòng này, hai cột ngân hàng cùng chỉ một ngân hàng thành viên bất kỳ. Mỗi ngân hàng chịu trách nhiệm với phần của mình. Ở bước bổ sung nguồn, vai trò phụ thuộc vào vị thế của thành viên trong kỳ chứ không phụ thuộc vào việc ngân hàng gửi hay nhận một lệnh. Chẳng hạn, B vẫn có thể phải bổ sung nguồn ở một kỳ mà B trả ròng, dù B là ngân hàng nhận của lệnh 500.000 đồng từ Đạt. Trong mô hình, người vận hành nhập khoản bổ sung thay cho giao dịch chuyển vốn thật và bên quyết toán ghi nhận khoản này trên sổ mô phỏng.
 
-### 2.2.2. Chuyển mạch và ghi sổ khách hàng
+Các cột của Bảng 2.2 dùng ký hiệu viết tắt: NC – người chuyển, NN – người nhận, NHG – ngân hàng gửi, NHN – ngân hàng nhận, HTTT – hệ thống trung tâm, QTV – quản trị viên trung tâm, VHTT – vận hành trung tâm, BQT – đơn vị quyết toán ròng (NHNN, được mô phỏng bằng sổ quyết toán). Nhân viên của ngân hàng thành viên, gồm đại diện nhận khóa và nhân viên vận hành, được tính vào cột ngân hàng tương ứng.
 
-**Bước 1. Ngân hàng A giữ tiền.** A tạo mã lệnh và giữ 500.000 đồng trên tài khoản của Đạt. Số dư sổ vẫn là 1.200.000 đồng nhưng Đạt chỉ có thể sử dụng 700.000 đồng. A lưu nội dung lệnh trước khi gửi để có thể tìm lại giao dịch nếu kết nối bị gián đoạn.
+*Bảng 2.2. Ma trận phân công trách nhiệm RACI giữa các tác nhân*
 
-**Bước 2. Trung tâm tiếp nhận lệnh.** A ký và gửi lệnh. Trung tâm kiểm tra chữ ký, tư cách thành viên, nội dung và các mã dùng để nhận diện lệnh trùng. Sau khi lưu lệnh thành công, trung tâm trả biên nhận. Ứng dụng của A lúc này có thể cho Đạt biết giao dịch đang được xử lý.
+| Hoạt động | NC | NN | NHG | NHN | HTTT | QTV | VHTT | BQT |
+| --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Quản lý thành viên** | | | | | | | | |
+| Xét duyệt hồ sơ, kích hoạt, đình chỉ thành viên | | | C | C | | R/A | I | |
+| Nhận khóa ký và chứng minh quyền sở hữu khóa | | | R/A | R/A | R | I | | |
+| Công bố danh bạ ngân hàng có thể nhận lệnh | | | I | I | R | A | C | |
+| **Lập và chuyển lệnh** | | | | | | | | |
+| Tra cứu và đối chiếu tên người thụ hưởng | R | | A | C | R | | | |
+| Xác nhận nội dung lệnh bằng mã OTP | R | | A | | | | | |
+| Giữ tiền, ký và gửi lệnh | I | | R/A | | I | | | |
+| Xác thực ngân hàng gửi, kiểm tra lệnh, chống trùng, cấp biên nhận | | | I | | R | | A | |
+| Chuyển lệnh, ghi nhận kết quả, thử lại khi chưa rõ kết quả | | | I | C | R | | A | |
+| Kiểm tra tài khoản thụ hưởng và ghi có | | I | | R/A | I | | | |
+| Ghi nợ hoặc giải phóng khoản giữ theo kết quả cuối | I | | R/A | | C | | | |
+| Tra cứu khi khách hàng phản ánh chưa nhận tiền | C | C | R/A | C | | | R | |
+| **Bù trừ** | | | | | | | | |
+| Chốt kỳ, tính nghĩa vụ và vị thế ròng | | | I | I | R | | A | I |
+| Đối chiếu báo cáo bù trừ với sổ của ngân hàng | | | R/A | R/A | C | | | |
+| **Quyết toán** | | | | | | | | |
+| Bổ sung nguồn khi tài khoản quyết toán thiếu | | | R/A | R/A | | | I | R |
+| Quyết toán kỳ theo thứ tự chốt | | | I | I | | | R | R/A |
+| Đối soát sổ quyết toán | | | | | | | R | A |
 
-**Bước 3. Ngân hàng B ghi có.** Trung tâm chuyển yêu cầu đến B. B kiểm tra tài khoản của Hiếu và xác định lệnh đã được xử lý trước đó hay chưa. Với lệnh mới hợp lệ, B ghi có 500.000 đồng và lưu kết quả trong cùng một giao dịch dữ liệu. Số dư của Hiếu tăng lên 900.000 đồng. B trả kết quả chấp nhận cho trung tâm.
+Đọc Bảng 2.2 theo cột, có thể tách phần việc của NAPAS khỏi phần việc của ngân hàng thành viên và NHNN.
 
-**Bước 4. Ngân hàng A hoàn tất ghi nợ.** Trung tâm lưu kết quả của B. A ký yêu cầu tra cứu theo biên nhận. Sau khi biết lệnh được chấp nhận, A ghi nợ 500.000 đồng và xóa khoản giữ tương ứng trong cùng lần cập nhật. Số dư sổ và số dư khả dụng của Đạt cùng bằng 700.000 đồng.
+- **NAPAS** gồm hệ thống trung tâm, quản trị viên và người vận hành. Trách nhiệm của NAPAS giới hạn ở bốn việc: quản lý tư cách thành viên và công bố danh bạ; xác thực ngân hàng gửi, kiểm tra và chuyển lệnh, ghi nhận kết quả; chốt kỳ, tính nghĩa vụ ròng và cung cấp báo cáo bù trừ; tra soát khi có sự cố. NAPAS không quản lý tài khoản, không giữ tiền và không trực tiếp thay đổi số dư của bất kỳ bên nào.
+- **Ngân hàng thành viên** quản lý tài khoản và số dư của khách hàng. Ngân hàng xác thực khách hàng, xác nhận lệnh, kiểm tra số dư, giữ tiền, ghi nợ, ghi có và giải phóng khoản giữ. Ngân hàng cũng trả lời tra soát của khách hàng mình, đối chiếu báo cáo bù trừ với sổ của mình và bảo đảm đủ nguồn trên tài khoản thanh toán trước khi quyết toán.
+- **NHNN** quản lý tài khoản thanh toán của các ngân hàng và thực hiện thanh toán ròng. Theo kết quả bù trừ do NAPAS gửi, NHNN kiểm tra nguồn, ghi nợ ngân hàng phải trả, ghi có ngân hàng được nhận và đối soát sổ quyết toán. Trong mô hình, người vận hành trung tâm thao tác quyết toán thay cho NHNN nên cột VHTT có R ở hai dòng cuối. Trách nhiệm cuối cùng (A) vẫn thuộc NHNN.
 
-![Trình tự giữ tiền, ghi có và ghi nợ khi phản hồi đến đúng hạn hoặc bị mất](../assets/diagrams/chuyen-tien-co-ban.svg)
+Ma trận cho thấy ba ranh giới mà các phần sau phải bảo đảm. Thứ nhất, khách hàng chỉ làm việc với ngân hàng của mình và không trực tiếp tương tác với trung tâm. Thứ hai, ghi nợ thuộc trách nhiệm của ngân hàng gửi, ghi có thuộc trách nhiệm của ngân hàng nhận. Thứ ba, quản trị viên không xử lý lệnh và người vận hành không xét duyệt thành viên. Hai vai trò này dùng thông tin đăng nhập riêng, tách khỏi chữ ký mà ngân hàng dùng để gửi lệnh (mục 2.2).
 
-*Hình 2.2. Chuyển tiền từ A đến B và xử lý mất phản hồi sau khi ghi có*
+### 2.1.3. Biểu đồ phân rã chức năng
 
-Hai nhánh trong Hình 2.2 có cùng kết quả trên sổ khách hàng. Điểm khác biệt là trong nhánh mất phản hồi, B phải nhận ra lệnh đã xử lý và trả lại kết quả cũ. Mục 2.4 phân tích những gì mỗi bên có thể quan sát trong khoảng thời gian chờ xác minh.
+Biểu đồ phân rã chức năng (BFD) chia công việc của hệ thống thành các nhóm chức năng, sau đó chia mỗi nhóm thành các chức năng con. Mỗi chức năng được đặt tên theo công việc nghiệp vụ mà trung tâm phải thực hiện, không theo cách tổ chức chương trình. Hình 2.2 chỉ gồm chức năng của trung tâm mô phỏng. Các công việc như xác nhận lệnh bằng mã OTP, giữ tiền, ghi có hay ghi nợ tài khoản khách hàng không thuộc cây này vì ngân hàng thành viên thực hiện chúng trên sổ của mình (Bảng 2.2).
 
-### 2.2.3. Bù trừ và quyết toán giữa các ngân hàng
+![Cây chức năng của trung tâm gồm năm nhóm: quản lý thành viên, chuyển mạch lệnh, bù trừ, quyết toán, giám sát và xử lý sự cố](../assets/diagrams/bfd-chuc-nang-trung-tam.png)
 
-**Bước 5. Chốt kỳ bù trừ.** Trung tâm chỉ xét những lệnh đã có kết quả chấp nhận. Tại điểm chốt, hệ thống xác định
-mốc cuối của danh sách này để các giao dịch mới phát sinh trong lúc đọc dữ liệu không làm thay đổi phạm vi kỳ.
-Hệ thống loại các giao dịch đã thuộc kỳ trước, sau đó cộng riêng số tiền gửi đi và nhận về của từng ngân hàng.
+*Hình 2.2. Biểu đồ phân rã chức năng của hệ thống trung tâm*
 
-Quy ước vị thế ròng bằng **tổng nhận vào trừ tổng gửi đi**. Vị thế âm cho biết số phải trả, vị thế dương
-cho biết số được nhận. Mỗi lệnh đóng góp cùng một số tiền vào tổng gửi của bên này và tổng nhận của bên kia.
-Vì thế tổng vị thế của tất cả thành viên trong một kỳ phải bằng 0.
+Cây gồm năm nhóm với 19 chức năng con.
 
-**Bước 6. Quyết toán nghĩa vụ đã xác định.** Hệ thống đối chiếu số phải trả với số dư trên tài khoản quyết toán của từng ngân hàng. Khi mọi bên phải trả
-đều đủ nguồn, hệ thống ghi nợ và ghi có trên sổ quyết toán mô phỏng, đồng thời đánh dấu kỳ đã hoàn tất.
-Tài khoản của Đạt và Hiếu không phát sinh thêm bút toán ở bước này.
+- **Quản lý thành viên** xác định ngân hàng nào được tham gia. Trung tâm tiếp nhận và xét duyệt hồ sơ, giao khóa ký và yêu cầu ngân hàng chứng minh quyền sở hữu khóa trước khi kích hoạt. Quản trị viên có thể đình chỉ một thành viên khi cần. Danh bạ chỉ gồm các ngân hàng đang hoạt động và đã có tuyến nhận lệnh.
+- **Chuyển mạch lệnh** xử lý từng lệnh riêng lẻ. Trước khi Đạt xác nhận, trung tâm chuyển yêu cầu tra cứu người thụ hưởng từ A đến B. Khi nhận lệnh, trung tâm xác thực chữ ký và tư cách thành viên của A, kiểm tra nội dung, loại lệnh trùng rồi cấp biên nhận. Khi quy tắc được bật, trung tâm kiểm soát hạn mức mỗi lệnh và số lệnh của từng tài khoản gửi. Sau đó trung tâm chuyển lệnh đến B, ghi nhận kết quả và trả trạng thái khi A tra cứu.
+- **Bù trừ** tập hợp các lệnh đã được chấp nhận thành từng kỳ. Khi chốt kỳ, trung tâm tính tổng gửi đi, tổng nhận về và vị thế ròng của từng ngân hàng, sau đó cung cấp báo cáo để ngân hàng đối chiếu với sổ của mình.
+- **Quyết toán** thực hiện nghĩa vụ ròng của từng kỳ theo thứ tự chốt. Trong thực tế, NHNN thực hiện bước này (mục 2.1.1). Mô hình mô phỏng tài khoản thanh toán của các ngân hàng, ghi nhận khoản bổ sung nguồn và đối soát sổ quyết toán.
+- **Giám sát và xử lý sự cố** giúp người vận hành tra cứu một giao dịch qua các bước xử lý và quyết định cách xử lý tiếp đối với lệnh chưa rõ kết quả.
 
-Như vậy, ba bước sử dụng ba đơn vị xử lý khác nhau. Chuyển mạch theo dõi một lệnh, bù trừ tập hợp nhiều lệnh
-thành một kỳ, còn quyết toán thực hiện các nghĩa vụ của cả kỳ. Để phân tích quyền gửi lệnh trước khi xem xét
-tác động lên tài khoản, nhóm tách khâu xác thực thành viên thành một luồng riêng. Bốn luồng được trình bày
-trong Chương 4 và các kịch bản ở Chương 5.
+Chuyển mạch xử lý từng lệnh, bù trừ tập hợp nhiều lệnh thành một kỳ, còn quyết toán thực hiện nghĩa vụ của cả kỳ. Bốn nhóm đầu tương ứng với bốn luồng phân tích ở các mục 2.2 đến 2.5. Riêng chức năng xác thực ngân hàng gửi được trình bày cùng luồng xác thực thành viên ở mục 2.2 vì chức năng này phụ thuộc vào tư cách thành viên và khóa ký. Các chức năng giám sát và xử lý sự cố được trình bày trong luồng có sự cố tương ứng.
 
-## 2.3. Hai giao dịch ngược chiều trong cùng kỳ
+## 2.2. Luồng 1 – Xác thực thành viên tại cổng vào
 
-Giả sử đầu ngày Đạt có 1.200.000 đồng tại A và Hiếu có 400.000 đồng tại B. Đạt chuyển cho Hiếu 500.000 đồng.
-Sau đó Hiếu chuyển lại cho Đạt 200.000 đồng bằng một lệnh độc lập. Cả hai lệnh đều được chấp nhận trước điểm
-chốt và hai ngân hàng đã cập nhật xong sổ khách hàng. Ví dụ bỏ qua phí và các giao dịch khác.
+### 2.2.1. Bài toán
 
-*Bảng 2.2. Số dư trên sổ khách hàng sau từng lệnh, đơn vị đồng*
+Lệnh đến cổng vào từ hệ thống của một tổ chức khác qua mạng. Trước khi ghi biên nhận, trung tâm phải trả lời bốn câu hỏi. Ngân hàng nào đã gửi lệnh? Nội dung có bị sửa trên đường truyền không? Đây có phải bản phát lại của một lệnh cũ không? Ngân hàng gửi còn quyền gửi lệnh không? Trạng thái thành viên và khóa công khai lại nằm ở dịch vụ thành viên, một tiến trình khác với cổng vào. Ngoài ra, khóa riêng dùng để ký phải đến đúng ngân hàng mà không bị lộ trên đường giao.
 
-| Thời điểm | Đạt tại A | Hiếu tại B | Tổng số dư |
-| --- | ---: | ---: | ---: |
-| Đầu ngày | 1.200.000 | 400.000 | 1.600.000 |
-| Sau khi Đạt chuyển 500.000 đồng cho Hiếu | 700.000 | 900.000 | 1.600.000 |
-| Sau khi Hiếu chuyển 200.000 đồng cho Đạt | 900.000 | 700.000 | 1.600.000 |
+### 2.2.2. Phân công trách nhiệm
 
-Sao kê của Đạt có một khoản chi 500.000 đồng và một khoản thu 200.000 đồng. Nếu chỉ ghi một khoản chi
-300.000 đồng, số dư cuối ngày của Đạt vẫn đúng nhưng Đạt sẽ không tra cứu được lệnh đầu tiên khi có tranh chấp.
-Vì vậy, cần giữ cả hai giao dịch và mã tham chiếu riêng của từng giao dịch.
+Dịch vụ thành viên là nơi ghi duy nhất của hồ sơ, trạng thái thành viên, khóa công khai hiện hành và bằng chứng sở hữu khóa. Cổng vào là nơi ghi duy nhất của biên nhận, bằng chứng xác thực và mã chống phát lại đã dùng. Cổng vào không giữ khóa quản trị của dịch vụ thành viên. Cổng vào chỉ tra cứu bằng một khóa riêng chỉ có quyền đọc. Sau khi nhận khóa, chỉ ngân hàng giữ khóa riêng và không yêu cầu nào gửi kèm khóa này.
 
-*Bảng 2.3. Nghĩa vụ của các ngân hàng khi cả hai lệnh thuộc cùng kỳ, đơn vị đồng*
+*Bảng 2.3. Ba loại thông tin xác thực và phạm vi sử dụng*
 
-| Thành viên | Gửi đi | Nhận vào | Vị thế ròng | Nghĩa vụ |
-| --- | ---: | ---: | ---: | --- |
-| A | 500.000 | 200.000 | −300.000 | Trả 300.000 |
-| B | 200.000 | 500.000 | +300.000 | Nhận 300.000 |
-| Tổng | 700.000 | 700.000 | 0 | Cân bằng |
+| Thông tin xác thực | Người dùng | Được phép | Không thay thế cho |
+| --- | --- | --- | --- |
+| Phiên cổng thành viên | Đại diện ngân hàng | Nhận khóa một lần, chứng minh sở hữu khóa | Chữ ký ngân hàng khi gửi lệnh |
+| Chữ ký số của ngân hàng | Hệ thống ngân hàng | Gửi lệnh, tra cứu trạng thái, tra cứu người thụ hưởng, đọc danh bạ và báo cáo bù trừ của mình | Phiên vận hành hoặc quyền quản trị |
+| Phiên vận hành, khóa quản trị | Người vận hành, quản trị viên trung tâm | Xét duyệt thành viên; theo dõi lệnh, chốt kỳ, quyết toán | Chữ ký ngân hàng gửi |
 
-Giá trị giao dịch của kỳ là 700.000 đồng. Có thể tính con số này theo cột gửi đi hoặc cột nhận vào.
-Cộng cả hai cột sẽ đếm mỗi giao dịch hai lần. Trên sổ quyết toán, chỉ cần ghi nợ A và ghi có B
-cùng số tiền 300.000 đồng. Nếu trước quyết toán A có 800.000 đồng và B có 100.000 đồng trên sổ này,
-số dư sau quyết toán lần lượt là 500.000 đồng và 400.000 đồng. Tổng số dư vẫn là 900.000 đồng.
+### 2.2.3. Luồng xử lý
 
-Phép kiểm tra tổng vị thế bằng 0 có một giới hạn quan trọng. Nếu hệ thống vô tình đưa lệnh 500.000 đồng
-vào kỳ hai lần, A sẽ phải trả 800.000 đồng và B sẽ được nhận 800.000 đồng. Tổng vị thế vẫn bằng 0.
-Muốn phát hiện sai sót này, cần đối chiếu cả mã lệnh lẫn số lần xuất hiện với danh sách giao dịch được chấp nhận.
+**Giai đoạn chuẩn bị** diễn ra một lần cho mỗi ngân hàng.
 
-## 2.4. Các trạng thái có thể quan sát độc lập
+1. Quản trị viên phê duyệt hồ sơ. Dịch vụ thành viên tạo thành viên ở trạng thái chưa hoạt động, sinh cặp khóa Ed25519 và lưu khóa công khai. Khóa riêng được mã hóa trong thời gian chờ giao.
+2. Đại diện ngân hàng đăng nhập cổng thành viên và nhận khóa riêng. Khóa chỉ được giao một lần.
+3. Ngân hàng ký một thử thách do dịch vụ thành viên cấp. Dịch vụ thành viên kiểm tra chữ ký bằng khóa công khai và ghi bằng chứng sở hữu khóa.
+4. Quản trị viên kích hoạt thành viên. Yêu cầu kích hoạt trước khi có bằng chứng sở hữu khóa bị từ chối.
 
-Xét lại lệnh đầu tiên, lần này giả sử B ghi có thành công nhưng phản hồi bị mất. Để tách riêng ảnh hưởng
-của sự cố, bảng dưới đây dừng trước khi Hiếu lập lệnh thứ hai. Số dư sổ của Đạt phản ánh các bút toán đã ghi,
-còn số dư khả dụng là phần Đạt có thể tiếp tục sử dụng sau khi trừ khoản đang giữ.
+**Với mỗi lệnh**, ví dụ lệnh 500.000 đồng của Đạt, các bước như sau.
 
-*Bảng 2.4. Diễn biến của lệnh 500.000 đồng khi mất phản hồi, các số tiền tính bằng đồng*
+1. Ngân hàng A ký nội dung gồm phương thức, đường dẫn, mã ngân hàng gửi, thời điểm, mã chống phát lại (nonce), khóa chống trùng của yêu cầu và giá trị băm của nguyên văn thông điệp XML.
+2. Cổng vào kiểm tra tiêu đề, kích thước và lược đồ XML. Ngân hàng phục vụ người chuyển ghi trong lệnh phải khớp với ngân hàng khai báo.
+3. Cổng vào kiểm tra thời điểm ký nằm trong khoảng 5 phút. Sau đó cổng vào tra cứu trạng thái và khóa hiện hành của A tại dịch vụ thành viên ở mỗi yêu cầu, không dùng bộ nhớ đệm. Nếu không tra cứu được, yêu cầu bị từ chối tạm thời để ngân hàng gửi lại.
+4. Cổng vào xác minh chữ ký, kiểm tra các quy ước của mô hình và kiểm tra ngân hàng nhận B đang hoạt động.
+5. Trong một giao dịch cơ sở dữ liệu, cổng vào khóa theo thứ tự: khóa chống trùng, mã chống phát lại, mã thông điệp, mã giao dịch toàn hệ thống. Cổng vào ghi biên nhận, bằng chứng xác thực, mã chống phát lại, việc cần bàn giao và bản ghi chống trùng, rồi xác nhận giao dịch.
+6. Chỉ sau khi xác nhận giao dịch, cổng vào trả “đã tiếp nhận, chờ xử lý”. Yêu cầu này không gọi chuyển mạch.
+
+### 2.2.4. Thông điệp ISO 20022 và các lớp kiểm tra
+
+Để A và trung tâm cùng hiểu lệnh của Đạt, hai bên cần thống nhất cách biểu diễn người chuyển, người nhận, ngân hàng phục vụ, số tiền và các mã tham chiếu. Nhóm chọn thông điệp chuyển tiền khách hàng giữa các định chế tài chính **pacs.008.001.08** trong danh mục ISO 20022 [4]. Việc cố định phiên bản cho phép các bên dùng chung một lược đồ XML để kiểm tra cấu trúc trước khi xử lý nghiệp vụ.
+
+*Bảng 2.4. Các lớp kiểm tra lệnh chuyển tiền trong mô hình*
+
+| Lớp kiểm tra | Nội dung cần xác định | Ví dụ bị từ chối |
+| --- | --- | --- |
+| Cấu trúc XML | Đúng phiên bản, thứ tự phần tử, trường bắt buộc và kiểu dữ liệu theo lược đồ | Thiếu mã tham chiếu đầu cuối hoặc dùng sai phiên bản |
+| Quy ước của mô hình | Một giao dịch trong mỗi thông điệp, số tiền nguyên dương bằng đồng Việt Nam, có mã theo dõi giao dịch duy nhất | Khai báo hai giao dịch hoặc sử dụng ngoại tệ |
+| Quyền gửi và tính toàn vẹn | Thành viên đủ điều kiện, ngân hàng gửi khớp với lệnh, chữ ký hợp lệ với khóa hiện hành | Nội dung bị sửa sau khi ký |
+| Đối chiếu giao dịch | Mã thông điệp trong phạm vi ngân hàng gửi và mã giao dịch trên toàn hệ thống | Dùng lại mã giao dịch của lệnh khác |
+
+Mã thông điệp (MsgId) giúp A tìm lại thông điệp mình đã lập. Mã tham chiếu giao dịch duy nhất xuyên suốt (UETR) giúp phân biệt các giao dịch trên toàn hệ thống. Khóa chống trùng của yêu cầu lại phục vụ việc gửi lại một lần gọi khi mất phản hồi. Nếu A tạo khóa yêu cầu mới nhưng vẫn dùng mã giao dịch cũ, trung tâm vẫn phải phát hiện lệnh trùng.
+
+Lược đồ cơ sở cho phép một thông điệp chứa nhiều giao dịch. Nhóm giới hạn mỗi thông điệp ở một giao dịch để một biên nhận tương ứng với một kết quả xử lý. Nhờ đó, khi mất phản hồi, A có thể đối chiếu trực tiếp khoản giữ với lệnh cần tra cứu. Việc kiểm tra tài khoản thụ hưởng có tồn tại hay không vẫn cần dữ liệu của B.
+
+### 2.2.5. Các điểm cần chốt
+
+*Bảng 2.5. Các điểm cần chốt đối với xác thực thành viên*
+
+| Câu hỏi | Các lựa chọn | Lựa chọn của thiết kế | Lý do |
+| --- | --- | --- | --- |
+| Xác thực ngân hàng gửi bằng gì? | (a) Khóa truy cập dùng chung; (b) TLS hai chiều; (c) Chữ ký số trên từng thông điệp | (c) | Chữ ký gắn với nội dung, lưu được làm bằng chứng. Khóa dùng chung không chứng minh nội dung còn nguyên. TLS hai chiều chưa triển khai |
+| Ai sinh cặp khóa? | (a) Ngân hàng tự sinh, nộp khóa công khai; (b) Trung tâm sinh, giao khóa riêng một lần | (b), kèm chứng minh sở hữu | Đơn giản cho mô phỏng. Khóa được mã hóa khi chờ giao và chỉ giao một lần. Đổi lại, trung tâm từng nắm khóa riêng |
+| Đọc trạng thái thành viên ở đâu? | (a) Cổng vào giữ bản sao; (b) Tra cứu dịch vụ thành viên ở mỗi yêu cầu | (b) | Đình chỉ có hiệu lực ngay ở yêu cầu kế tiếp. Đổi lại, dịch vụ thành viên ngừng thì cổng vào từ chối lệnh |
+| Chống phát lại thế nào? | (a) Chỉ kiểm tra thời điểm; (b) Mã dùng một lần kèm khoảng thời gian | (b), khoảng 5 phút | Thời điểm giới hạn tuổi của thông điệp, mã dùng một lần chặn phát lại trong khoảng đó |
+| Gửi lại khi mất phản hồi? | (a) Lập lệnh mới; (b) Giữ nguyên thông điệp và khóa chống trùng, ký lại với mã chống phát lại mới | (b) | Cổng vào trả lại biên nhận cũ, không tạo lệnh thứ hai |
+| Kích hoạt thành viên khi nào? | (a) Ngay khi phê duyệt; (b) Sau khi chứng minh sở hữu khóa | (b) | Tránh kích hoạt ngân hàng chưa thực sự giữ khóa |
+
+### 2.2.6. Hệ quả
+
+Cổng vào phụ thuộc trực tiếp vào dịch vụ thành viên. Khi dịch vụ thành viên ngừng, cổng vào từ chối lệnh nhưng bản thân cổng vào vẫn hoạt động. Đây là đánh đổi có chủ ý giữa tính sẵn sàng và tính đúng của quyền gửi lệnh. Quyền được đánh giá tại thời điểm tra cứu. Nếu quản trị viên đình chỉ thành viên sau khi tra cứu nhưng trước khi cổng vào ghi biên nhận, lệnh đó vẫn được nhận. Chuyển mạch kiểm tra lại trạng thái của hai ngân hàng khi xử lý, nên lệnh như vậy bị từ chối ở luồng 2 (mục 2.3.3). Hệ thống chưa có quy trình xoay vòng hay thu hồi khóa theo phiên bản. Thay khóa công khai chỉ làm chữ ký cũ bị từ chối ở các yêu cầu sau.
+
+## 2.3. Luồng 2 – Chuyển mạch
+
+### 2.3.1. Bài toán
+
+Sau khi có biên nhận, lệnh phải đến B để ghi có. Tiền của Đạt nằm ở sổ của A, tài khoản của Hiếu nằm ở sổ của B, kết quả nằm ở sổ của trung tâm. Ba cơ sở dữ liệu thuộc ba tổ chức, không có giao dịch chung. Muốn ghi nợ và ghi có nguyên tử thì phải khóa sổ hai ngân hàng qua mạng và chờ cả hai cùng sẵn sàng. Điều này không chấp nhận được khi các ngân hàng là tổ chức độc lập. Khó nhất là trường hợp mất phản hồi: lệnh chưa đến B và B đã ghi có nhưng phản hồi bị mất có cùng biểu hiện tại trung tâm (mục 1.2).
+
+### 2.3.2. Phân công trách nhiệm
+
+Ngân hàng A ghi khoản giữ, lệnh đi và bút toán ghi nợ. Cổng vào ghi biên nhận và việc cần bàn giao. Chuyển mạch ghi kết quả của từng lệnh và giữ danh bạ tuyến, tức địa chỉ và khóa kết nối riêng của từng ngân hàng nhận. Ngân hàng B ghi bút toán ghi có và bản ghi tiền đến. Chuyển mạch không giữ khóa quản trị của dịch vụ thành viên. Chuyển mạch chỉ tra cứu trạng thái bằng khóa chỉ đọc.
+
+### 2.3.3. Luồng xử lý
+
+1. Đạt xác nhận lệnh bằng mã OTP. A kiểm tra số dư khả dụng, giữ 500.000 đồng, lưu lệnh cùng khóa chống trùng, rồi ký và gửi lệnh qua luồng 1 (mục 2.2.3).
+2. Cổng vào ghi biên nhận và việc cần bàn giao trong cùng một giao dịch (hộp thư đi).
+3. Tiến trình nền của chuyển mạch nhận một việc với thời hạn giữ việc 120 giây. Nhiều tiến trình có thể nhận việc song song, nhưng mỗi việc chỉ do một tiến trình giữ tại một thời điểm.
+4. Chuyển mạch đọc lệnh, kiểm tra A và B đang hoạt động và B đã có tuyến nhận lệnh. Nếu không, lệnh bị từ chối cuối cùng. Khi kiểm soát hạn mức và tần suất được bật, lệnh có số tiền vượt hạn mức hoặc vượt số lệnh cho phép của tài khoản gửi trong cửa sổ thời gian cũng bị từ chối cuối cùng. Phép đếm và việc ghi lệnh nằm trong cùng một giao dịch, khóa theo tài khoản gửi. Nếu đạt, chuyển mạch ghi lệnh ở trạng thái “đang xử lý” với một mã lệnh cố định và xác nhận giao dịch trước khi gọi B.
+5. Chuyển mạch gọi B, gửi kèm mã lệnh và khóa chống trùng suy ra từ mã lệnh. Lời gọi nằm ngoài giao dịch cơ sở dữ liệu của trung tâm và có thời gian chờ 5 giây.
+6. B kiểm tra tài khoản của Hiếu. B ghi có và ghi bản ghi tiền đến trong một giao dịch, chống trùng theo mã lệnh, rồi trả kết quả chấp nhận hoặc từ chối.
+7. Chuyển mạch ghi kết quả kèm bằng chứng. Hết thời gian chờ, lỗi mạng hoặc phản hồi sai hợp đồng được ghi là “chưa rõ”. Khi lệnh được chấp nhận, chuyển mạch gán cho giao dịch một số thứ tự tăng liên tục trong cùng lần xác nhận, dùng cho luồng 3.
+8. Với lệnh chưa rõ, việc bàn giao được hẹn thử lại với độ trễ tăng dần, tối đa 300 giây, tối đa 8 lần. Mỗi lần thử dùng cùng mã lệnh, nên B trả lại kết quả cũ thay vì ghi có lần hai. Hết lượt, việc chuyển sang “lỗi bàn giao” để người vận hành đối soát rồi đưa lại vào hàng đợi.
+9. A tra cứu trạng thái theo mã biên nhận bằng yêu cầu có chữ ký. Khi lệnh được chấp nhận, A ghi nợ và xóa khoản giữ. Khi lệnh bị từ chối, A giải phóng khoản giữ. Khi kết quả chưa rõ, A giữ nguyên.
+
+### 2.3.4. Các trạng thái quan sát độc lập
+
+Giả sử đầu ngày Đạt có 1.200.000 đồng tại A và Hiếu có 400.000 đồng tại B. Đạt chuyển cho Hiếu 500.000 đồng. B ghi có thành công nhưng phản hồi bị mất. Số dư sổ của Đạt phản ánh các bút toán đã ghi, còn số dư khả dụng là phần Đạt có thể tiếp tục sử dụng sau khi trừ khoản đang giữ.
+
+*Bảng 2.6. Diễn biến của lệnh 500.000 đồng khi mất phản hồi, các số tiền tính bằng đồng*
 
 | Mốc quan sát | Kết quả tại trung tâm | Sổ Đạt / khả dụng | Sổ Hiếu | Bù trừ và quyết toán |
 | --- | --- | ---: | ---: | --- |
@@ -142,128 +214,146 @@ còn số dư khả dụng là phần Đạt có thể tiếp tục sử dụng 
 | Kỳ đã chốt | Đã chấp nhận | 700.000 / 700.000 | 900.000 | Đã bù trừ, chờ quyết toán |
 | Kỳ đã quyết toán | Đã chấp nhận | 700.000 / 700.000 | 900.000 | Đã hoàn tất trên sổ mô phỏng |
 
-Tại thời điểm mất phản hồi, tổng số dư sổ của hai khách hàng tạm thời là 2.100.000 đồng.
-Trong đó, A đang giữ 500.000 đồng nên tổng số tiền hai người có thể sử dụng vẫn là 1.600.000 đồng.
-Khi A ghi nợ, ngân hàng đồng thời xóa khoản giữ tương ứng. Số dư khả dụng của Đạt vẫn là 700.000 đồng.
-Nếu A trừ tiếp 500.000 đồng vào số dư khả dụng, Đạt sẽ chịu tác động của cùng lệnh hai lần.
+Tại thời điểm mất phản hồi, tổng số dư sổ của hai khách hàng tạm thời là 2.100.000 đồng. Trong đó, A đang giữ 500.000 đồng nên tổng số tiền hai người có thể sử dụng vẫn là 1.600.000 đồng. Khi A ghi nợ, ngân hàng đồng thời xóa khoản giữ tương ứng. Số dư khả dụng của Đạt vẫn là 700.000 đồng. Nếu A trừ tiếp 500.000 đồng vào số dư khả dụng, Đạt sẽ chịu tác động của cùng lệnh hai lần.
 
-Thứ tự trong bảng mô tả một lần xử lý có thể xảy ra. Sau khi trung tâm ghi nhận chấp nhận, tác vụ đối chiếu
-tại A và tác vụ chốt kỳ có thể chạy độc lập. Người vận hành cần tra cứu riêng kết quả chuyển mạch, trạng thái
-khoản giữ tại A, kết quả ghi có tại B, kỳ chứa giao dịch và tình trạng quyết toán của kỳ đó.
+Thứ tự trong bảng mô tả một lần xử lý có thể xảy ra. Sau khi trung tâm ghi nhận chấp nhận, tác vụ đối chiếu tại A và tác vụ chốt kỳ có thể chạy độc lập. Người vận hành cần tra cứu riêng kết quả chuyển mạch, trạng thái khoản giữ tại A, kết quả ghi có tại B, kỳ chứa giao dịch và tình trạng quyết toán của kỳ đó.
 
-## 2.5. Các vấn đề đặc thù và cách xử lý mong đợi
+### 2.3.5. Các điểm cần chốt
 
-Khi có sự cố, quyết định quan trọng nhất của A là tiếp tục giữ tiền, giải phóng khoản giữ hay ghi nợ. Quyết định này phụ thuộc vào bằng chứng mà A có được về lệnh gốc. Các bảng dưới đây nêu yêu cầu nghiệp vụ để đối chiếu khi kiểm thử. Kết quả thực nghiệm được trình bày riêng ở Chương 6.
+*Bảng 2.7. Các điểm cần chốt đối với chuyển mạch*
 
-### 2.5.1. Sai thông tin, thay đổi quyền và thiếu số dư
+| Câu hỏi | Các lựa chọn | Lựa chọn của thiết kế | Lý do |
+| --- | --- | --- | --- |
+| Cổng vào chuyển lệnh sang chuyển mạch thế nào? | (a) Gọi trực tiếp trong yêu cầu nhận lệnh; (b) Ghi việc vào hộp thư đi cùng giao dịch, tiến trình nền nhận việc | (b) | Lệnh đã có biên nhận không mất khi chuyển mạch ngừng. Không cần thêm hệ thống hàng đợi thông điệp |
+| Có dùng giao dịch phân tán khóa sổ hai ngân hàng? | (a) Có, cam kết hai pha; (b) Không, mỗi bên giao dịch cục bộ kèm mã lệnh cố định và đối soát | (b) | B ngừng thì A không bị khóa. Các ngân hàng không để trung tâm điều phối giao dịch trên sổ của mình |
+| Hết thời gian chờ B thì kết luận gì? | (a) Thất bại; (b) Chưa rõ, thử lại cùng mã lệnh | (b) | B có thể đã ghi có. Kết luận thất bại sẽ làm A giải phóng tiền sai |
+| A biết kết quả bằng cách nào? | (a) Trung tâm gọi lại A; (b) A tự tra cứu bằng yêu cầu có chữ ký | (b) | Đơn giản, A chủ động đối soát khi khôi phục. Chưa có thông điệp trả kết quả theo chuẩn |
+| A giữ tiền hay ghi nợ trước khi gửi? | (a) Ghi nợ trước, hoàn lại khi thất bại; (b) Giữ tiền, ghi nợ khi chấp nhận | (b) | Không phát sinh bút toán hoàn khi lệnh bị từ chối; khách hàng không chi được phần đang giữ |
+| Bàn giao thất bại hết lượt thì sao? | (a) Coi là từ chối, giải phóng tiền; (b) Đánh dấu lỗi bàn giao, người vận hành đối soát rồi đưa lại hàng đợi | (b) | Lỗi bàn giao không chứng minh B chưa ghi có |
+| Kiểm soát hạn mức, tần suất ở đâu và đếm thế nào khi nhiều bản sao? | (a) Mỗi bản sao chuyển mạch tự đếm; (b) Đếm trên cơ sở dữ liệu dùng chung, khóa theo tài khoản gửi trong giao dịch tạo lệnh | (b), tại chuyển mạch trước khi gọi B; mặc định tắt | Tự đếm cho phép mỗi bản sao cho qua đủ ngưỡng nên tổng vượt ngưỡng. Lệnh vượt bị từ chối cuối cùng, A giải phóng khoản giữ; gửi lại không chiếm thêm lượt |
 
-Từ khi Đạt tra cứu người nhận đến khi B nhận lệnh, thông tin ở hai ngân hàng có thể thay đổi. Mỗi bên cần kiểm tra lại điều kiện thuộc trách nhiệm của mình ngay trước khi thực hiện thao tác có ảnh hưởng đến số dư.
+### 2.3.6. Hệ quả
 
-*Bảng 2.5. Xử lý các vấn đề phát sinh khi lập và tiếp nhận lệnh*
+Khi B ngừng lâu, khoản giữ tại A kéo dài và Đạt thấy lệnh “đang xử lý”. Đây là đánh đổi để không ghi sai tiền. B ghi có trước khi A ghi nợ. Trong khoảng đó, tổng số dư sổ của khách hàng tạm thời tăng, nhưng khoản giữ bảo đảm tổng số tiền có thể sử dụng không đổi (Bảng 2.6). Chênh lệch giữa hai ngân hàng được xử lý ở luồng 3 và luồng 4. Hệ thống không khẳng định mỗi thông điệp chỉ được truyền đúng một lần. Hệ thống chỉ bảo đảm tác động lên tiền xảy ra một lần nhờ chống trùng bền vững ở nơi ghi. Tra soát và hoàn trả sau khi lệnh đã được chấp nhận nằm ngoài phạm vi. Kiểm soát hạn mức và tần suất chỉ dựa trên hai ngưỡng cấu hình, chưa có quy trình xem xét hay điều tra giao dịch đáng ngờ.
 
-| Tình huống | Cách xử lý mong đợi | Kết quả cần kiểm tra |
-| --- | --- | --- |
-| Danh bạ tại A vẫn hiển thị B sau khi B bị đình chỉ | Trung tâm kiểm tra lại tư cách của B khi tra cứu và khi tiếp nhận lệnh. A cập nhật danh bạ trong lần đồng bộ tiếp theo | Khi phát hiện B bị đình chỉ, trung tâm từ chối lệnh mới. A bỏ B khỏi danh sách sau khi đồng bộ thành công |
-| Không tìm thấy tài khoản của Hiếu hoặc B không phản hồi khi tra cứu | A phân biệt tài khoản không tồn tại với trường hợp chưa thể xác minh. Yêu cầu Đạt kiểm tra lại số tài khoản hoặc thử tra cứu sau | Chưa lập lệnh chuyển tiền, chưa giữ tiền. Không hiển thị tên người nhận suy đoán |
-| Số tiền bị đổi sau khi Đạt nhận mã xác nhận | A so sánh nội dung lệnh với nội dung đã gắn mã. Nếu khác, yêu cầu xác nhận lại | Mã cấp cho lệnh 500.000 đồng không dùng được cho lệnh 550.000 đồng |
-| Hai lệnh cùng sử dụng một số dư | A kiểm tra số dư khả dụng và tạo khoản giữ trong cùng giao dịch dữ liệu, lần lượt theo thứ tự xử lý | Nếu Đạt còn 700.000 đồng và gửi hai lệnh 500.000 đồng, tối đa một lệnh được giữ tiền |
-| Chữ ký không hợp lệ hoặc thông điệp bị sửa | Trung tâm từ chối yêu cầu. Nếu A chưa biết kết quả của lần gửi trước, A tiếp tục đối soát lệnh gốc | Không tạo biên nhận mới cho thông điệp sai, không dựa vào lỗi xác thực để kết luận về lần gửi trước |
+## 2.4. Luồng 3 – Bù trừ
 
-### 2.5.2. Gửi lại, mất phản hồi và kết quả chưa xác định
+### 2.4.1. Bài toán
 
-Giả sử A chưa nhận được biên nhận. Lệnh có thể chưa đến trung tâm hoặc trung tâm đã tiếp nhận nhưng phản hồi bị mất. Trong cả hai trường hợp, nếu A lập một giao dịch khác để thay thế thì cả hai lệnh có thể cùng được thực hiện. Vì vậy, A phải giữ được mối liên hệ giữa lần gửi lại và yêu cầu ban đầu của Đạt.
+Giao dịch đã được chấp nhận nằm ở chuyển mạch, còn kỳ bù trừ và nghĩa vụ nằm ở dịch vụ bù trừ. Hai dịch vụ là hai tiến trình tách biệt, không có giao dịch chung. Kỳ phải chốt được khi còn lệnh đang xử lý hoặc chưa rõ. Kết quả của các lệnh này có thể đến sau thời điểm chốt. Việc chốt có thể do người vận hành thực hiện hoặc do nhiều bản sao tiến trình chốt tự động. Dù vậy, mỗi giao dịch phải thuộc đúng một kỳ.
 
-*Bảng 2.6. Quyết định xử lý theo bằng chứng của từng bên*
+### 2.4.2. Phân công trách nhiệm
 
-| Vấn đề | Hành động mong đợi | Tác động lên tiền và trạng thái |
-| --- | --- | --- |
-| Đạt nhấn xác nhận nhiều lần cho cùng yêu cầu | A tìm lệnh đã tạo theo mã yêu cầu và đối chiếu nội dung trước khi trả kết quả | Một lệnh và tối đa một khoản giữ cho cùng yêu cầu |
-| A gửi lệnh nhưng chưa nhận biên nhận | A gửi lại đúng nội dung và khóa chống trùng ban đầu, ký lại với thời điểm và mã chống phát lại mới | A tiếp tục giữ tiền. Trung tâm trả biên nhận cũ nếu đã tiếp nhận lệnh |
-| Cùng mã yêu cầu nhưng đổi số tiền hoặc người nhận | Từ chối yêu cầu xung đột, giữ nguyên nội dung gốc để tra soát | Không ghi đè lệnh cũ, không phát sinh khoản giữ hay bút toán mới |
-| Có biên nhận nhưng việc chuyển lệnh đến B bị gián đoạn | Trung tâm thử bàn giao lại. Khi hết số lần thử, người vận hành kiểm tra lịch sử trước khi cho xử lý tiếp | A chưa giải phóng khoản giữ. Lệnh chưa được đưa vào bù trừ |
-| B đã ghi có nhưng phản hồi bị mất | Trung tâm ghi nhận chưa rõ kết quả và gửi lại cùng lệnh. B tra cứu kết quả đã lưu | Hiếu chỉ nhận 500.000 đồng một lần. A ghi nợ một lần sau khi xác nhận chấp nhận |
-| B xác nhận từ chối trước khi ghi có | Trung tâm lưu kết quả từ chối. A tra cứu kết quả cuối và giải phóng khoản giữ | Đạt sử dụng lại được 500.000 đồng. Hai sổ không phát sinh ghi nợ hay ghi có cho lệnh này |
-| Trung tâm đã ghi nhận chấp nhận nhưng A tạm ngừng hoạt động | Sau khi phục hồi, A tra cứu các lệnh chưa hoàn tất và kiểm tra xem đã ghi nợ hay chưa | A hoàn tất khoản ghi nợ còn thiếu, không yêu cầu B ghi có lại |
+Chuyển mạch gán số thứ tự liên tục cho mỗi giao dịch được chấp nhận và cung cấp một nguồn chỉ đọc theo số thứ tự này. Dịch vụ bù trừ kéo dữ liệu theo con trỏ, lưu bản sao giao dịch, chốt kỳ và tính nghĩa vụ. Dịch vụ bù trừ không đọc trực tiếp dữ liệu của chuyển mạch. Người vận hành chốt kỳ thủ công. Tiến trình chốt tự động là tùy chọn bật riêng. Ngân hàng đọc báo cáo bù trừ của mình qua cổng vào bằng yêu cầu có chữ ký.
 
-Hai lệnh có cùng số tiền và cùng người nhận vẫn có thể là hai giao dịch hợp lệ. Chẳng hạn, Đạt thanh toán hai hóa đơn có cùng giá trị cho Hiếu. Muốn phân biệt trường hợp này với thao tác nhấn nút hai lần, hệ thống phải đối chiếu mã yêu cầu do A cấp cho từng lần xác nhận và nội dung đi kèm. Chỉ so sánh số tiền, tài khoản và thời điểm có thể khiến một giao dịch hợp lệ bị loại nhầm.
+### 2.4.3. Luồng chốt kỳ
 
-### 2.5.3. Phản hồi đến sau thời điểm chốt kỳ
+1. Người vận hành gửi yêu cầu chốt kèm một mã yêu cầu duy nhất. Tiến trình tự động suy ra mã yêu cầu từ khung thời gian của phiên, nên nhiều bản sao chỉ tạo tối đa một kỳ cho mỗi phiên.
+2. Nếu mã yêu cầu đã có kỳ, dịch vụ trả lại kỳ cũ và không kéo dữ liệu.
+3. Dịch vụ kéo dữ liệu từ số thứ tự lớn nhất đã nhận. Điểm chốt là số thứ tự lớn nhất tại lần đọc đầu tiên. Số thứ tự phải tăng liên tục. Bản đã nhận trước đó phải khớp tuyệt đối với bản đọc lại.
+4. Các giao dịch mới được lưu trong một giao dịch cơ sở dữ liệu riêng.
+5. Trong giao dịch chốt, dịch vụ chọn các giao dịch chưa thuộc kỳ nào và có số thứ tự không vượt điểm chốt. Dịch vụ tính phải trả, phải nhận, vị thế ròng của từng ngân hàng và kiểm tra bất biến. Kỳ được gán ngày làm việc theo giờ Việt Nam và số phiên trong ngày. Số lượng và số tiền của lệnh đang xử lý hoặc chưa rõ được ghi nhận là phần chuyển sang kỳ sau.
+6. Mỗi ngân hàng tra cứu báo cáo bù trừ bằng yêu cầu có chữ ký và chỉ thấy nghĩa vụ của mình.
 
-Giả sử B đã ghi có cho Hiếu và tiếp tục gửi lệnh 200.000 đồng theo yêu cầu của Hiếu. Trung tâm nhận được
-kết quả chấp nhận của lệnh này trước khi khôi phục được kết quả lệnh 500.000 đồng. Nếu chốt kỳ ở giữa
-hai thời điểm đó, nghĩa vụ của mỗi kỳ sẽ khác Bảng 2.3.
+### 2.4.4. Vị thế ròng đa phương
 
-*Bảng 2.7. Ảnh hưởng của thời điểm xác nhận đến nghĩa vụ từng kỳ, đơn vị đồng*
+Với hai ngân hàng, có thể tính nghĩa vụ bằng cách lấy chênh lệch giữa hai chiều chuyển tiền. Khi có thêm thành viên, nhóm tính một vị thế ròng cho mỗi ngân hàng trong kỳ, bằng **tổng nhận vào trừ tổng gửi đi**. Vị thế âm là số phải trả, vị thế dương là số được nhận. Chẳng hạn, trong cùng một kỳ, Đạt chuyển cho Hiếu 500.000 đồng, Hiếu chuyển lại cho Đạt 200.000 đồng và B gửi thêm một lệnh 150.000 đồng sang ngân hàng C (Bảng 2.8).
 
-| Kỳ | Lệnh đã được xác nhận và chưa bù trừ | Vị thế A | Vị thế B |
-| --- | --- | ---: | ---: |
-| Kỳ thứ nhất | Hiếu chuyển cho Đạt | +200.000 | −200.000 |
-| Kỳ tiếp theo | Đạt chuyển cho Hiếu | −500.000 | +500.000 |
-| Cộng hai kỳ | Cả hai lệnh | −300.000 | +300.000 |
+*Bảng 2.8. Vị thế ròng của ba ngân hàng trong một kỳ, các số tiền tính bằng đồng*
 
-Sau hai kỳ, A vẫn trả ròng 300.000 đồng. Tuy nhiên, B phải có đủ 200.000 đồng để quyết toán kỳ thứ nhất.
-Với số dư quyết toán ban đầu 100.000 đồng như ở mục 2.3, B thiếu 100.000 đồng dù cuối cùng B là bên
-nhận ròng. Ví dụ này cho thấy chỉ nhìn vào vị thế cuối ngày sẽ bỏ sót nhu cầu vốn tại từng điểm chốt.
+| Ngân hàng | Tổng gửi đi | Tổng nhận vào | Vị thế ròng |
+| --- | ---: | ---: | ---: |
+| A | 500.000 | 200.000 | −300.000 (phải trả) |
+| B | 350.000 | 500.000 | +150.000 (được nhận) |
+| C | 0 | 150.000 | +150.000 (được nhận) |
+| Tổng | 850.000 | 850.000 | 0 |
 
-### 2.5.4. Gián đoạn khi chốt kỳ và thiếu nguồn quyết toán
+Mỗi lệnh được cộng vào tổng gửi của bên này và tổng nhận của bên kia, nên tổng vị thế của các thành viên luôn bằng 0. B vừa nhận tiền từ A vừa có nghĩa vụ với C, nhưng trên sổ quyết toán B chỉ cần một bút toán ghi có ròng.
 
-Sai sót ở bước chốt kỳ có thể ảnh hưởng đồng thời đến nhiều ngân hàng. Khi khôi phục, người vận hành cần xác định kỳ nào đã được ghi nhận và có bút toán quyết toán nào đã phát sinh trước khi yêu cầu xử lý lại.
+### 2.4.5. Các điểm cần chốt
 
-*Bảng 2.8. Cách xử lý khi chốt kỳ và quyết toán gặp sự cố*
+*Bảng 2.9. Các điểm cần chốt đối với bù trừ*
 
-| Vấn đề | Cách xử lý mong đợi | Kết quả cần kiểm tra |
-| --- | --- | --- |
-| Đến điểm chốt nhưng lệnh vẫn đang xử lý hoặc chưa rõ kết quả | Ghi nhận lệnh còn chờ, chỉ xét ở kỳ sau khi đã được chấp nhận | Không sửa kỳ cũ. Mỗi lệnh đủ điều kiện chỉ xuất hiện trong một kỳ |
-| Tiến trình dừng khi đang thu thập giao dịch | Dùng lại dữ liệu đã lưu, đối chiếu giao dịch đã thuộc kỳ trước và tiếp tục chốt | Không bỏ sót hay tính trùng giao dịch. Không lập kỳ rỗng nếu chưa có lệnh đủ điều kiện |
-| Kỳ đã được lưu nhưng người vận hành chưa nhận phản hồi | Gửi lại cùng mã yêu cầu chốt và tra cứu kỳ đã ghi nhận | Trả về đúng kỳ cũ, không tạo thêm nghĩa vụ |
-| Một ngân hàng thiếu nguồn quyết toán | Ghi nhận số tiền thiếu và lần thử, giữ nguyên toàn bộ kỳ. Bổ sung nguồn trước khi thử lại | Không ghi sổ một phần. Kỳ sau phải chờ kỳ trước hoàn tất |
-| Hai tiến trình cùng quyết toán một kỳ | Kiểm tra thứ tự và trạng thái kỳ trước khi ghi sổ. Nếu đã hoàn tất, trả lại kết quả cũ | Chỉ một bộ bút toán cho kỳ, tổng ghi nợ bằng tổng ghi có |
+| Câu hỏi | Các lựa chọn | Lựa chọn của thiết kế | Lý do |
+| --- | --- | --- | --- |
+| Quyết toán từng món hay ròng theo kỳ? | (a) Từng món theo thời gian thực; (b) Bù trừ ròng theo kỳ | (b) | Gộp các nghĩa vụ đối ứng trước khi ghi sổ, giảm số bút toán và nhu cầu nguồn |
+| Ròng song phương hay đa phương? | (a) Từng cặp ngân hàng; (b) Một vị thế cho mỗi ngân hàng | (b) | Mỗi ngân hàng chỉ có một bút toán quyết toán mỗi kỳ (Bảng 2.8) |
+| Bù trừ lấy giao dịch thế nào? | (a) Chuyển mạch đẩy sự kiện qua hệ thống hàng đợi; (b) Bù trừ kéo theo số thứ tự; (c) Đọc chung bảng | (b) | Số thứ tự liên tục cho phép phát hiện thiếu giao dịch. Không thêm hạ tầng, không đọc chéo dữ liệu dịch vụ khác |
+| Lệnh chưa rõ lúc chốt? | (a) Chờ có kết quả mới chốt; (b) Bỏ qua; (c) Không đưa vào kỳ, ghi nhận và chuyển kỳ sau | (c) | Không chặn việc chốt và không bỏ sót giao dịch |
+| Ai gán ngày làm việc và số phiên? | (a) Người vận hành nhập; (b) Hệ thống gán | (b) | Tránh nhập sai ngày hoặc trùng phiên |
+| Có tạo kỳ không có giao dịch? | (a) Có; (b) Không | (b) | Kỳ rỗng không có nghĩa vụ cần quyết toán |
 
-Áp dụng vào Bảng 2.7, B phải bổ sung 100.000 đồng để đủ trả 200.000 đồng ở kỳ thứ nhất. Sau khi quyết toán kỳ này, tài khoản quyết toán của A có 1.000.000 đồng và B còn 0 đồng. Ở kỳ tiếp theo, A trả B 500.000 đồng. Hai bên cùng còn 500.000 đồng trên sổ quyết toán. Phần tăng 100.000 đồng trong tổng số dư đến từ lần bổ sung nguồn của B. Đạt và Hiếu không phải lập lại giao dịch nào.
+### 2.4.6. Hệ quả
 
-## 2.6. Thông điệp chuyển tiền ISO 20022
+Từ lúc B ghi có cho Hiếu đến lúc kỳ được quyết toán, B phải chờ các thành viên hoàn thành nghĩa vụ. Khoảng chờ này kéo dài nếu một thành viên thiếu nguồn. Kỳ đã chốt không bị sửa, trừ trạng thái quyết toán. Vì lệnh chưa rõ chuyển sang kỳ sau, tổng lệnh ngân hàng thấy trong ngày có thể khác nghĩa vụ của một kỳ. Ngân hàng phải đối chiếu theo kỳ chứ không theo ngày. Mô hình chưa có lịch phiên cố định theo giờ, ngày nghỉ, phí hay nhiều loại tiền.
 
-Để A và trung tâm cùng hiểu lệnh của Đạt, hai bên cần thống nhất cách biểu diễn người chuyển, người nhận,
-ngân hàng phục vụ, số tiền và các mã tham chiếu. Nhóm chọn thông điệp chuyển tiền khách hàng giữa các
-định chế tài chính **pacs.008.001.08** trong danh mục ISO 20022 [3]. Việc cố định phiên bản cho phép
-các bên dùng chung một lược đồ XML để kiểm tra cấu trúc trước khi xử lý nghiệp vụ.
+## 2.5. Luồng 4 – Quyết toán
 
-*Bảng 2.9. Các lớp kiểm tra lệnh chuyển tiền trong mô hình*
+### 2.5.1. Bài toán
 
-| Lớp kiểm tra | Nội dung cần xác định | Ví dụ bị từ chối |
-| --- | --- | --- |
-| Cấu trúc XML | Đúng phiên bản, thứ tự phần tử, trường bắt buộc và kiểu dữ liệu theo lược đồ | Thiếu mã tham chiếu đầu cuối hoặc dùng sai phiên bản |
-| Quy ước của mô hình | Một giao dịch trong mỗi thông điệp, số tiền nguyên dương bằng đồng Việt Nam, có mã theo dõi giao dịch duy nhất | Khai báo hai giao dịch hoặc sử dụng ngoại tệ |
-| Quyền gửi và tính toàn vẹn | Thành viên đủ điều kiện, ngân hàng gửi khớp với lệnh, chữ ký hợp lệ với khóa hiện hành | Nội dung bị sửa sau khi ký |
-| Đối chiếu giao dịch | Mã thông điệp trong phạm vi ngân hàng gửi và mã giao dịch trên toàn hệ thống | Dùng lại mã giao dịch của lệnh khác |
+Trong thực tế, NHNN quyết toán nghĩa vụ ròng trên tài khoản thanh toán của các ngân hàng (mục 2.1.1). Mô hình thay NHNN bằng một sổ quyết toán mô phỏng. Ngân hàng phải trả ròng có thể thiếu nguồn. Các kỳ có thể tồn đọng thành hàng đợi. Nhiều người vận hành hoặc nhiều bản sao tiến trình quyết toán tự động có thể cùng thao tác trên một kỳ. Phản hồi của thao tác quyết toán cũng có thể bị mất.
 
-Mã thông điệp (MsgId) giúp A tìm lại thông điệp mình đã lập. Mã tham chiếu giao dịch duy nhất xuyên suốt
-(UETR) giúp phân biệt các giao dịch trên toàn hệ thống. Khóa chống trùng của yêu cầu lại phục vụ việc gửi lại
-một lần gọi khi mất phản hồi. Nếu A tạo khóa yêu cầu mới nhưng vẫn dùng mã giao dịch cũ, trung tâm vẫn
-phải phát hiện lệnh trùng.
+### 2.5.2. Phân công trách nhiệm
 
-Lược đồ cơ sở cho phép một thông điệp chứa nhiều giao dịch. Nhóm giới hạn mỗi thông điệp ở một giao dịch
-để một biên nhận tương ứng với một kết quả xử lý. Nhờ đó, khi mất phản hồi, A có thể đối chiếu trực tiếp
-khoản giữ với lệnh cần tra cứu. Việc kiểm tra tài khoản thụ hưởng có tồn tại hay không vẫn cần dữ liệu của B.
+Dịch vụ quyết toán ghi tài khoản quyết toán, khoản bổ sung nguồn, bút toán và lịch sử lần thử. Dịch vụ này nằm cùng dịch vụ bù trừ. Người vận hành nhập khoản bổ sung nguồn thay cho giao dịch chuyển vốn thật và ra lệnh quyết toán. Tiến trình quyết toán tự động là tùy chọn bật riêng. Ngân hàng chịu trách nhiệm bảo đảm đủ nguồn và xem trạng thái quyết toán qua báo cáo bù trừ.
 
-## 2.7. Lựa chọn mô hình bù trừ và quyết toán
+### 2.5.3. Luồng quyết toán
 
-Với hai ngân hàng, có thể tính nghĩa vụ bằng cách lấy chênh lệch giữa hai chiều chuyển tiền. Khi có thêm
-thành viên, nhóm tính một vị thế chung cho mỗi ngân hàng trong kỳ. Chẳng hạn, giữ nguyên hai giao dịch
-ở mục 2.3 và thêm một lệnh 150.000 đồng từ B sang ngân hàng C. Khi đó A phải trả 300.000 đồng,
-B được nhận 150.000 đồng và C được nhận 150.000 đồng. B vừa nhận tiền từ A vừa có nghĩa vụ với C,
-nhưng trên sổ quyết toán B chỉ cần một bút toán ghi có ròng.
+1. Người vận hành yêu cầu quyết toán một kỳ kèm khóa chống trùng. Tiến trình tự động lấy kỳ đứng đầu hàng đợi.
+2. Giao dịch ghi lấy khóa ghi chung của dịch vụ. Chốt kỳ, bổ sung nguồn và quyết toán dùng cùng khóa này.
+3. Nếu kỳ đã được quyết toán, dịch vụ trả lại kết quả cũ.
+4. Nếu kỳ không đứng đầu hàng đợi theo ngày làm việc và số phiên, yêu cầu bị từ chối và không ghi lần thử.
+5. Dịch vụ kiểm tra tổng vị thế bằng 0 và số dư cộng vị thế của mọi ngân hàng không âm.
+6. Nếu đủ điều kiện, dịch vụ cập nhật số dư, ghi bút toán, ghi lần thử thành công, chuyển kỳ sang đã quyết toán rồi xác nhận giao dịch.
+7. Nếu thiếu nguồn, dịch vụ ghi lần thử bị từ chối kèm số thiếu của từng ngân hàng, xác nhận giao dịch rồi mới trả lỗi. Số dư và sổ không đổi.
+8. Người vận hành bổ sung nguồn rồi thử lại. Chức năng đối soát tính lại bút toán mong đợi từ các kỳ và khoản bổ sung nguồn, rồi so với sổ và số dư.
 
-Nhóm chọn **bù trừ ròng đa phương theo kỳ** để tập hợp các nghĩa vụ đối ứng trước khi ghi sổ.
-Đổi lại, trong khoảng thời gian từ lúc B ghi có cho khách hàng đến lúc kỳ được quyết toán, B còn phải
-chờ các thành viên hoàn thành nghĩa vụ. Khoảng chờ này có thể kéo dài nếu một thành viên thiếu nguồn.
+Các kỳ đã chốt được quyết toán theo thứ tự ngày làm việc và số phiên trong ngày. Quy tắc vào trước, xử lý trước (FIFO) giúp người vận hành tái hiện diễn biến số dư theo thứ tự kỳ. Hệ quả là một kỳ thiếu nguồn có thể giữ lại cả những kỳ sau đã đủ nguồn.
 
-Các kỳ đã chốt được quyết toán theo thứ tự ngày làm việc và số phiên trong ngày. Hệ thống xác định ngày
-theo múi giờ Việt Nam (UTC+7). Quy tắc vào trước, xử lý trước giúp người vận hành tái hiện diễn biến số dư
-theo thứ tự kỳ. Hệ quả là một kỳ thiếu nguồn có thể giữ lại cả những kỳ sau đã đủ nguồn. Mô hình hiện
-chưa áp dụng lịch nghỉ, cơ chế cấp tín dụng hay quy tắc xử lý mất khả năng thanh toán của thành viên.
+### 2.5.4. Các điểm cần chốt
 
-Từ hai cách phân kỳ ở Bảng 2.3 và Bảng 2.7, có thể rút ra ba yêu cầu để kiểm chứng ở các chương sau.
-Mỗi lệnh phải truy vết được đến tác động trên sổ khách hàng. Mỗi giao dịch được chấp nhận phải có thể
-đối chiếu với đúng một kỳ sau khi bù trừ. Cuối cùng, mỗi kỳ phải giải thích được biến động trên sổ quyết toán
-hoặc lý do còn chờ, kể cả khi người vận hành đã thử nhiều lần.
+*Bảng 2.10. Các điểm cần chốt đối với quyết toán*
+
+| Câu hỏi | Các lựa chọn | Lựa chọn của thiết kế | Lý do |
+| --- | --- | --- | --- |
+| Thứ tự quyết toán các kỳ? | (a) Tùy ý; (b) Theo thứ tự chốt (FIFO) | (b) | Vị thế của kỳ sau được tính trên giả định kỳ trước đã hoàn tất |
+| Kỳ thiếu nguồn xử lý thế nào? | (a) Quyết toán một phần; (b) Loại thành viên thiếu nguồn và tính lại kỳ; (c) Từ chối cả kỳ, chờ bổ sung nguồn | (c) | Không ghi sổ một phần. Loại thành viên và tính lại cần quy tắc pháp lý, ngoài phạm vi |
+| Nhiều bên cùng quyết toán một kỳ? | (a) Khóa phân tán riêng; (b) Một khóa ghi trong cơ sở dữ liệu kèm trạng thái kỳ | (b) | Bên đầu ghi sổ, các bên sau thấy kỳ đã quyết toán và nhận kết quả cũ |
+| Có lưu lần thử bị từ chối? | (a) Không; (b) Có, xác nhận trước khi trả lỗi | (b) | Người vận hành biết kỳ đã thử bao nhiêu lần, thiếu bao nhiêu |
+| Có quyết toán tự động? | (a) Luôn bật; (b) Tùy chọn bật | (b) | Tiến trình tự động dừng ở kỳ thiếu nguồn và không ghi lần thử lặp khi số thiếu không đổi |
+
+### 2.5.5. Hệ quả
+
+Một kỳ thiếu nguồn chặn toàn bộ các kỳ sau. Mô hình chưa có hạn mức tín dụng nội ngày, tài sản bảo đảm hay lịch quyết toán. Khóa ghi chung tuần tự hóa mọi thao tác ghi của dịch vụ bù trừ và quyết toán. Nhóm chấp nhận điều này vì quyết toán diễn ra theo kỳ, tần suất thấp. Quyết toán trên sổ mô phỏng không có tính cuối cùng về mặt pháp lý. Mỗi kỳ vẫn giải thích được biến động trên sổ quyết toán hoặc lý do còn chờ nhờ lịch sử lần thử (YC11).
+
+## 2.6. Các kịch bản kiểm chứng đặc thù
+
+Bốn kịch bản dưới đây tạo các tình huống phân tán tiêu biểu trên môi trường thực nghiệm, đều dùng ví dụ Đạt chuyển tiền cho Hiếu. Các kịch bản không thay cho kiểm thử từng dịch vụ. Cơ chế xử lý được trình bày ở Phần 4, cách thực hiện và kết quả ở Phần 5.
+
+*Bảng 2.11. Các kịch bản kiểm chứng đặc thù*
+
+| Mã | Luồng | Tình huống, cách tạo sự cố | Kết quả mong đợi | YC kiểm chứng |
+| --- | --- | --- | --- | --- |
+| KB-01 | 1, 2 | Đạt chuyển 500.000 đồng cho Hiếu; số dư ban đầu của Đạt 1.200.000 đồng, của Hiếu 400.000 đồng | Lệnh có chữ ký được tiếp nhận và đến đúng B. A ghi nợ một lần, B ghi có một lần cùng 500.000 đồng, không còn khoản giữ | YC1, YC3, YC11 |
+| KB-02 | 2 | Ngân hàng B hết thời gian chờ: đóng phản hồi sau khi B đã ghi có, rồi khởi động lại tiến trình chuyển mạch. Phần mở rộng: B trả lời trễ trong khi Đạt dùng giao diện ngân hàng và người vận hành theo dõi trang vận hành | Trung tâm ghi nhận chưa rõ kết quả, A giữ nguyên khoản giữ. Gửi lại cùng mã lệnh, B trả kết quả cũ. Hiếu được ghi có một lần, A ghi nợ một lần | YC3, YC4, YC5 |
+| KB-03 | Hạ tầng, xuyên luồng | Tải đồng thời từ nhiều cặp ngân hàng, dừng cưỡng bức một bản sao chuyển mạch. Phần mở rộng: 500 khách hàng gửi gần như cùng lúc (S1); tắt bản chính cơ sở dữ liệu khi đang tải (S2) | Ghi nhận thông lượng, độ trễ, tỷ lệ thành công và số bản sao. Mỗi lệnh đã nhận biên nhận tồn tại đúng một lần sau sự cố; hệ thống tiếp tục phục vụ | YC5, YC9, YC10 |
+| KB-04 | 2 | Bật hạn mức mỗi lệnh và số lệnh tối đa trong cửa sổ thời gian; gửi lệnh vượt hạn mức, nhiều lệnh liên tiếp hoặc đồng thời từ một tài khoản, gửi lại lệnh đã bị chặn | Lệnh vi phạm bị từ chối trước khi gọi B, có lý do; A giải phóng khoản giữ. Lệnh đồng thời không vượt ngưỡng. Gửi lại không chiếm thêm lượt | YC12, YC3 |
+
+Các yêu cầu còn lại chưa có kịch bản riêng trong Phần 5. YC1, YC2 và YC8 cần thêm các nhánh từ chối: ký sai khóa, sửa nội dung, phát lại thông điệp và dùng sai loại thông tin xác thực (Bảng 2.3). YC6, YC7 và phần truy vết đến kỳ bù trừ, quyết toán của YC11 thuộc luồng 3 và luồng 4. Mục 5.6 ghi rõ yêu cầu nào đã đạt, đạt một phần hoặc chưa đo.
+
+## 2.7. Tóm tắt quyền sở hữu dữ liệu
+
+*Bảng 2.12. Quyền sở hữu dữ liệu của bốn luồng phân tán*
+
+| Dữ liệu | Nơi ghi chính và vai trò ghi | Bản sao, nơi đọc khác | Hướng đồng bộ | Mức nhất quán |
+| --- | --- | --- | --- | --- |
+| Hồ sơ, trạng thái thành viên, khóa công khai | Dịch vụ thành viên – quản trị viên; bằng chứng sở hữu khóa do ngân hàng ký | Danh bạ tại các ngân hàng | Thành viên → cổng vào, chuyển mạch, quyết toán (tra cứu mỗi yêu cầu); → ngân hàng (danh bạ định kỳ) | Đúng tại thời điểm tra cứu; danh bạ có thể cũ |
+| Tài khoản, khoản giữ, lệnh đi | Ngân hàng gửi – khách hàng xác nhận, hệ thống ngân hàng ghi | Trung tâm nhận lệnh đã ký | Ngân hàng gửi → cổng vào | Nhất quán mạnh trong ngân hàng |
+| Biên nhận, bằng chứng xác thực, mã chống phát lại, việc cần bàn giao | Cổng vào | Chuyển mạch đọc lệnh | Cổng vào → chuyển mạch | Nhất quán mạnh, ghi trong một giao dịch |
+| Kết quả chuyển mạch từng lệnh | Chuyển mạch, theo bằng chứng của ngân hàng nhận | Cổng vào; ngân hàng gửi tra cứu | Ngân hàng nhận → chuyển mạch → ngân hàng gửi | Nhất quán cuối cùng qua thử lại cùng mã lệnh |
+| Bút toán ghi có, bản ghi tiền đến | Ngân hàng nhận | Trung tâm giữ bằng chứng kết quả | Ngân hàng nhận → chuyển mạch | Chống trùng theo mã lệnh |
+| Bản sao giao dịch chấp nhận, kỳ, vị thế ròng | Dịch vụ bù trừ – người vận hành hoặc tiến trình chốt | Ngân hàng (chỉ phần của mình) | Chuyển mạch → bù trừ (kéo theo số thứ tự) → ngân hàng | Ảnh chụp tại điểm chốt; kỳ không đổi sau khi chốt |
+| Tài khoản quyết toán, bổ sung nguồn, bút toán, lần thử | Dịch vụ quyết toán – người vận hành hoặc tiến trình tự động, thay cho NHNN | Ngân hàng thấy trạng thái quyết toán của kỳ | Bù trừ → quyết toán | Nhất quán mạnh, ghi tuần tự |
+| Bản ghi chống trùng của yêu cầu | Dịch vụ nhận yêu cầu | Không có | Không đồng bộ | Lưu 7 ngày; lớp chống trùng nghiệp vụ không hết hạn |
+
+Với cách phân công này, mỗi ngân hàng tự chủ trên sổ của mình. Trung tâm theo dõi được từng lệnh, từng kỳ và từng lần quyết toán mà không cần giao dịch phân tán giữa các site.

@@ -1,0 +1,48 @@
+@startuml tiep-nhan-lenh-co-ky
+hide footbox
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "DejaVu Sans"
+skinparam defaultFontSize 16
+skinparam ParticipantFontStyle bold
+skinparam ParticipantBackgroundColor #FFFFFF
+skinparam DatabaseBackgroundColor #FFFFFF
+skinparam ActorBackgroundColor #FFFFFF
+skinparam NoteBackgroundColor #FFFFFF
+skinparam SequenceGroupBackgroundColor #FFFFFF
+skinparam SequenceGroupBodyBackgroundColor #FFFFFF
+skinparam SequenceDividerBackgroundColor #FFFFFF
+skinparam SequenceLifeLineBackgroundColor #FFFFFF
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 300
+autonumber
+participant "Ngân hàng A" as A
+participant "Gateway" as G
+participant "Participants" as P
+database "CSDL\ntrung tâm" as D
+
+A -> A : Giữ 500.000 đồng; lưu lệnh với\nMsgId, UETR, khóa idempotency
+A -> G : XML pacs.008 + chữ ký Ed25519
+G -> G : Kiểm tra lược đồ XML,\nthời điểm ký trong ±300 giây
+G -> P : Tra trạng thái, khóa công khai của A
+P --> G : Đang hoạt động, khóa hiện hành
+G -> G : Xác minh chữ ký, quy ước lệnh
+G -> P : Tra trạng thái ngân hàng B
+P --> G : Đang hoạt động
+break Chữ ký sai, quá hạn, thành viên không hoạt động
+  G --> A : 401 / 422 / 503, không ghi gì
+end
+G -> D : BEGIN; khóa theo thứ tự: khóa\nidempotency → nonce → MsgId → UETR
+alt Nonce đã dùng, MsgId hoặc UETR trùng
+  G -> D : ROLLBACK
+  G --> A : 409 – phát lại hoặc lệnh trùng
+else Gửi lại cùng khóa, cùng nội dung
+  G -> D : Gắn nonce mới vào biên nhận cũ; COMMIT
+  G --> A : 201 – biên nhận cũ (phát lại)
+else Lệnh mới
+  G -> D : Biên nhận, bằng chứng chữ ký, nonce,\nviệc bàn giao, kết quả idempotency; COMMIT
+  G --> A : 201 – đã tiếp nhận, chờ xử lý
+end
+A -> A : Lưu mã biên nhận; vẫn giữ tiền
+@enduml

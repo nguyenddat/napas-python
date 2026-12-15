@@ -1,0 +1,46 @@
+@startuml chuyen-mach-ban-giao
+hide footbox
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "DejaVu Sans"
+skinparam defaultFontSize 16
+skinparam ParticipantFontStyle bold
+skinparam ParticipantBackgroundColor #FFFFFF
+skinparam DatabaseBackgroundColor #FFFFFF
+skinparam ActorBackgroundColor #FFFFFF
+skinparam NoteBackgroundColor #FFFFFF
+skinparam SequenceGroupBackgroundColor #FFFFFF
+skinparam SequenceGroupBodyBackgroundColor #FFFFFF
+skinparam SequenceDividerBackgroundColor #FFFFFF
+skinparam SequenceLifeLineBackgroundColor #FFFFFF
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 210
+autonumber
+participant "Ngân hàng A" as A
+participant "Tiến trình\nbàn giao" as W
+participant "Gateway" as G
+participant "Switching" as S
+database "CSDL\ntrung tâm" as D
+participant "Ngân hàng B" as B
+
+W -> G : Nhận việc
+G -> D : Khóa dòng việc đến hạn, bỏ qua\ndòng đang bị giữ; lease 120 giây; COMMIT
+G --> W : Mã biên nhận, token lease
+W -> S : Xử lý biên nhận
+S -> G : Đọc biên nhận và bằng chứng chữ ký
+S -> S : Tra A, B tại Participants
+S -> D : Lệnh "đang xử lý"; COMMIT
+S -> B : Yêu cầu ghi có, khóa idempotency\nsuy từ mã lệnh, hạn 5 giây
+B -> B : Kiểm tra trùng,\ntài khoản Hiếu;\nghi có; COMMIT
+B --> S : Chấp nhận, mã tham chiếu
+S -> D : Lệnh "chấp nhận", gán số thứ tự feed; COMMIT
+W -> G : Báo "đã giao" kèm token lease
+G -> D : Token còn hiệu lực → ghi kết quả; COMMIT
+loop Mỗi 3 giây, khi lệnh chưa có kết quả cuối
+  A -> G : Tra trạng thái có ký
+  G -> S : Đọc kết quả theo biên nhận
+  G --> A : Chấp nhận / từ chối / chưa rõ
+end
+A -> A : Chấp nhận: ghi nợ Đạt.\nTừ chối: giải phóng\nkhoản giữ
+@enduml

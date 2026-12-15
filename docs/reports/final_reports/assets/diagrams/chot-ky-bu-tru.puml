@@ -1,0 +1,50 @@
+@startuml chot-ky-bu-tru
+hide footbox
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "DejaVu Sans"
+skinparam defaultFontSize 16
+skinparam ParticipantFontStyle bold
+skinparam ParticipantBackgroundColor #FFFFFF
+skinparam DatabaseBackgroundColor #FFFFFF
+skinparam ActorBackgroundColor #FFFFFF
+skinparam NoteBackgroundColor #FFFFFF
+skinparam SequenceGroupBackgroundColor #FFFFFF
+skinparam SequenceGroupBodyBackgroundColor #FFFFFF
+skinparam SequenceDividerBackgroundColor #FFFFFF
+skinparam SequenceLifeLineBackgroundColor #FFFFFF
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 300
+autonumber
+actor "Người vận hành /\ntiến trình chốt kỳ" as O
+participant "Settlement" as ST
+participant "Switching" as SW
+database "CSDL\ntrung tâm" as D
+participant "Gateway" as G
+participant "Ngân hàng A" as A
+
+O -> ST : Chốt kỳ; khóa idempotency\nlà mã yêu cầu
+ST -> D : Đã có kỳ mang mã yêu cầu này?
+alt Đã có
+  ST --> O : Trả kỳ cũ, không kéo feed
+end
+loop Tối đa 40 trang × 500 mục
+  ST -> SW : Lấy feed sau số thứ tự đã nhận
+  SW --> ST : Lệnh đã chấp nhận, điểm chốt
+end
+ST -> D : Lưu mục mới; mục cũ phải khớp; COMMIT
+ST -> D : BEGIN; khóa ghi; chọn ≤ 1.000 mục\nchưa vào kỳ, không vượt điểm chốt
+ST -> ST : Tính phải trả, phải nhận, ròng;\nkiểm tra tổng ròng bằng 0
+alt Không có lệnh mới hoặc bất biến sai
+  ST -> D : ROLLBACK
+  ST --> O : 409, không tạo kỳ
+else Hợp lệ
+  ST -> D : Ghi kỳ (ngày làm việc, số phiên),\nphần chuyển kỳ sau; COMMIT
+  ST --> O : Kỳ "đã bù trừ"
+end
+A -> G : Xin báo cáo bù trừ (có ký)
+G -> ST : Đọc kỳ của riêng A
+ST --> G : Nghĩa vụ của A
+G --> A : Báo cáo bù trừ của A
+@enduml

@@ -1,0 +1,42 @@
+@startuml mat-phan-hoi-khoi-phuc
+hide footbox
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "DejaVu Sans"
+skinparam defaultFontSize 16
+skinparam ParticipantFontStyle bold
+skinparam ParticipantBackgroundColor #FFFFFF
+skinparam DatabaseBackgroundColor #FFFFFF
+skinparam ActorBackgroundColor #FFFFFF
+skinparam SequenceGroupBackgroundColor #FFFFFF
+skinparam SequenceGroupBodyBackgroundColor #FFFFFF
+skinparam SequenceDividerBackgroundColor #FFFFFF
+skinparam SequenceLifeLineBackgroundColor #FFFFFF
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 300
+autonumber
+participant "Tiến trình\nbàn giao" as W
+participant "Gateway" as G
+participant "Switching" as S
+participant "Ngân hàng B" as B
+database "CSDL\nngân hàng B" as BK
+
+S -> B : Ghi có lệnh P, khóa K suy từ P
+B -> BK : Ghi có cho Hiếu;\nlưu kết quả theo K, P; COMMIT
+B -x S : Phản hồi mất (quá 5 giây)
+S -> S : Lệnh P "chưa rõ kết quả"
+W -> G : Báo "thử lại"
+G -> G : Hẹn lại sau min(2^n, 300) giây
+W -> G : Nhận lại việc (token mới)
+W -> S : Đối soát cùng lệnh P
+S -> B : Gửi lại cùng P, cùng khóa K
+B -> BK : Tìm theo K, nội dung khớp
+BK --> B : Kết quả đã lưu
+B --> S : Chấp nhận, tham chiếu cũ
+S -> S : Lệnh P "chấp nhận",\ngán số thứ tự feed
+W -> G : Báo "đã giao"
+alt Hết 8 lượt vẫn chưa rõ
+  G -> G : Việc "thất bại", giữ dữ liệu
+end
+@enduml

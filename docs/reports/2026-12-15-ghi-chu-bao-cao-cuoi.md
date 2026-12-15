@@ -4,12 +4,13 @@ Tài liệu cho người soạn báo cáo tại [final_reports](final_reports/ma
 nên **không** đưa vào báo cáo đường dẫn file, liên kết tới mã nguồn/tài liệu trong repository hay định danh code;
 các liên kết nội bộ dưới đây chỉ để người soạn tra cứu tư liệu.
 
-Đề cương hiện hành nằm trong [mục lục làm việc](final_reports/main_reports.md). Bốn kịch bản được trình bày ở Chương 5 và Chương 6.
+Đề cương hiện hành nằm trong [mục lục làm việc](final_reports/main_reports.md), theo bố cục bảy phần của báo cáo mẫu. Bốn kịch bản KB-01–KB-04 và phần mở rộng được trình bày ở Phần 5.
 Các bảng dự kiến độ dài, tư liệu theo chương và tiêu chí kiểm thử ở dưới giữ cách đánh số của đề cương 11 chương trước đó để tra cứu.
 
 ## Nguồn nội dung và xuất PDF
 
 - Soạn và sửa trực tiếp trong [contents/](final_reports/contents/). Các tệp Markdown tại đây là nguồn nội dung duy nhất của báo cáo.
+- [Trang bìa](final_reports/contents/bia.md) viết bằng HTML, được dựng riêng và chèn lên đầu PDF, không đánh số trang; mục lục vẫn là trang 1.
 - [Phần đầu](final_reports/contents/phan_dau.md) đặt trước Chương 1. Giữ thứ tự bốn tiêu đề cấp 1 và cập nhật bảng viết tắt khi có thuật ngữ mới.
   Khi xuất PDF, công cụ tạo mục lục từ tiêu đề, danh mục hình và bảng từ chú thích in nghiêng dạng `*Hình 1.1. …*`, `*Bảng 2.1. …*`.
   Số trang và liên kết được cập nhật theo bản in.
@@ -27,6 +28,13 @@ Các bảng dự kiến độ dài, tư liệu theo chương và tiêu chí ki�
   Tiêu đề, chú thích, ô bảng và danh mục tham khảo có cách căn riêng.
 - Đánh số tiêu đề theo cấp như `1.`, `2.`, `2.1.`, `2.2.`, `2.2.1.` ngay trong Markdown.
 - Đặt số trang ở góc dưới bên phải, đánh liên tục trên toàn báo cáo.
+- Chỉ dùng trắng đen cho sơ đồ, biểu tượng và bảng: chữ, nét và mũi tên màu đen trên nền trắng, không tô màu nền
+  (kể cả xanh nhạt hay xám nhạt). Phân biệt thành phần bằng nét liền/nét đứt, độ dày nét và chữ đậm.
+- Không bao giờ đưa chú thích, chú giải hay câu giải thích vào trong hình. Trên hình chỉ có nhãn thành phần ngắn và số thứ tự luồng;
+  ý nghĩa ký hiệu và các luồng đánh số được giải thích trong đoạn văn hoặc chú thích *Hình N.M.* dưới hình.
+- Ngoại lệ duy nhất có nền: lệnh/đoạn code (chủ yếu ở phần thực nghiệm) đặt trong khối ```…``` riêng, nền xám, chữ đơn cách cỡ 12 pt,
+  giãn dòng hẹp để đỡ tốn diện tích. Chỉ đưa lệnh cần để tái hiện thực nghiệm, không đưa đường dẫn mã nguồn hay bí mật.
+- Thực nghiệm kèm ảnh chụp màn hình (giao diện ngân hàng, trang vận hành, Headlamp…) làm bằng chứng.
 - Trích dẫn theo IEEE bằng [1], [2], … theo thứ tự xuất hiện lần đầu trong toàn báo cáo. Khi trích lại, giữ nguyên số của nguồn.
   Gộp các nguồn theo thứ tự số vào [Tài liệu tham khảo](final_reports/contents/tai_lieu_tham_khao.md) ở cuối báo cáo, sau các phụ lục.
 

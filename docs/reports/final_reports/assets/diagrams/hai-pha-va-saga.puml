@@ -1,0 +1,44 @@
+@startuml hai-pha-va-saga
+' Hình 3.2 — Cam kết hai pha bị chặn khi ngân hàng nhận mất kết nối, so với chuỗi giao dịch cục bộ (Saga) giữ tiền trước được chọn.
+hide footbox
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "DejaVu Sans"
+skinparam defaultFontSize 15
+skinparam ParticipantFontStyle bold
+skinparam ParticipantBackgroundColor #FFFFFF
+skinparam SequenceGroupBackgroundColor #FFFFFF
+skinparam SequenceGroupBodyBackgroundColor #FFFFFF
+skinparam SequenceLifeLineBackgroundColor #FFFFFF
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 300
+participant "Ngân hàng A\n(sổ của Đạt)" as A
+participant "Trung tâm" as T
+participant "Ngân hàng B\n(sổ của Hiếu)" as B
+
+group (a) Cam kết hai pha (không chọn)
+  T -> A : Chuẩn bị: khóa 500.000 đồng của Đạt
+  A --> T : Sẵn sàng
+  T -> B : Chuẩn bị: khóa tài khoản của Hiếu
+  B -[#000000]x T : Mất kết nối
+end
+
+group (b) Chuỗi giao dịch cục bộ, giữ tiền trước (chọn)
+  A -> A : T1: giữ 500.000 đồng, lưu lệnh
+  A -> T : Lệnh có chữ ký
+  T -> T : T2: ghi biên nhận, việc bàn giao
+  T --> A : Đã tiếp nhận, chờ xử lý
+  T -> T : T3: ghi lệnh "đang xử lý"
+  T -> B : Yêu cầu ghi có kèm mã lệnh cố định
+  B -> B : T4: ghi có cho Hiếu
+  B -[#000000]x T : Phản hồi bị mất
+  T -> T : Ghi nhận chưa rõ kết quả, hẹn thử lại
+  T -> B : Gửi lại cùng mã lệnh
+  B --> T : Kết quả đã lưu
+  T -> T : T5: ghi kết quả chấp nhận
+  A -> T : Tra cứu trạng thái (có chữ ký)
+  T --> A : Chấp nhận
+  A -> A : T6: ghi nợ, xóa khoản giữ
+end
+@enduml

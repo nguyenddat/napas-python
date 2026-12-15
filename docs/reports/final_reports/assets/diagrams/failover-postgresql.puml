@@ -1,0 +1,44 @@
+@startuml failover-postgresql
+hide footbox
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "DejaVu Sans"
+skinparam defaultFontSize 16
+skinparam ParticipantFontStyle bold
+skinparam ParticipantBackgroundColor #FFFFFF
+skinparam DatabaseBackgroundColor #FFFFFF
+skinparam ActorBackgroundColor #FFFFFF
+skinparam NoteBackgroundColor #FFFFFF
+skinparam SequenceGroupBackgroundColor #FFFFFF
+skinparam SequenceGroupBodyBackgroundColor #FFFFFF
+skinparam SequenceDividerBackgroundColor #FFFFFF
+skinparam SequenceLifeLineBackgroundColor #FFFFFF
+skinparam sequenceMessageAlign left
+skinparam maxMessageSize 300
+autonumber
+participant "Pod\nứng dụng" as A
+participant "Địa chỉ\nCSDL chính" as RW
+database "Primary\ncũ" as P
+database "Standby 1" as S1
+database "Standby 2" as S2
+participant "Operator\nCloudNativePG" as O
+
+A -> RW : Ghi biên nhận, COMMIT
+RW -> P : Chuyển tới\nprimary
+P -> S1 : WAL
+P -> S2 : WAL
+S1 --> P : Đã ghi bền
+P --> A : COMMIT xong\n(đủ 1 standby)
+== Primary gặp sự cố ==
+P -x A : Mất kết nối\n(≈ 10 giây)
+A -> A : Giao dịch lỗi,\ntrả 503
+O -> S1 : Chọn standby có\nmọi giao dịch\nđã xác nhận
+S1 -> S1 : Chờ lease cũ\nhết hạn (≤ 15 giây),\nthăng cấp
+O -> RW : Trỏ sang\nStandby 1
+S2 -> S1 : Theo primary mới
+A -> RW : Kết nối mới
+RW -> S1 : Ghi tiếp
+== Primary cũ khởi động lại ==
+P -> P : Tua lại, nhập\nlàm standby
+@enduml

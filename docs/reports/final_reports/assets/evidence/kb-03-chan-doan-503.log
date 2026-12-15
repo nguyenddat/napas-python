@@ -1,0 +1,99 @@
+# KB-03: chẩn đoán 503/504 của lần đo k3d (15/12/2026). Tái hiện trên k3s một nút (24 CPU dùng chung, máy có tải khác).
+# Lệnh tải: Job loadtest, ops/napas/loadtest.py --concurrency 96 --duration 180 --pairs 4 [--accepted-log]
+
+## Tải máy đo lúc bắt đầu (máy dùng chung với tiến trình của người dùng khác):
+load average 64-69 trên 24 CPU, CPU idle ~2%, swap 2 GiB đã dùng hết; node k3s báo 97% CPU khi NAPAS chưa có tải
+
+## R1. Tái hiện 96 yêu cầu đồng thời, cấu hình chuẩn, trước khi sửa
+Thành viên thử tải: LOAD_F3E71C_1_A -> LOAD_F3E71C_1_B
+Thành viên thử tải: LOAD_F3E71C_2_A -> LOAD_F3E71C_2_B
+Thành viên thử tải: LOAD_F3E71C_3_A -> LOAD_F3E71C_3_B
+Thành viên thử tải: LOAD_F3E71C_4_A -> LOAD_F3E71C_4_B
+Thử tiếp nhận: 4 cặp, tối đa 96 yêu cầu đồng thời, 180 giây
+t=   10s    164.6 req/s  in-flight=96  {201: 1648}
+t=   20s    153.1 req/s  in-flight=96  {201: 3179}
+t=   30s    145.5 req/s  in-flight=96  {201: 4634}
+t=   40s    121.9 req/s  in-flight=96  {201: 5853}
+t=   50s    175.0 req/s  in-flight=96  {201: 7603}
+t=   60s    159.9 req/s  in-flight=96  {201: 9202}
+t=   70s    178.6 req/s  in-flight=96  {201: 10988}
+t=   80s    139.0 req/s  in-flight=96  {201: 12379}
+t=   90s    178.7 req/s  in-flight=96  {201: 14166}
+t=  100s    191.8 req/s  in-flight=96  {201: 16084}
+t=  110s    194.1 req/s  in-flight=96  {201: 18025}
+t=  120s    142.8 req/s  in-flight=96  {201: 19453}
+t=  130s    190.6 req/s  in-flight=96  {201: 21359}
+t=  140s    193.3 req/s  in-flight=96  {201: 23292}
+t=  150s    191.5 req/s  in-flight=96  {201: 25207}
+t=  160s    198.5 req/s  in-flight=96  {201: 27192}
+t=  170s    195.7 req/s  in-flight=96  {201: 29149}
+t=  180s    199.8 req/s  in-flight=47  {201: 31147}
+t=  180s    208.2 req/s  in-flight=0  {201: 31194}
+TỔNG 31194 request/180.3s, 173.0 req/s; in-flight cao nhất 96; HTTP 201: 31194/31194 (100.00%); mã {201: 31194}; p50 511 ms, p95 913 ms, p99 1594 ms
+Đối chiếu: 31194 MsgId nhận 201 / 31194 biên nhận trong DB / 31194 MsgId khác nhau / 31194 payment / 0 MsgId thiếu
+
+## R2. 384 yêu cầu đồng thời, cấu hình chuẩn, trước khi sửa
+TỔNG 10299 request/126.0s, 81.8 req/s; in-flight cao nhất 384; HTTP 201: 10299/10299 (100.00%); p50 3395 ms, p95 13104 ms, p99 19535 ms
+participants: n=220 p50=6ms p95=220ms max=625ms qua_3s_hoac_loi=0
+switching: n=220 p50=4ms p95=10ms max=33ms qua_3s_hoac_loi=0
+settlement: n=220 p50=4ms p95=10ms max=18ms qua_3s_hoac_loi=0
+
+## R3. Giới hạn CPU participants 100m/pod (mô phỏng máy ảo thiếu CPU), 96 x 180s, TRƯỚC khi sửa /health
+TỔNG 6346 request/185.2s, 34.3 req/s; in-flight cao nhất 96; HTTP 201: 2413/6346 (38.02%); mã {201: 2413, 503: 3933}; p50 3010 ms, p95 4806 ms, p99 5799 ms
+Mã lỗi ứng dụng: {(503, 'PARTICIPANT_LOOKUP_UNAVAILABLE'): 3933}
+participants: n=102 p50=191ms p95=4040ms max=5794ms qua_3s_hoac_loi=18
+switching: n=102 p50=3ms p95=5ms max=7ms qua_3s_hoac_loi=0
+settlement: n=102 p50=3ms p95=5ms max=8ms qua_3s_hoac_loi=0
+event Killing gateway Stopping container gateway 2
+event Unhealthy gateway Readiness probe failed 3
+event Unhealthy gateway Startup probe failed 1
+event Unhealthy participants Liveness probe failed 18
+event Unhealthy participants Readiness probe failed 53
+restarts participants hien co: 0 -> 0
+participants sẵn sàng/tổng (mẫu 5s):
+      2 2/4
+     10 3/4
+     28 4/4
+
+## R4. Cùng giới hạn CPU, SAU khi sửa /health (async)
+TỔNG 8943 request/183.1s, 48.9 req/s; in-flight cao nhất 96; HTTP 201: 4915/8943 (54.96%); mã {201: 4915, 503: 4028}; p50 2762 ms, p95 3455 ms, p99 5002 ms
+Mã lỗi ứng dụng: {(503, 'PARTICIPANT_LOOKUP_UNAVAILABLE'): 4028}
+participants: n=185 p50=16ms p95=1784ms max=4067ms qua_3s_hoac_loi=2
+switching: n=185 p50=3ms p95=5ms max=7ms qua_3s_hoac_loi=0
+settlement: n=185 p50=2ms p95=4ms max=8ms qua_3s_hoac_loi=0
+event Killing switching Stopping container switching-worker 2
+event Unhealthy participants Liveness probe failed 1
+event Unhealthy participants Readiness probe failed 6
+event Unhealthy participants Startup probe failed 6
+restarts participants hien co: 0 -> 0
+participants sẵn sàng/tổng (mẫu 5s):
+     14 5/5
+      2 5/6
+     24 6/6
+
+## R5. Bỏ giới hạn CPU, 96 x 180s, SAU khi sửa
+Thử tiếp nhận: 4 cặp, tối đa 96 yêu cầu đồng thời, 180 giây
+t=   10s    167.8 req/s  in-flight=96  {201: 1682}
+t=   20s    195.6 req/s  in-flight=96  {201: 3638}
+t=   30s    180.6 req/s  in-flight=96  {201: 5444}
+t=   40s    197.6 req/s  in-flight=96  {201: 7420}
+t=   50s    134.4 req/s  in-flight=96  {201: 8764}
+t=   60s    195.1 req/s  in-flight=96  {201: 10715}
+t=   70s    171.4 req/s  in-flight=96  {201: 12429}
+t=   80s    176.5 req/s  in-flight=96  {201: 14195}
+t=   90s    186.2 req/s  in-flight=96  {201: 16057}
+t=  100s    187.8 req/s  in-flight=96  {201: 17935}
+t=  110s    118.4 req/s  in-flight=96  {201: 19121}
+t=  120s    171.1 req/s  in-flight=96  {201: 20832}
+t=  130s    194.4 req/s  in-flight=96  {201: 22776}
+t=  140s    188.1 req/s  in-flight=96  {201: 24657}
+t=  150s    190.5 req/s  in-flight=96  {201: 26562}
+t=  160s    188.0 req/s  in-flight=96  {201: 28442}
+t=  170s    193.0 req/s  in-flight=96  {201: 30372}
+t=  180s    176.2 req/s  in-flight=86  {201: 32135}
+t=  181s    141.7 req/s  in-flight=0  {201: 32221}
+TỔNG 32221 request/180.7s, 178.3 req/s; in-flight cao nhất 96; HTTP 201: 32221/32221 (100.00%); mã {201: 32221}; p50 490 ms, p95 873 ms, p99 1887 ms
+participants: n=301 p50=9ms p95=77ms max=304ms qua_3s_hoac_loi=0
+switching: n=301 p50=4ms p95=8ms max=15ms qua_3s_hoac_loi=0
+settlement: n=301 p50=5ms p95=9ms max=14ms qua_3s_hoac_loi=0
+Đối chiếu R5 sau khi tiến trình bàn giao xả hết: 32221 MsgId nhận 201 / 32221 biên nhận / 32221 MsgId khác nhau / 32221 payment / 32221 bàn giao DELIVERED / 0 MsgId thiếu

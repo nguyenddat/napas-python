@@ -1,0 +1,58 @@
+@startuml giai-phap-to-chuc
+' Hình 3.1 — Bốn giải pháp tổ chức tổng thể cho bài toán chuyển tiền liên ngân hàng (mức khái niệm).
+skinparam monochrome true
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "DejaVu Sans"
+skinparam defaultFontSize 14
+skinparam rectangleBackgroundColor #FFFFFF
+skinparam databaseBackgroundColor #FFFFFF
+skinparam packageBackgroundColor #FFFFFF
+skinparam packageFontStyle bold
+skinparam ArrowColor #000000
+top to bottom direction
+
+package "GP1. Trung tâm giữ sổ khách hàng của mọi ngân hàng" as P1 {
+  rectangle "Ứng dụng\nngân hàng A" as A1
+  rectangle "Ứng dụng\nngân hàng B" as B1
+  rectangle "Máy chủ\ntrung tâm" as T1
+  database "Sổ khách hàng\ncủa mọi ngân hàng" as D1
+  A1 --> T1 : mọi thao tác
+  B1 --> T1 : mọi thao tác
+  T1 --> D1 : một giao dịch
+}
+
+package "GP2. Quyết toán tổng từng lệnh theo thời gian thực (RTGS)" as P2 {
+  database "Sổ A" as DA2
+  rectangle "Trung tâm\nchuyển mạch" as T2
+  database "Tài khoản\nquyết toán (NHNN)" as N2
+  database "Sổ B" as DB2
+  DA2 --> T2 : lệnh
+  T2 --> N2 : quyết toán\nngay từng lệnh
+  T2 --> DB2 : ghi có sau\nkhi quyết toán
+}
+
+package "GP3. Nhân bản hai chiều giữa các sổ" as P3 {
+  database "Sổ A\n+ bản sao sổ B" as DA3
+  database "Trung tâm\n+ bản sao mọi sổ" as DT3
+  database "Sổ B\n+ bản sao sổ A" as DB3
+  DA3 <..> DT3 : nhân bản
+  DT3 <..> DB3 : nhân bản
+  DA3 <..> DB3 : nhân bản
+}
+
+package "GP4. Sổ tại ngân hàng, trung tâm chuyển mạch và bù trừ ròng theo kỳ (chọn)" as P4 {
+  database "Sổ A\n(giữ tiền, ghi nợ)" as DA4
+  rectangle "Trung tâm\n(biên nhận, kết quả,\nkỳ bù trừ)" as T4
+  database "Sổ B\n(ghi có, chống trùng)" as DB4
+  database "Sổ quyết toán\n(NHNN, mô phỏng)" as N4
+  DA4 --> T4 : lệnh có chữ ký
+  T4 --> DB4 : yêu cầu ghi có
+  DA4 <.. T4 : tra cứu kết quả
+  T4 ==> N4 : nghĩa vụ ròng cuối kỳ
+}
+
+D1 -[hidden]down-> DA3
+N2 -[hidden]down-> DA4
+DB2 -[hidden]down-> DA4
+@enduml

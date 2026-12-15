@@ -1,13 +1,26 @@
-# 7. Kết luận
+# 7. PHỤ LỤC
 
-## 7.1. Kết quả đạt được
+## 7.1. Lệnh quan sát và tạo sự cố trên cụm thực nghiệm
 
-Đề tài đã xây dựng mô hình chuyển tiền liên ngân hàng trong đó hai ngân hàng giữ sổ tài khoản riêng và trung tâm điều phối qua thông điệp có chữ ký. Mỗi trạng thái xác nhận một mốc xử lý cụ thể, từ lúc tiếp nhận đến khi lệnh được chuyển mạch, tổng hợp vào kỳ bù trừ và quyết toán. Việc lưu ý định xử lý, ghi bằng chứng tại ngân hàng nhận và đối chiếu khoản giữ tại ngân hàng gửi cho phép giải thích cách hệ thống phục hồi khi phản hồi đến muộn hoặc bị mất.
+Các lệnh dưới đây dùng trên cụm k3s của trung tâm để quan sát số bản sao và tạo sự cố trong KB-03. Tên pod lấy từ kết quả của lệnh liệt kê pod.
 
-Các kịch bản thực nghiệm đánh giá hệ thống ở hai mức. Các kiểm tra nghiệp vụ đối chiếu số dư, số bút toán và nguyên nhân từ chối. Các phép thử hạ tầng theo dõi tốc độ tiếp nhận và số bản sao nhằm xác định nơi chịu tải và khoảng gián đoạn khi thành phần gặp lỗi. Quy tắc kiểm tra số tiền và tần suất minh họa một quyết định phải được thực hiện nhất quán trước khi ghi có, dù yêu cầu được nhiều tiến trình xử lý đồng thời.
+```text
+# Quan sát tự co giãn trong khi phát tải
+kubectl -n napas get hpa -w
+kubectl -n napas get deployments,pods
 
-## 7.2. Giới hạn và hướng phát triển
+# Cưỡng bức dừng một pod API chuyển mạch khi còn tải
+kubectl -n napas delete pod <pod> --force --grace-period=0
+```
 
-Kết quả phải được đọc cùng cấu hình và phạm vi của từng phép thử. HTTP 201 đo việc tiếp nhận lệnh. Để đánh giá năng lực xử lý chuyển tiền hoàn chỉnh, cần đo đến khi hai ngân hàng đều cập nhật sổ, qua nhiều cặp ngân hàng và dưới các mức đồng thời khác nhau. Kiểm chứng chịu lỗi trên nhiều máy vật lý cần tách riêng ảnh hưởng của tiến trình chuyển mạch, cơ sở dữ liệu và đường truyền.
+<!-- KB-03/S2: bổ sung lệnh xác định pod bản chính PostgreSQL, lệnh tắt pod bản chính và lệnh xem bản nào lên làm primary đã dùng trong thực nghiệm -->
 
-Kiểm soát giao dịch bất thường trong đề tài dựa trên hai ngưỡng cấu hình. Để mở rộng thành quy trình nghiệp vụ, cần thêm quản lý phiên bản chính sách, xem xét cảnh báo và đối chiếu quyết định với dữ liệu lịch sử. Sổ quyết toán vẫn thuộc mô hình mô phỏng và dữ liệu thử nghiệm là dữ liệu giả.
+## 7.2. Phân công công việc
+
+*Bảng 7.1. Phân công công việc trong nhóm*
+
+| STT | Họ và tên | Mã sinh viên | Vai trò |
+| --- | --- | --- | --- |
+| 1 | Nguyễn Đình Đạt | B23DCCC032 | Cổng tiếp nhận (gateway): xác thực ngân hàng gửi, tiếp nhận lệnh có chữ ký, chống trùng và bàn giao; dịch vụ chuyển mạch (switching): định tuyến, gửi yêu cầu ghi có, xử lý chưa rõ kết quả và kiểm soát hạn mức, tần suất |
+| 2 | Nguyễn Minh Quang | B23DCCC140 | Thiết kế ngân hàng thành viên mô phỏng (sổ tài khoản, giữ tiền, đối soát, giao diện khách hàng) và dịch vụ quản lý thành viên (participants): đăng ký, phê duyệt, khóa công khai và trạng thái thành viên |
+| 3 | Nguyễn Chí Minh Hiếu | B23DCCC064 | Dịch vụ bù trừ và quyết toán (settlement): chốt kỳ bù trừ, tính vị thế ròng, báo cáo bù trừ và quyết toán theo thứ tự trên sổ mô phỏng NHNN |

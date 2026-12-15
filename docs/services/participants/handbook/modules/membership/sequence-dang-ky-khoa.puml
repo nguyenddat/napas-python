@@ -17,7 +17,7 @@ R -> R: Origin chính xác, không cross-site; request rỗng
 break Request không hợp lệ
   R --> C: 403 ORIGIN_REJECTED / 422 UNEXPECTED_TARGET
 end
-R -> S: request_key_challenge(token)
+R -> S: request_key_challenge(token, key)
 S -> D: BEGIN; member từ digest phiên còn hạn, chưa TERMINATED
 break Phiên không hợp lệ
   S -> D: ROLLBACK

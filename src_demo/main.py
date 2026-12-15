@@ -24,7 +24,14 @@ from switching import router as switching_router
 app = FastAPI(title="Ngân hàng demo", docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(switching_router)
 app.mount("/static", StaticFiles(directory=DIRECTORY / "web", check_dir=False), name="static")
-COOKIE = "bank_demo_session"
+
+
+def cookie_name() -> str:
+    # Trình duyệt không tách cookie theo cổng: các ngân hàng cùng chạy trên localhost phải dùng tên cookie riêng,
+    # nếu không đăng nhập ngân hàng này sẽ ghi đè phiên của ngân hàng kia.
+    return f"bank_demo_session_{get_settings().bank_code.lower()}"
+
+
 DUMMY_PASSWORD = hash_password("dummy-password-for-timing")
 type Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
@@ -75,7 +82,7 @@ async def database_failure(request: Request, error: sqlite3.Error) -> JSONRespon
 
 
 def current_user(request: Request) -> dict:
-    token = request.cookies.get(COOKIE, "")
+    token = request.cookies.get(cookie_name(), "")
     with connect() as connection:
         row = connection.execute(
             "SELECT u.id, u.username, u.name, s.csrf, CASE WHEN st.user_id IS NULL THEN 'CUSTOMER' ELSE 'OPERATOR' END AS role "
@@ -121,13 +128,13 @@ def login(data: Login, request: Request, response: Response) -> dict:
             raise HTTPException(401, "Tên đăng nhập hoặc mật khẩu không đúng.")
         # 2. Đổi phiên, lưu hash token phía server và đặt cookie HttpOnly.
         connection.execute(
-            "DELETE FROM sessions WHERE token_hash=? OR expires_at<=?", (token_hash(request.cookies.get(COOKIE, "")), int(time.time()))
+            "DELETE FROM sessions WHERE token_hash=? OR expires_at<=?", (token_hash(request.cookies.get(cookie_name(), "")), int(time.time()))
         )
         token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         connection.execute("INSERT INTO sessions VALUES (?, ?, ?, ?)", (token_hash(token), row["id"], csrf, int(time.time()) + 28800))
         staff = connection.execute("SELECT 1 FROM staff WHERE user_id=?", (row["id"],)).fetchone()
     role = "OPERATOR" if staff else "CUSTOMER"
-    response.set_cookie(COOKIE, token, httponly=True, secure=get_settings().secure_cookie, samesite="strict", max_age=28800)
+    response.set_cookie(cookie_name(), token, httponly=True, secure=get_settings().secure_cookie, samesite="strict", max_age=28800)
     return {"id": row["id"], "bank": get_settings().bank_code, "name": row["name"], "csrf": csrf, "role": role}
 
 
@@ -139,8 +146,8 @@ def session(user: User) -> dict:
 @app.post("/api/logout")
 def logout(user: User, request: Request, response: Response) -> dict:
     with connect(write=True) as connection:
-        connection.execute("DELETE FROM sessions WHERE token_hash=?", (token_hash(request.cookies.get(COOKIE, "")),))
-    response.delete_cookie(COOKIE, secure=get_settings().secure_cookie, httponly=True, samesite="strict")
+        connection.execute("DELETE FROM sessions WHERE token_hash=?", (token_hash(request.cookies.get(cookie_name(), "")),))
+    response.delete_cookie(cookie_name(), secure=get_settings().secure_cookie, httponly=True, samesite="strict")
     return {"logged_out": True}
 
 

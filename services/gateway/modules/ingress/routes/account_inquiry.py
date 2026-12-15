@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from core.settings import get_settings
+from services.gateway.common.http_client import tls_context
 from services.gateway.common.type_formatters import utc_now
 
 from ..schemas.messages import IngressHeaders
@@ -43,7 +44,7 @@ def inquire(payload: bytes, headers: IngressHeaders, received_at: datetime) -> d
 
     # 2. Switching kiểm tra tư cách hai bên và hỏi ngân hàng nhận; gateway chỉ chuyển tiếp và kiểm tra hợp đồng phản hồi.
     try:
-        with httpx.Client(timeout=5, follow_redirects=False, trust_env=False) as client:
+        with httpx.Client(verify=tls_context(), timeout=5, follow_redirects=False, trust_env=False) as client:
             response = client.post(
                 settings.switching_url.rstrip("/") + "/internal/payments/account-inquiries",
                 headers={"X-Internal-Key": settings.internal_key.get_secret_value()},

@@ -1,0 +1,49 @@
+# Tầng dữ liệu riêng, dùng chung cho mọi service: CloudNativePG quản lý 1 primary + 2 standby (streaming replication).
+# App chỉ ghi/đọc qua Service napas-db-rw (operator luôn trỏ vào primary hiện tại); xem docs/handbook/postgresql-ha.md.
+# Cần operator CloudNativePG cài trước (deploy/k8s/up.sh).
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: napas-db
+  namespace: napas
+spec:
+  instances: 3
+  imageName: ghcr.io/cloudnative-pg/postgresql:18-minimal-trixie
+  # Mỗi instance trên một node khác nhau (bắt buộc): mất một node chỉ mất tối đa một bản dữ liệu.
+  affinity:
+    enablePodAntiAffinity: true
+    podAntiAffinityType: required
+    topologyKey: kubernetes.io/hostname
+  topologySpreadConstraints:
+    - {maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {cnpg.io/cluster: napas-db}}}
+  postgresql:
+    parameters:
+      # Chỉ primary nhận kết nối app; tổng pool khi autoscale tối đa ≈ 342 (docs/handbook/kubernetes-nginx.md).
+      max_connections: "400"
+      shared_buffers: 256MB
+    # Đồng bộ quorum: commit chỉ trả về khi ít nhất 1 trong 2 standby đã ghi WAL bền vững (RPO = 0 khi mất primary).
+    # required: thiếu standby khỏe thì ghi chờ thay vì âm thầm hạ xuống bất đồng bộ.
+    # failoverQuorum: chỉ thăng cấp standby khi chắc chắn nó có mọi giao dịch đã xác nhận.
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: required
+      failoverQuorum: true
+  bootstrap:
+    initdb:
+      database: napas
+      owner: napas
+      secret: {name: napas-db-app}
+  managed:
+    roles:
+      # Vai trò chỉ đọc cho KEDA đếm backlog; quyền SELECT bảng outbox cấp sau migration (ops/napas/k8s_grants.py).
+      - name: napas_keda
+        ensure: present
+        login: true
+        connectionLimit: 10
+        passwordSecret: {name: napas-db-keda}
+  storage:
+    size: 5Gi
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 2Gi}

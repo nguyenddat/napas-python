@@ -52,8 +52,8 @@ def process(data: ProcessReceipt) -> PaymentResult:
     if rejection is None and instruction.destination_bank not in get_settings().bank_endpoints:
         rejection = "RECEIVER_NOT_CONNECTED"
 
-    # 3. Khóa ghi, chống trùng theo ngân hàng gửi/MsgId và commit ý định (hoặc từ chối cuối) trước HTTP.
-    with transaction(write=True) as session:
+    # 3. Khóa theo ngân hàng gửi/MsgId, chống trùng và commit ý định (hoặc từ chối cuối) trước HTTP.
+    with transaction(write=True, lock=f"switching:payment:{instruction.source_bank}:{instruction.message_id}") as session:
         repository = PaymentRepository(session)
         existing = repository.find(data.receipt_id, instruction.source_bank, instruction.message_id)
         if existing:
@@ -90,8 +90,8 @@ def dispatch(identifier: UUID) -> PaymentResult:
     bank_result = clients.credit_receiver(identifier, destination_bank, instruction)
 
     # 5. Lưu bằng chứng sau phản hồi; ngân hàng gửi đọc kết quả qua status ký để chốt ghi nợ hoặc giải phóng giữ chỗ.
-    # UNKNOWN không được đưa vào bù trừ hoặc tự giải phóng tiền.
-    with transaction(write=True) as session:
+    # UNKNOWN không được đưa vào bù trừ hoặc tự giải phóng tiền. Khóa theo payment: hai lượt dispatch cùng lệnh ghi tuần tự.
+    with transaction(write=True, lock=f"switching:payment-result:{identifier}") as session:
         repository = PaymentRepository(session)
         payment = repository.get(identifier)
         if payment.processing_state in {"PROCESSING", "UNKNOWN"}:

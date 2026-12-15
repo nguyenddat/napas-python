@@ -1,0 +1,6 @@
+# Áp dụng sau khi cài KEDA (CRD keda.sh); tách khỏi base để base không phụ thuộc CRD bên ngoài.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: napas
+resources:
+  - keda-worker.yaml

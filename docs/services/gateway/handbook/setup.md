@@ -93,6 +93,7 @@ Tệp được đọc bằng UTF-8; các khóa trong `.env` không thuộc `Sett
 | `NAPAS_PARTICIPANTS_URL` | Base URL nội bộ, HTTPS ngoài loopback, không userinfo/path/query/fragment | Không có |
 | `NAPAS_PARTICIPANTS_LOOKUP_KEY` | Secret riêng 32–512 ký tự, khớp `NAPAS_PARTICIPANTS_GATEWAY_LOOKUP_KEY` phía participants | Không có |
 | `NAPAS_PARTICIPANTS_TIMEOUT_SECONDS` | Deadline tổng mọi mã trong request, lớn hơn 0 và tối đa 10 giây | `3` |
+| `NAPAS_PARTICIPANTS_CONNECT_TIMEOUT_SECONDS` | Hạn kết nối mỗi lượt (tối đa 3 lượt khi chưa kết nối được, trong deadline tổng) | `0.5` |
 | `NAPAS_PARTICIPANTS_ALLOW_PRIVATE_HTTP` | Opt-in cho HTTP tới host không phải loopback, chỉ dùng trong mạng Docker dev nội bộ | `false` |
 
 Trước khi gọi ingress, chạy participants; hai ngân hàng phải nhận khóa, chứng minh sở hữu khóa và được kích hoạt ACTIVE.

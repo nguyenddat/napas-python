@@ -28,9 +28,12 @@ end
 break Chưa cấu hình URL/lookup key
   G --> B: 503 PARTICIPANT_LOOKUP_NOT_CONFIGURED
 end
-S -> P: GET {sender} + X-Gateway-Key (chỉ đọc, không phải admin key)\nkhông retry/redirect/proxy; deadline tổng; body ≤ 2048 byte
+S -> P: GET {sender} + X-Gateway-Key (chỉ đọc, không phải admin key)\nkhông redirect/proxy; deadline tổng; body ≤ 2048 byte
+alt Không kết nối được (pod/node participants chết, hạn kết nối 0,5 s)
+  S -> P: Kết nối lại qua ClusterIP (tối đa 3 lượt, trong cùng deadline)
+end
 P --> S: {status, public_key} hoặc lỗi/timeout
-break HTTP khác 200, sai hợp đồng, timeout
+break HTTP khác 200, sai hợp đồng, timeout đọc, hết deadline hoặc 3 lượt không kết nối được
   G --> B: 503 PARTICIPANT_LOOKUP_UNAVAILABLE
 end
 break Sender khác ACTIVE hoặc UNKNOWN

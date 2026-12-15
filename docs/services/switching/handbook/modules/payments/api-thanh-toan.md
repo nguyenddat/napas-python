@@ -21,7 +21,7 @@ Switching không giữ admin key participants; kiểm tra thành viên dùng loo
    nguyên VND, hai mã ngân hàng khác nhau, tên người gửi (`Dbtr/Nm`, không bắt buộc).
    1. Tra cứu `GET /internal/v1/participants/{code}` cho ngân hàng gửi rồi ngân hàng nhận.
       Một bên không `ACTIVE` hoặc ngân hàng nhận chưa có trong danh bạ kết nối là **từ chối nghiệp vụ cuối cùng**.
-3. Khóa ghi switching (advisory PostgreSQL), chống trùng `(source_bank,message_id)` với fingerprint nội dung nghiệp vụ.
+3. Khóa theo ngân hàng gửi/MsgId (`switching:payment:<sender>:<MsgId>`, advisory PostgreSQL), chống trùng `(source_bank,message_id)` với fingerprint nội dung nghiệp vụ.
    Ghi payment `REJECTED` với lý do (`SOURCE_NOT_ACTIVE`, `RECEIVER_NOT_ACTIVE`, `RECEIVER_NOT_CONNECTED`) và trả ngay,
    hoặc ghi ý định `PROCESSING`; commit trước HTTP.
 4. Gửi `POST /internal/switch/credits` cùng payment UUID tới adapter của ngân hàng nhận, khóa `X-Switch-Key` riêng của ngân hàng đó;

@@ -1,0 +1,30 @@
+# Giới hạn gián đoạn tự nguyện (drain node, nâng cấp cụm): luôn còn ít nhất một bản mỗi service đang phục vụ.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: nginx, namespace: napas}
+spec: {maxUnavailable: 1, selector: {matchLabels: {app: nginx}}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: gateway, namespace: napas}
+spec: {maxUnavailable: 1, selector: {matchLabels: {app: gateway}}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: participants, namespace: napas}
+spec: {maxUnavailable: 1, selector: {matchLabels: {app: participants}}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: switching, namespace: napas}
+spec: {maxUnavailable: 1, selector: {matchLabels: {app: switching}}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: settlement, namespace: napas}
+spec: {maxUnavailable: 1, selector: {matchLabels: {app: settlement}}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: frontend, namespace: napas}
+spec: {maxUnavailable: 1, selector: {matchLabels: {app: frontend}}}

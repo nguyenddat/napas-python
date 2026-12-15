@@ -35,15 +35,16 @@ Không trả tài khoản khách hàng hay instruction.
 
 ## Luồng xử lý
 
-1. Khi `dispatch` lưu kết quả ACCEPTED, cùng transaction giữ khóa ghi switching (`pg_advisory_xact_lock`) gán `clearing_sequence = max + 1` và `accepted_at`.
+1. Khi `dispatch` lưu kết quả ACCEPTED, cùng transaction (đã giữ khóa payment) lấy thêm khóa `switching:clearing-sequence` rồi gán `clearing_sequence = max + 1` và `accepted_at`.
 2. Feed đọc trong một transaction: watermark (giới hạn bởi `until`), số chưa có kết quả cuối, rồi các item.
 
 Biểu đồ: luồng chốt phiên ở settlement thể hiện cả lời gọi feed — [sequence chốt phiên](../../../../settlement/handbook/modules/clearing/sequence-chot-phien.puml).
 
 ## Transaction và tính nhất quán
 
-Mọi transaction ghi của switching giữ cùng khóa advisory nên chạy tuần tự: sequence được gán và commit theo đúng thứ tự,
-không có giao dịch sequence nhỏ hơn commit sau watermark; settlement dùng `after` làm con trỏ mà không bỏ sót.
+Mọi transaction gán sequence giữ khóa `switching:clearing-sequence` từ lúc đọc `MAX` tới commit nên chạy tuần tự:
+sequence được gán và commit theo đúng thứ tự, không có giao dịch sequence nhỏ hơn commit sau watermark
+(payment khác nhau vẫn xử lý song song ở các bước còn lại); settlement dùng `after` làm con trỏ mà không bỏ sót.
 Không sửa/xóa sequence; ACCEPTED là kết quả cuối.
 
 ## Các trường hợp lỗi

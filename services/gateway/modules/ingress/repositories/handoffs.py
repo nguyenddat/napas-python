@@ -11,8 +11,10 @@ class HandoffRepository:
     def __init__(self, session: Session) -> None:
         self.session = session
 
-    def get(self, receipt_id: UUID) -> ReceiptHandoff | None:
-        return self.session.scalar(select(ReceiptHandoff).where(ReceiptHandoff.receipt_id == receipt_id))
+    def get(self, receipt_id: UUID, *, lock: bool = False) -> ReceiptHandoff | None:
+        statement = select(ReceiptHandoff).where(ReceiptHandoff.receipt_id == receipt_id)
+        # Khóa dòng tới hết transaction; READ COMMITTED nên đọc được bản đã commit mới nhất sau khi chờ khóa.
+        return self.session.scalar(statement.with_for_update() if lock else statement)
 
     def available(self, now: datetime) -> ReceiptHandoff | None:
         return self.session.scalar(
@@ -25,4 +27,5 @@ class HandoffRepository:
             )
             .order_by(ReceiptHandoff.available_at, ReceiptHandoff.id)
             .limit(1)
+            .with_for_update(skip_locked=True)
         )

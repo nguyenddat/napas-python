@@ -20,7 +20,7 @@ break Chưa cấu hình
   R <-- S: OPERATOR_ACCESS_NOT_CONFIGURED
   R --> C: 503
 end
-S -> D: BEGIN; khóa ghi switching; đọc/tạo bộ đếm username cấu hình
+S -> D: BEGIN; khóa switching:operator; đọc/tạo bộ đếm username cấu hình
 S -> S: scrypt; kiểm tra username / lockout
 alt Login sai hoặc đang khóa
   S -> D: Khi chưa khóa: tăng failures; lần thứ 5 khóa 15 phút
@@ -53,7 +53,7 @@ note over C,R: Cookie member không cấp quyền operator.\nAPI nghiệp vụ c
 C -> R: POST /v1/operator/logout + Origin + cookie
 R -> R: Kiểm tra Origin
 R -> S: logout(token)
-S -> D: BEGIN; khóa ghi switching; DELETE digest; COMMIT
+S -> D: BEGIN; khóa switching:operator; DELETE digest; COMMIT
 R --> C: 200 authenticated=false; xóa cookie
 C -> R: Gửi lại token đã lưu trước logout
 R -> S: profile(token)

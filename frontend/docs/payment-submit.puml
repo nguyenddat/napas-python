@@ -25,7 +25,7 @@ break Đã có lệnh
 end
 S -> G: GET /v1/gateway/receipts/{receipt_id}\nX-Internal-Key của kết nối gateway
 G --> S: Hồ sơ, XML mã hóa Base64 và digest
-S -> S: Kiểm tra ID, digest, XML và LOCAL_ED25519_V1 nếu bắt buộc
+S -> S: Kiểm tra ID, digest, XML và proof LOCAL_ED25519 (V1/V2) nếu bắt buộc
 break Thiếu bằng chứng ký khi cấu hình yêu cầu
   S --> N: 409 INGRESS_NOT_AUTHENTICATED
   N --> B: 409, chưa tạo lệnh

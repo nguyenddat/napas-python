@@ -1,0 +1,146 @@
+# napas-bank-directory (danh bạ endpoint ngân hàng) do deploy/k8s/up.sh tạo theo IP bridge của host.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: switching-config
+  namespace: napas
+data:
+  NAPAS_SWITCHING_HOST: "0.0.0.0"
+  NAPAS_SWITCHING_PORT: "8002"
+  NAPAS_SWITCHING_LOCAL_DEMO_ENABLED: "true"
+  NAPAS_SWITCHING_REQUIRE_SIGNED_INGRESS: "true"
+  NAPAS_SWITCHING_GATEWAY_URL: "http://gateway:8000"
+  NAPAS_SWITCHING_PARTICIPANTS_URL: "http://participants:8001"
+  NAPAS_SWITCHING_OPERATOR_USERNAME: "operator"
+  NAPAS_SWITCHING_OPERATOR_ORIGIN: "http://localhost:38030"
+  NAPAS_SWITCHING_SECURE_COOKIES: "false"
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: switching
+  namespace: napas
+spec:
+  selector: {app: switching}
+  ports: [{name: http, port: 8002, targetPort: 8002}]
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: switching
+  namespace: napas
+  labels: {app: switching}
+spec:
+  # Không khai báo replicas: số bản sao do HPA/KEDA quyết định; apply manifest không ghi đè giá trị autoscale.
+  revisionHistoryLimit: 3
+  strategy:
+    # Rolling update không giảm số bản sẵn sàng: tạo bản mới trước, chỉ gỡ bản cũ khi bản mới ready.
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels: {app: switching}
+  template:
+    metadata:
+      labels: {app: switching}
+    spec:
+      terminationGracePeriodSeconds: 30
+      tolerations:
+        # Node mất liên lạc: gỡ pod sau 30 giây thay vì mặc định 300 giây để Deployment tạo bản thay thế trên node còn sống.
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+      topologySpreadConstraints:
+        # Rải bản sao qua các zone và node: mất một node/zone không làm mất toàn bộ service.
+        - {maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: switching}}}
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: switching}}}
+      containers:
+        - name: switching
+          image: napas-system:dev
+          workingDir: /app/services/switching
+          command: ["python", "main.py"]
+          ports: [{containerPort: 8002, name: http}]
+          envFrom:
+            - secretRef: {name: napas-database}
+            - configMapRef: {name: napas-database-pool}
+            - configMapRef: {name: switching-config}
+            - configMapRef: {name: napas-bank-directory}
+            - secretRef: {name: switching-secrets}
+          startupProbe:
+            # Pod mới chỉ nhận traffic khi cấu hình và database đã sẵn sàng (/ready, không gọi service phía sau).
+            httpGet: {path: /ready, port: 8002}
+            periodSeconds: 2
+            timeoutSeconds: 3
+            failureThreshold: 30
+          readinessProbe:
+            # Sau khi khởi động, readiness không xét database: DB dùng chung cho mọi pod nên lỗi DB (vd. failover)
+            # làm mọi pod cùng rời LB (nginx trả 502, hồi phục chậm thêm chu kỳ probe + DNS). Giữ pod, request lỗi DB trả 503.
+            httpGet: {path: /health, port: 8002}
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: {path: /health, port: 8002}
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          lifecycle:
+            # Chờ nginx/Endpoints gỡ pod khỏi danh sách trước khi tiến trình dừng nhận kết nối (drain an toàn).
+            preStop: {sleep: {seconds: 6}}
+          resources:
+            requests: {cpu: 150m, memory: 256Mi}
+            limits: {memory: 768Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+
+---
+# Worker bàn giao outbox: không nhận HTTP; KEDA điều chỉnh số bản theo backlog (autoscaling-keda/keda-worker.yaml).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: switching-worker
+  namespace: napas
+  labels: {app: switching-worker}
+spec:
+  # Không khai báo replicas: số bản sao do HPA/KEDA quyết định; apply manifest không ghi đè giá trị autoscale.
+  revisionHistoryLimit: 3
+  strategy:
+    # Rolling update không giảm số bản sẵn sàng: tạo bản mới trước, chỉ gỡ bản cũ khi bản mới ready.
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels: {app: switching-worker}
+  template:
+    metadata:
+      labels: {app: switching-worker}
+    spec:
+      terminationGracePeriodSeconds: 150
+      tolerations:
+        # Node mất liên lạc: gỡ pod sau 30 giây thay vì mặc định 300 giây để Deployment tạo bản thay thế trên node còn sống.
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+      topologySpreadConstraints:
+        # Rải bản sao qua các zone và node: mất một node/zone không làm mất toàn bộ service.
+        - {maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: switching-worker}}}
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: switching-worker}}}
+      containers:
+        - name: switching-worker
+          image: napas-system:dev
+          workingDir: /app/services/switching
+          command: ["python", "worker.py"]
+          envFrom:
+            - secretRef: {name: napas-database}
+            - configMapRef: {name: napas-database-pool}
+            - configMapRef: {name: switching-config}
+            - configMapRef: {name: napas-bank-directory}
+            - secretRef: {name: switching-secrets}
+          env:
+            - {name: NAPAS_SWITCHING_HANDOFF_WORKER_ENABLED, value: "true"}
+            - {name: NAPAS_SWITCHING_HANDOFF_WORKER_IDLE_SECONDS, value: "0.5"}
+            # 8 luồng/pod: mỗi luồng tối đa một kết nối DB, nằm trong pool 5 + 4 của mỗi pod.
+            - {name: NAPAS_SWITCHING_HANDOFF_WORKER_CONCURRENCY, value: "8"}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 768Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}

@@ -6,9 +6,10 @@ Baseline `a10d00000001` giữ nguyên; `.02` tạo bảng `ingress_receipts`, `.
 `.06` thêm switching/clearing/ledger local, `.07` thêm operator, `.08` thêm bằng chứng/nonce ký ingress local,
 `.09` thêm outbox receipt ký và backfill chỉ hồ sơ có authorization local;
 `.10` (participants/membership) thêm bằng chứng sở hữu khóa và challenge phiên thành viên;
-`.11` (switching/payments) thêm sequence feed bù trừ; head `.12` (settlement/clearing) chuyển kỳ/sổ sang service settlement.
+`.11` (switching/payments) thêm sequence feed bù trừ; `.12` (settlement/clearing) chuyển kỳ/sổ sang service settlement;
+head `.13` (gateway/ingress) thêm chỉ mục một phần cho outbox đến hạn.
 Giữ dữ liệu cũ, không backfill receipt thành đã xác thực. Database NAPAS chỉ chạy PostgreSQL (psycopg 3);
-`transactions.py` cung cấp khóa ghi advisory theo service, `testing.py` tạo database PostgreSQL tạm cho kiểm thử.
+`transactions.py` cung cấp khóa ghi advisory theo phạm vi do service chọn, `testing.py` tạo database PostgreSQL tạm cho kiểm thử.
 Xem [dữ liệu và migration](../docs/handbook/du-lieu-va-migration.md#transaction-và-khóa-ghi-trên-postgresql).
 Cấu hình/engine DB là package workspace `napas-database`, khai báo tại `pyproject.toml` gốc.
 Base model/audit/repository của gateway nằm tại `services/gateway/common/`.

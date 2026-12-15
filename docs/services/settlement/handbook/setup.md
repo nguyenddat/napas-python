@@ -24,10 +24,10 @@ Migration dùng chung `database/` (head `a10d00000012`); service không tự t�
 | `NAPAS_SETTLEMENT_AUTO_CUTOFF_ENABLED` | `false` | Chỉ worker đọc; bật mới chạy |
 | `NAPAS_SETTLEMENT_AUTO_CUTOFF_INTERVAL` | `300` | Giây, 30–86400; mỗi khoảng là một phiên |
 
-Các khóa phải khác nhau (validator từ chối trùng). `/health` chỉ báo tiến trình sống; `/ready` kiểm tra mọi bảng,
-feed switching và lookup participants bằng khóa riêng.
+Các khóa phải khác nhau (validator từ chối trùng). `/health` chỉ báo tiến trình sống; `/ready` chỉ kiểm tra mọi bảng
+và cấu hình của settlement (dùng cho LB/Kubernetes); `/ready/dependencies` thêm feed switching và lookup participants bằng khóa riêng.
 
-Kiểm tra:
+Kiểm tra (cần `NAPAS_TEST_DATABASE_URL` trỏ tới PostgreSQL dành riêng cho kiểm thử; test tạo database tạm):
 
 ```bash
 cd services/settlement && uv run --locked python -m unittest discover -s tests

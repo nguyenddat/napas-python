@@ -4,7 +4,7 @@
 [handoff frontend](../../../../../handbook/backend-frontend-integration.md#phiên-operator-đã-triển-khai).
 
 1. Login yêu cầu Origin chính xác và demo bật; username/hash mật khẩu lấy từ cấu hình server.
-2. Khóa ghi switching (advisory PostgreSQL), kiểm tra scrypt và bộ đếm dùng chung; sau 5 lần sai khóa 15 phút, commit lần sai trước khi trả 401.
+2. Khóa `switching:operator` (advisory PostgreSQL), kiểm tra scrypt và bộ đếm dùng chung; sau 5 lần sai khóa 15 phút, commit lần sai trước khi trả 401.
 3. Login đúng thu hồi mọi phiên cũ, lưu digest token/phiên bản credential/thời hạn một giờ rồi commit trước Set-Cookie.
 4. Me và quyền thanh toán kiểm tra token digest, expiry và fingerprint credential hiện hành.
 5. Logout yêu cầu Origin, xóa phiên cùng digest trong transaction, xóa cookie sau commit.

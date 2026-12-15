@@ -54,7 +54,7 @@ uv run --locked --directory src_demo python reconciler.py
 ```
 
 Cách dựng đầy đủ bằng Docker, NAPAS và từng ngân hàng là deployment riêng: [môi trường Docker dev](../../../handbook/docker-local.md).
-Health ở /health; readiness ở /ready kiểm tra mọi bảng switching, gateway và lookup participants qua key, không ghi tiền;
+Health ở /health; /ready chỉ kiểm tra bảng switching và quyền local (dùng cho LB), /ready/dependencies thêm gateway và lookup participants qua key, không ghi tiền;
 không phụ thuộc ngân hàng thành viên nào.
 Probe không xác nhận private key signer, mọi bảng participants, hạn mức hoặc khả năng quyết toán rail thật.
 Ngân hàng demo gửi lệnh, giữ tiền, trả receipt; operator dùng receipt để xử lý. Chốt phiên/nạp/settle thuộc [settlement](../../settlement/handbook/setup.md).
@@ -83,7 +83,7 @@ kiểm tra ngân hàng nhận ghi có đúng một lần, ngân hàng gửi (ch�
 tổng tiền hai kho bảo toàn, rollback thiếu nguồn, ledger cân bằng và operator login/logout.
 Các process/DB tạm tự dọn, không xóa volume hoặc dừng service đang dùng.
 
-`--signed` bật profile LOCAL_ED25519_V1 và secured switching; chỉ fixture này opt-in admin PEM với khóa ngẫu nhiên
+`--signed` bật profile LOCAL_ED25519 (envelope V2) và secured switching; chỉ fixture này opt-in admin PEM với khóa ngẫu nhiên
 trong ACL riêng để kiểm tra signer, không sử dụng KMS hoặc dữ liệu đang dùng.
 `--serve` giữ các process sau kiểm tra để frontend tích hợp, in đường dẫn state JSON có ACL riêng
 chứa thông tin đăng nhập thử; không in mật khẩu/khóa ra stdout. Ctrl+C dọn duy nhất fixture này.

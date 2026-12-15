@@ -1,6 +1,6 @@
 # Bàn giao receipt ký local tự động
 
-**Đã triển khai, cập nhật 14/12/2026.** Chỉ profile LOCAL_ED25519_V1, PostgreSQL local và kho tiền giả.
+**Đã triển khai, cập nhật 14/12/2026.** Chỉ profile LOCAL_ED25519 (receipt V1 hoặc V2), PostgreSQL local và kho tiền giả.
 Outbox là bảng việc cần bàn giao; worker là tiến trình riêng đọc việc và gọi nghiệp vụ payment hiện có.
 Không cần broker hoặc dependency mới. Bù trừ/nạp/quyết toán vẫn do operator thực hiện thủ công.
 
@@ -45,7 +45,7 @@ DELIVERED là đã ghi nhận kết quả xử lý payment, **không phải sett
 
 ## Lease, cạnh tranh và phục hồi
 
-1. Gateway mở transaction giữ khóa ghi gateway (advisory PostgreSQL), claim một việc PENDING đến hạn hoặc LEASED hết hạn.
+1. Gateway khóa dòng bằng `FOR UPDATE SKIP LOCKED` (dòng worker khác đang giữ bị bỏ qua, nhiều worker claim song song), claim một việc PENDING đến hạn hoặc LEASED hết hạn.
    Lease 120 giây, token mới mỗi claim, tăng attempts bền vững, commit trước response/HTTP xử lý.
 2. Switching worker đọc receipt qua HTTP/profile ký nếu payment chưa có, tạo ý định và dùng adapter hiện có.
    Nếu receipt đã có payment PROCESSING/UNKNOWN, reconcile cùng payment ID; không tạo ý định khác.

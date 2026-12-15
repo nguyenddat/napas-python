@@ -7,11 +7,15 @@ from dataclasses import dataclass
 import httpx
 
 from core.settings import get_settings
+from services.gateway.common.http_client import tls_context
 
 from ..exceptions import ParticipantLookupNotConfiguredError, ParticipantLookupUnavailableError, ParticipantUnacceptableError
 
 STATUSES = {"ACTIVE", "INACTIVE", "SUSPENDED", "TERMINATED", "UNKNOWN"}
 MAX_RESPONSE_BYTES = 2048
+# Ba lượt kết nối: mỗi lượt ClusterIP chọn lại backend ngẫu nhiên; mất 1/3 pod thì xác suất trượt cả ba ~4%.
+# 3 x hạn kết nối 0,5 giây vẫn nằm trong deadline tổng 3 giây.
+LOOKUP_CONNECT_ATTEMPTS = 3
 
 
 @dataclass(frozen=True)
@@ -26,28 +30,40 @@ def participant_lookup() -> Iterator[Callable[[str], ParticipantRecord]]:
     if settings.participants_url is None or settings.participants_lookup_key is None:
         raise ParticipantLookupNotConfiguredError
     timeout = settings.participants_timeout_seconds
+    connect_timeout = settings.participants_connect_timeout_seconds
     deadline = time.monotonic() + timeout
     base_url = str(settings.participants_url).rstrip("/")
     headers = {"X-Gateway-Key": settings.participants_lookup_key.get_secret_value()}
-    client = httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False)
+    client = httpx.Client(verify=tls_context(), timeout=timeout, follow_redirects=False, trust_env=False)
 
-    def lookup(code: str) -> ParticipantRecord:
-        # 1. Mọi lượt tra cứu dùng chung một deadline tổng; không retry, redirect hoặc proxy môi trường.
+    def fetch(code: str) -> bytes:
+        # 1.1. Mỗi lượt gửi dùng phần còn lại của deadline; kết nối có hạn riêng ngắn hơn để phát hiện pod/node chết sớm.
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise ParticipantLookupUnavailableError
-        try:
-            with client.stream("GET", f"{base_url}/internal/v1/participants/{code}", headers=headers, timeout=remaining) as response:
-                if response.status_code != 200:
+        attempt_timeout = httpx.Timeout(remaining, connect=min(connect_timeout, remaining))
+        with client.stream("GET", f"{base_url}/internal/v1/participants/{code}", headers=headers, timeout=attempt_timeout) as response:
+            if response.status_code != 200:
+                raise ParticipantLookupUnavailableError
+            body = bytearray()
+            for chunk in response.iter_bytes():
+                if len(body) + len(chunk) > MAX_RESPONSE_BYTES:
                     raise ParticipantLookupUnavailableError
-                body = bytearray()
-                for chunk in response.iter_bytes():
-                    if len(body) + len(chunk) > MAX_RESPONSE_BYTES:
-                        raise ParticipantLookupUnavailableError
-                    body.extend(chunk)
-            result = json.loads(body)
-        except (httpx.HTTPError, ValueError):
-            raise ParticipantLookupUnavailableError from None
+                body.extend(chunk)
+        return bytes(body)
+
+    def lookup(code: str) -> ParticipantRecord:
+        # 1. Mọi lượt tra cứu dùng chung một deadline tổng; không redirect hoặc proxy môi trường.
+        # Chỉ thử lại khi chưa kết nối được (request chưa tới participants, GET chỉ đọc), không thử lại khi đã có phản hồi/timeout đọc.
+        for attempt in range(LOOKUP_CONNECT_ATTEMPTS):
+            try:
+                result = json.loads(fetch(code))
+                break
+            except (httpx.ConnectError, httpx.ConnectTimeout):
+                if attempt + 1 == LOOKUP_CONNECT_ATTEMPTS:
+                    raise ParticipantLookupUnavailableError from None
+            except (httpx.HTTPError, ValueError):
+                raise ParticipantLookupUnavailableError from None
         if time.monotonic() > deadline:
             raise ParticipantLookupUnavailableError
 

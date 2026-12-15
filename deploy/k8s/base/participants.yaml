@@ -1,0 +1,87 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: participants-config
+  namespace: napas
+data:
+  NAPAS_PARTICIPANTS_HOST: "0.0.0.0"
+  NAPAS_PARTICIPANTS_PORT: "8001"
+  NAPAS_PARTICIPANTS_MEMBER_ORIGIN: "http://localhost:38030"
+  NAPAS_PARTICIPANTS_SECURE_COOKIES: "false"
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: participants
+  namespace: napas
+spec:
+  selector: {app: participants}
+  ports: [{name: http, port: 8001, targetPort: 8001}]
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: participants
+  namespace: napas
+  labels: {app: participants}
+spec:
+  # Không khai báo replicas: số bản sao do HPA/KEDA quyết định; apply manifest không ghi đè giá trị autoscale.
+  revisionHistoryLimit: 3
+  strategy:
+    # Rolling update không giảm số bản sẵn sàng: tạo bản mới trước, chỉ gỡ bản cũ khi bản mới ready.
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels: {app: participants}
+  template:
+    metadata:
+      labels: {app: participants}
+    spec:
+      terminationGracePeriodSeconds: 30
+      tolerations:
+        # Node mất liên lạc: gỡ pod sau 30 giây thay vì mặc định 300 giây để Deployment tạo bản thay thế trên node còn sống.
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+      topologySpreadConstraints:
+        # Rải bản sao qua các zone và node: mất một node/zone không làm mất toàn bộ service.
+        - {maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: participants}}}
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: participants}}}
+      containers:
+        - name: participants
+          image: napas-system:dev
+          workingDir: /app/services/participants
+          command: ["python", "main.py"]
+          ports: [{containerPort: 8001, name: http}]
+          envFrom:
+            - secretRef: {name: napas-database}
+            - configMapRef: {name: napas-database-pool}
+            - configMapRef: {name: participants-config}
+            - secretRef: {name: participants-secrets}
+          startupProbe:
+            # Pod mới chỉ nhận traffic khi cấu hình và database đã sẵn sàng (/ready, không gọi service phía sau).
+            httpGet: {path: /ready, port: 8001}
+            periodSeconds: 2
+            timeoutSeconds: 3
+            failureThreshold: 30
+          readinessProbe:
+            # Sau khi khởi động, readiness không xét database: DB dùng chung cho mọi pod nên lỗi DB (vd. failover)
+            # làm mọi pod cùng rời LB (nginx trả 502, hồi phục chậm thêm chu kỳ probe + DNS). Giữ pod, request lỗi DB trả 503.
+            httpGet: {path: /health, port: 8001}
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: {path: /health, port: 8001}
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          lifecycle:
+            # Chờ nginx/Endpoints gỡ pod khỏi danh sách trước khi tiến trình dừng nhận kết nối (drain an toàn).
+            preStop: {sleep: {seconds: 6}}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 768Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}

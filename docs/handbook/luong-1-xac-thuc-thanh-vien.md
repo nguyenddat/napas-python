@@ -45,8 +45,8 @@ và [SVG](../services/gateway/handbook/modules/ingress/sequence-ingress-local.sv
 
 ## Chính xác bytes được ký
 
-Profile **LOCAL_ED25519_V1**, không phải đặc tả NAPAS/ngân hàng được phê duyệt.
-Nội dung ASCII có bảy dòng LF, không LF cuối:
+Profile **LOCAL_ED25519** envelope V2 (từ 15/12/2026, thay V1 bảy dòng), không phải đặc tả NAPAS/ngân hàng được phê duyệt.
+Nội dung ASCII có tám dòng LF, không LF cuối:
 
 ```text
 NAPAS-LOCAL-ED25519-V1

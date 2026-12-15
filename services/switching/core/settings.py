@@ -20,6 +20,10 @@ class Settings(BaseSettings):
     local_demo_enabled: bool = False
     require_signed_ingress: bool = True
     handoff_worker_enabled: bool = False
+    # Thời gian chờ khi outbox rỗng hoặc lỗi; còn việc thì worker claim liên tục.
+    handoff_worker_idle_seconds: float = Field(default=1, gt=0, le=30)
+    # Số luồng claim song song trong một tiến trình worker; mỗi luồng giữ lease riêng, tối đa bằng pool DB mặc định.
+    handoff_worker_concurrency: int = Field(default=1, ge=1, le=16)
     admin_key: SecretStr | None = Field(default=None, min_length=32, max_length=512)
     operator_username: str | None = Field(default=None, min_length=1, max_length=64)
     operator_password_hash: SecretStr | None = None

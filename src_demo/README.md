@@ -233,6 +233,8 @@ Tiền lưu integer, không dùng float. Browser giữ mã ý định trong sess
 
 Mật khẩu lưu scrypt (salt ngẫu nhiên, N=16384, r=8, p=1). Token phiên ngẫu nhiên lưu hash SHA-256 trong DB,
 cookie HttpOnly/SameSite=Strict, hết hạn sau 8 giờ; đăng nhập thay phiên cũ và đăng xuất xóa phiên phía server.
+Tên cookie gắn mã ngân hàng (`bank_demo_session_bank_a`, `bank_demo_session_bank_b`): trình duyệt không tách cookie theo cổng,
+nên hai ngân hàng cùng chạy trên `localhost` phải dùng tên riêng để đăng nhập bên này không ghi đè phiên bên kia.
 Các thao tác sau đăng nhập cần header CSRF từ phiên; POST khác Origin bị từ chối. Không bật CORS.
 UI React hiển thị dữ liệu qua JSX (tự escape, không dùng HTML thô); CSP chỉ cho tài nguyên cùng origin.
 

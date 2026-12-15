@@ -81,7 +81,7 @@ Danh sách trả mảng, dùng `limit=1..100` (mặc định 50), `offset>=0`; k
 | Endpoint | Request / response |
 | --- | --- |
 | `GET /health` | Không auth; `{ "status":"ok", "mode":"LOCAL_DEMO" }`, chỉ liveness |
-| `GET /ready` | Không auth; kiểm tra mọi bảng switching, quyền local đã cấu hình và ba upstream qua key; lỗi 503 |
+| `GET /ready`, `GET /ready/dependencies` | Không auth; `/ready` chỉ bảng switching và quyền local (dùng cho LB); `/ready/dependencies` thêm upstream qua key; lỗi 503 |
 | `POST /v1/payments` | `{ "receipt_id":"UUID", "local_demo_authorized":true }` → Payment |
 | `GET /v1/payments?limit=50&offset=0` | `Payment[]`, mới nhất trước |
 | `GET /v1/payments/{id}` | Payment |
@@ -196,7 +196,7 @@ Readiness không xác nhận private key signer, mọi bảng participants hay k
 | Biến switching | Giá trị / mục đích |
 | --- | --- |
 | `NAPAS_SWITCHING_LOCAL_DEMO_ENABLED` | `false` mặc định, phải opt-in `true` |
-| `NAPAS_SWITCHING_REQUIRE_SIGNED_INGRESS` | `false` mặc định manual; true yêu cầu proof LOCAL_ED25519_V1 cho payment mới |
+| `NAPAS_SWITCHING_REQUIRE_SIGNED_INGRESS` | `false` mặc định manual; true yêu cầu proof LOCAL_ED25519 (V1 hoặc V2) cho payment mới |
 | `NAPAS_SWITCHING_HANDOFF_WORKER_ENABLED` | `false` mặc định; true cho phép khởi động `python worker.py` riêng khi local/signed cùng bật |
 | `NAPAS_SWITCHING_ADMIN_KEY` | Khóa quản trị switching, tối thiểu 32 ký tự |
 | `NAPAS_SWITCHING_GATEWAY_URL`, `NAPAS_SWITCHING_GATEWAY_KEY` | Base URL gateway, khóa khớp `NAPAS_INTERNAL_KEY` |
@@ -209,7 +209,7 @@ Readiness không xác nhận private key signer, mọi bảng participants hay k
 
 | `NAPAS_SWITCHING_SETTLEMENT_KEY` | Khóa riêng cho settlement kéo `GET /internal/clearing-feed` (`X-Settlement-Key`) |
 
-Biến settlement (`NAPAS_SETTLEMENT_*`: feed key, gateway key, lookup key, operator origin, auto cut-off) ở
+Biến settlement (`NAPAS_SETTLEMENT_*`: feed key, gateway key, lookup key, operator origin, auto cut-off, auto settle) ở
 [setup settlement](../services/settlement/handbook/setup.md).
 Không lấy URL upstream từ request/browser. Không ghi khóa/PEM/token vào log hoặc source.
 Xem [setup switching](../services/switching/handbook/setup.md).
@@ -222,7 +222,7 @@ Revision `.08` thêm bằng chứng/nonce ingress, [profile ký local](../servic
 `.09` thêm [outbox và worker opt-in](../services/gateway/handbook/modules/ingress/api-ban-giao-tu-dong.md), receipt/auth/nonce/handoff commit cùng nhau.
 `.11` thêm sequence feed bù trừ cho payment ACCEPTED; `.12` chuyển kỳ/sổ sang bảng `settlement_*` của service settlement.
 Manual mode vẫn có thể xử lý receipt PENDING chưa ký; secured local mode bật cả gateway ký và switching require proof.
-Switching mở mutation bằng khóa advisory PostgreSQL phạm vi `switching` (`begin_write`); transaction service sở hữu commit/rollback,
+Switching mở mutation bằng khóa advisory PostgreSQL phạm vi hẹp (`begin_write`: theo lệnh, theo payment, sequence bù trừ, operator); transaction service sở hữu commit/rollback,
 repository chỉ đọc/flush. HTTP nằm ngoài transaction trung tâm.
 Read transaction dùng REPEATABLE READ để có snapshot nhất quán. Reconciliation tái dựng entries từ fundings/kỳ đã settle,
 so vị thế kỳ với payment và so số dư tài khoản với sổ; `balanced:false` kèm issues nếu sai, không tự sửa.
@@ -232,7 +232,8 @@ Sổ local có cặp đối ứng funding `$FUNDING`; settlement entry theo vị
 
 **Chưa triển khai:** xác thực theo profile ngân hàng/NAPAS thật, real bank adapter, callback pacs.002,
 broker, lịch phiên/ngày nghỉ thực tế (chốt tự động hiện chỉ theo khoảng thời gian, opt-in), hạn mức nghĩa vụ chưa quyết toán, phí/FX,
-hoàn trả/đảo/tra soát theo rail thật, RTGS, settlement finality, IAM quản trị và chứng nhận production.
+hoàn trả/đảo/tra soát theo rail thật, RTGS, settlement finality, kết nối SBV/TTLNH, rút số dư quyết toán, unwind/loại thành viên
+mất khả năng thanh toán, tài sản đảm bảo, cửa sổ quyết toán, báo cáo camt, IAM quản trị và chứng nhận production.
 Hai ngân hàng demo có kho riêng: ngân hàng nhận ghi có trước, ngân hàng gửi trừ sổ khi đọc status ký; giữa hai bước không có transaction chung.
 Legacy unsigned không có status ký nên ngân hàng gửi giữ chỗ tới khi đối soát ngoài hệ thống.
 Tư cách thành viên được kiểm tra trước khi tạo payment mới, không có khóa nguyên tử với thay đổi trạng thái participants;

@@ -18,7 +18,7 @@ Phiên vận hành `napas_operator_session` độc lập. Gateway không dùng h
 
 Khi phê duyệt, Participants sinh cặp khóa Ed25519. Ngân hàng bảo quản khóa riêng sau khi nhận
 và tự ký yêu cầu gửi trực tiếp tới `POST /v1/gateway/message`. Frontend không ký thay ngân hàng.
-Khi bật [LOCAL_ED25519_V1](../docs/services/gateway/handbook/modules/ingress/profile-local-ed25519.md),
+Khi bật [LOCAL_ED25519, envelope V2](../docs/services/gateway/handbook/modules/ingress/profile-local-ed25519.md),
 gateway tra trạng thái và khóa công khai qua `GET /internal/v1/participants/{X-Participant-ID}` bằng lookup key chỉ đọc
 do gateway giữ, kiểm tra trạng thái `ACTIVE` và chữ ký gắn với nội dung gửi; ngân hàng nhận cũng phải `ACTIVE`.
 Nhận khóa không tự kích hoạt thành viên. Sau khi nhận, thành viên chọn tệp PEM trên thẻ **Xác minh sở hữu khóa**:

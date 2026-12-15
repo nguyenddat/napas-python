@@ -1,0 +1,69 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: frontend-config
+  namespace: napas
+data:
+  HOSTNAME: "0.0.0.0"
+  PARTICIPANTS_URL: "http://participants:8001"
+  SWITCHING_URL: "http://switching:8002"
+  SETTLEMENT_URL: "http://settlement:8003"
+  MEMBER_ORIGIN: "http://localhost:38030"
+  OPERATOR_ORIGIN: "http://localhost:38030"
+---
+# Headless: nginx cân bằng tải theo từng pod frontend.
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend-pods
+  namespace: napas
+spec:
+  clusterIP: None
+  selector: {app: frontend}
+  ports: [{name: http, port: 3000, targetPort: 3000}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+  namespace: napas
+  labels: {app: frontend}
+spec:
+  # Không khai báo replicas: số bản sao do HPA/KEDA quyết định; apply manifest không ghi đè giá trị autoscale.
+  revisionHistoryLimit: 3
+  strategy:
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels: {app: frontend}
+  template:
+    metadata:
+      labels: {app: frontend}
+    spec:
+      tolerations:
+        # Node mất liên lạc: gỡ pod sau 30 giây thay vì mặc định 300 giây để Deployment tạo bản thay thế trên node còn sống.
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+      topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: frontend}}}
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: frontend}}}
+      containers:
+        - name: frontend
+          image: napas-frontend:dev
+          ports: [{containerPort: 3000, name: http}]
+          envFrom:
+            - configMapRef: {name: frontend-config}
+          # Trang render phía server có thể gọi backend; probe TCP tránh để backend chậm kéo frontend ra khỏi LB.
+          readinessProbe:
+            tcpSocket: {port: 3000}
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: 3000}
+            periodSeconds: 10
+          lifecycle:
+            preStop: {sleep: {seconds: 6}}
+          resources:
+            requests: {cpu: 100m, memory: 192Mi}
+            limits: {memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}

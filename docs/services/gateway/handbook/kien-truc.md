@@ -37,7 +37,7 @@ Ingress đã có [route nhận và validation message](modules/ingress/api-nhan-
 Validation và transaction DB chạy trong thread pool; service sở hữu commit/rollback, repository chỉ flush.
 `services/messages.py` điều phối validation → xác thực ký local → kiểm tra thành viên → ghi receipt.
 Client HTTP đồng bộ trong `services/participants.py` (chạy trong thread pool) tra cứu trạng thái/public key trước khi mở transaction receipt;
-deadline tổng, response giới hạn và credential chỉ đọc riêng, không dùng admin key.
+deadline tổng, response giới hạn và credential chỉ đọc riêng, không dùng admin key; chỉ thử lại khi chưa kết nối được (tối đa 3 lượt trong deadline).
 `services/local_auth.py` dùng public key tra cứu được để xác thực chữ ký ngân hàng gửi; trạng thái được đánh giá tại thời điểm lookup.
 Base model/audit/repository, formatter và các nhóm app exception nằm trong `services/gateway/common/`; shared engine trong `database/` đọc cấu hình DB toàn cục.
 Model dùng đường dẫn import đầy đủ theo source workspace để metadata thống nhất giữa API và Alembic.

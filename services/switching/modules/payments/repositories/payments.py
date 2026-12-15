@@ -13,11 +13,12 @@ from ..models.payments import Payment
 
 
 @contextmanager
-def transaction(*, write: bool = False) -> Iterator[Session]:
+def transaction(*, write: bool = False, lock: str = "switching") -> Iterator[Session]:
+    # Transaction ghi khóa theo phạm vi hẹp do bên gọi chọn (một lệnh, một payment, operator); mặc định khóa toàn switching.
     with Session(get_engine(), expire_on_commit=False) as session:
         try:
             if write:
-                begin_write(session, "switching")
+                begin_write(session, lock)
             else:
                 begin_read(session)
             yield session
@@ -52,7 +53,9 @@ class PaymentRepository:
         return payment
 
     def next_clearing_sequence(self) -> int:
-        # Chỉ gọi trong transaction ghi giữ khóa switching; ghi tuần tự nên thứ tự commit trùng thứ tự sequence.
+        # Khóa riêng giữ tới commit: các transaction gán sequence chạy tuần tự nên thứ tự commit trùng thứ tự sequence,
+        # feed không thấy sequence lớn hơn trước khi sequence nhỏ hơn đã commit. READ COMMITTED: MAX đọc sau khi có khóa.
+        begin_write(self.session, "switching:clearing-sequence")
         return (self.session.scalar(select(func.max(Payment.clearing_sequence))) or 0) + 1
 
     def clearing_watermark(self) -> int:

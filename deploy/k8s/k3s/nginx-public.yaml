@@ -1,0 +1,15 @@
+# Điểm vào từ ngoài cụm trên k3s: ServiceLB (klipper-lb) mở cổng 38000 (gateway ngân hàng) và 38030 (cổng thành viên/vận hành)
+# trên mọi địa chỉ của máy, gồm IP bridge Docker mà hai ngân hàng (deployment Docker riêng) dùng để gọi NAPAS.
+apiVersion: v1
+kind: Service
+metadata:
+  name: nginx-public
+  namespace: napas
+spec:
+  type: LoadBalancer
+  # Cluster: cổng host chuyển tới bất kỳ pod nginx nào đang sẵn sàng.
+  externalTrafficPolicy: Cluster
+  selector: {app: nginx}
+  ports:
+    - {name: gateway, port: 38000, targetPort: 8080}
+    - {name: portal, port: 38030, targetPort: 8081}

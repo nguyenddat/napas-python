@@ -1,0 +1,138 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: settlement-config
+  namespace: napas
+data:
+  NAPAS_SETTLEMENT_HOST: "0.0.0.0"
+  NAPAS_SETTLEMENT_PORT: "8003"
+  NAPAS_SETTLEMENT_LOCAL_DEMO_ENABLED: "true"
+  NAPAS_SETTLEMENT_OPERATOR_ORIGIN: "http://localhost:38030"
+  NAPAS_SETTLEMENT_SWITCHING_URL: "http://switching:8002"
+  NAPAS_SETTLEMENT_PARTICIPANTS_URL: "http://participants:8001"
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: settlement
+  namespace: napas
+spec:
+  selector: {app: settlement}
+  ports: [{name: http, port: 8003, targetPort: 8003}]
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: settlement
+  namespace: napas
+  labels: {app: settlement}
+spec:
+  # Không khai báo replicas: số bản sao do HPA/KEDA quyết định; apply manifest không ghi đè giá trị autoscale.
+  revisionHistoryLimit: 3
+  strategy:
+    # Rolling update không giảm số bản sẵn sàng: tạo bản mới trước, chỉ gỡ bản cũ khi bản mới ready.
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels: {app: settlement}
+  template:
+    metadata:
+      labels: {app: settlement}
+    spec:
+      terminationGracePeriodSeconds: 30
+      tolerations:
+        # Node mất liên lạc: gỡ pod sau 30 giây thay vì mặc định 300 giây để Deployment tạo bản thay thế trên node còn sống.
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+      topologySpreadConstraints:
+        # Rải bản sao qua các zone và node: mất một node/zone không làm mất toàn bộ service.
+        - {maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: settlement}}}
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: settlement}}}
+      containers:
+        - name: settlement
+          image: napas-system:dev
+          workingDir: /app/services/settlement
+          command: ["python", "main.py"]
+          ports: [{containerPort: 8003, name: http}]
+          envFrom:
+            - secretRef: {name: napas-database}
+            - configMapRef: {name: napas-database-pool}
+            - configMapRef: {name: settlement-config}
+            - secretRef: {name: settlement-secrets}
+          startupProbe:
+            # Pod mới chỉ nhận traffic khi cấu hình và database đã sẵn sàng (/ready, không gọi service phía sau).
+            httpGet: {path: /ready, port: 8003}
+            periodSeconds: 2
+            timeoutSeconds: 3
+            failureThreshold: 30
+          readinessProbe:
+            # Sau khi khởi động, readiness không xét database: DB dùng chung cho mọi pod nên lỗi DB (vd. failover)
+            # làm mọi pod cùng rời LB (nginx trả 502, hồi phục chậm thêm chu kỳ probe + DNS). Giữ pod, request lỗi DB trả 503.
+            httpGet: {path: /health, port: 8003}
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: {path: /health, port: 8003}
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          lifecycle:
+            # Chờ nginx/Endpoints gỡ pod khỏi danh sách trước khi tiến trình dừng nhận kết nối (drain an toàn).
+            preStop: {sleep: {seconds: 6}}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 768Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+
+---
+# Chốt phiên tự động: 2 bản để chịu lỗi; mã yêu cầu xác định theo phiên nên nhiều bản chỉ tạo tối đa một kỳ mỗi phiên.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: settlement-cutoff
+  namespace: napas
+  labels: {app: settlement-cutoff}
+spec:
+  replicas: 2
+  revisionHistoryLimit: 3
+  strategy:
+    # Rolling update không giảm số bản sẵn sàng: tạo bản mới trước, chỉ gỡ bản cũ khi bản mới ready.
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels: {app: settlement-cutoff}
+  template:
+    metadata:
+      labels: {app: settlement-cutoff}
+    spec:
+      terminationGracePeriodSeconds: 30
+      tolerations:
+        # Node mất liên lạc: gỡ pod sau 30 giây thay vì mặc định 300 giây để Deployment tạo bản thay thế trên node còn sống.
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+      topologySpreadConstraints:
+        # Rải bản sao qua các zone và node: mất một node/zone không làm mất toàn bộ service.
+        - {maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: settlement-cutoff}}}
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: settlement-cutoff}}}
+      containers:
+        - name: settlement-cutoff
+          image: napas-system:dev
+          workingDir: /app/services/settlement
+          command: ["python", "cutoff_worker.py"]
+          envFrom:
+            - secretRef: {name: napas-database}
+            - configMapRef: {name: napas-database-pool}
+            - configMapRef: {name: settlement-config}
+            - secretRef: {name: settlement-secrets}
+          env:
+            - {name: NAPAS_SETTLEMENT_AUTO_CUTOFF_ENABLED, value: "true"}
+            - {name: NAPAS_SETTLEMENT_AUTO_CUTOFF_INTERVAL, value: "120"}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 384Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}

@@ -42,7 +42,7 @@ Kết quả không xác nhận khả năng tiếp nhận hoặc thực hiện m�
 
 1. Uvicorn nhận kết nối và chuyển request tới FastAPI.
 2. Router health xử lý đường dẫn, tạo timestamp UTC tại thời điểm gọi.
-3. Readiness kiểm tra DB và dependency signed profile nếu bật, rồi trả JSON; health không gọi hệ thống ngoài.
+3. `/ready` kiểm tra DB và cấu hình của gateway; `/ready/dependencies` thêm participants; health không gọi hệ thống ngoài.
 
 ## Transaction và tính nhất quán
 

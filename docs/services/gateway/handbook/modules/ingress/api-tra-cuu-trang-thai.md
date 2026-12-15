@@ -1,6 +1,6 @@
 # Tra cứu trạng thái bằng chữ ký của ngân hàng gửi
 
-**Đã triển khai, 13/12/2026.** `POST /v1/gateway/status`, bật LOCAL_ED25519_V1, body JSON
+**Đã triển khai, 13/12/2026.** `POST /v1/gateway/status`, bật profile LOCAL_ED25519 (envelope V2 từ 15/12/2026), body JSON
 đúng một receipt UUID: `{"receipt_id":"11111111-1111-4111-8111-111111111111"}`. Giới hạn raw body 4096 byte.
 Chỉ ngân hàng gửi đã xác thực ACTIVE được xem receipt ký local của mình; sai chủ sở hữu/không tồn tại trả cùng 404.
 Không nhận public key hoặc ngân hàng đích từ body, không cung cấp dữ liệu của thành viên khác.

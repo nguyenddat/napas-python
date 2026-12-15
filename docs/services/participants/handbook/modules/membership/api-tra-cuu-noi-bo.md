@@ -44,7 +44,10 @@ Lỗi có dạng `{"detail":{"code":"…","message":"…"}}`. Mọi response n�
 ## Cách gateway dùng kết quả
 
 Gateway gọi endpoint này qua [client tra cứu](../../../../../../services/gateway/modules/ingress/services/participants.py),
-không retry/redirect/proxy môi trường, deadline tổng `NAPAS_PARTICIPANTS_TIMEOUT_SECONDS` (mặc định 3 giây), body tối đa 2048 byte.
+không redirect/proxy môi trường, deadline tổng `NAPAS_PARTICIPANTS_TIMEOUT_SECONDS` (mặc định 3 giây), body tối đa 2048 byte.
+Chỉ thử lại khi **chưa kết nối được** (tối đa 3 lượt, mỗi lượt hạn kết nối `NAPAS_PARTICIPANTS_CONNECT_TIMEOUT_SECONDS`, mặc định 0,5 giây,
+vẫn trong deadline tổng): request chưa tới participants và GET chỉ đọc nên an toàn; mỗi lượt ClusterIP chọn lại pod,
+vượt được pod/node chết trước khi endpoint bị gỡ. Đã có phản hồi hoặc timeout đọc thì không thử lại.
 JSON phải có đúng hai trường `status`/`public_key`; sai hợp đồng, HTTP khác 200 hoặc timeout trả 503 `PARTICIPANT_LOOKUP_UNAVAILABLE`.
 
 - **Ngân hàng gửi (chế độ ký, mặc định):** khác `ACTIVE` hoặc `UNKNOWN` trả 401; public key thiếu/không parse được Ed25519 trả 503;

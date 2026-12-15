@@ -4,7 +4,7 @@
 
 - **Tên luồng:** tra cứu tên chủ tài khoản nhận trước khi chuyển tiền liên ngân hàng.
 - **Module sở hữu:** gateway `ingress` (cửa vào có ký), switching `payments` (định tuyến), adapter ngân hàng nhận.
-- **Trạng thái:** đã triển khai cho profile LOCAL_ED25519_V1 và ngân hàng demo; chưa phải dịch vụ tra cứu của rail thật.
+- **Trạng thái:** đã triển khai cho profile LOCAL_ED25519 (envelope V2) và ngân hàng demo; chưa phải dịch vụ tra cứu của rail thật.
 - **Ngày cập nhật:** 13/12/2026.
 - **Tác nhân và mục đích:** khách hàng ngân hàng gửi nhập số tài khoản và chọn ngân hàng nhận. Ngân hàng gửi hỏi NAPAS,
   NAPAS định tuyến tới ngân hàng nhận, ngân hàng nhận trả tên hiển thị. Khách hàng không tự gõ tên người nhận.
@@ -99,7 +99,7 @@ Giao diện tra cứu khi khách hàng ngừng gõ 600 ms hoặc khi rời ô nh
 
 ```plantuml
 @startuml
-title Tra cứu tên người nhận qua NAPAS (LOCAL_ED25519_V1, đã triển khai)
+title Tra cứu tên người nhận qua NAPAS (LOCAL_ED25519 envelope V2, đã triển khai)
 actor "Khách hàng" as C
 participant "Ngân hàng gửi\n(src_demo)" as A
 participant "Gateway\n/v1/gateway/account-inquiry" as G

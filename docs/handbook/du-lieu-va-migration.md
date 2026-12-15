@@ -13,10 +13,10 @@ Revision `a10d00000005` nối `.04`, thêm bản mã chờ giao, hash mật kh�
 revision này từng mang số `.06` trên nhánh membership và được đánh số lại khi hợp nhất để giữ một head.
 Giữ public key và dữ liệu cũ, không backfill hoặc khôi phục khóa.
 `.11` (switching/payments) thêm [sequence feed bù trừ](../services/switching/handbook/modules/payments/api-feed-bu-tru.md) cho payment ACCEPTED;
-head `.12` (settlement/clearing) tạo bảng `settlement_*`, chép kỳ/sổ cũ từ switching rồi xóa bảng cũ và `switch_payments.batch_id`;
+`.12` (settlement/clearing) tạo bảng `settlement_*`, chép kỳ/sổ cũ từ switching rồi xóa bảng cũ và `switch_payments.batch_id`;
 xem [dữ liệu clearing](../services/settlement/handbook/modules/clearing/du-lieu.md). Câu lệnh chuyển dữ liệu dùng hàm JSON của PostgreSQL.
 Xem [dữ liệu thành viên](../services/participants/handbook/modules/membership/du-lieu.md).
-**Ngày cập nhật:** 14/12/2026.
+**Ngày cập nhật:** 15/12/2026.
 
 ## Phạm vi và cấu trúc
 
@@ -164,7 +164,9 @@ migration, ảnh hưởng dữ liệu và phương án khôi phục. Cập nhậ
 - `begin_read(session)` đặt REPEATABLE READ cho transaction chỉ đọc để có ảnh chụp nhất quán.
 - Ràng buộc unique vẫn là lớp chống trùng cuối cùng; khóa không thay thế ràng buộc dữ liệu.
 
-Mô hình này phù hợp tải bài tập lớn, chưa tối ưu throughput hoặc kiểm chứng HA/replication.
+Mọi payment ACCEPTED vẫn tuần tự ở bước gán sequence (transaction ngắn);
+chưa kiểm chứng HA/replication. Revision `.13` (gateway/ingress) thêm chỉ mục một phần cho outbox đến hạn;
+xem [Kubernetes và nginx](kubernetes-nginx.md).
 
 ## Kiểm chứng
 
@@ -188,7 +190,8 @@ Bộ database có 12 kiểm thử: 9 kiểm thử migration (baseline/SQL offlin
 bảo toàn dữ liệu ingress/membership/settlement qua revision, URL thiếu/trống/khác PostgreSQL, ưu tiên môi trường so với `database/.env`)
 và 3 kiểm thử cấu hình (chuẩn hóa psycopg, từ chối sqlite/mysql, khóa ổn định). Các revision thử nghiệm chỉ tồn tại trong thư mục tạm.
 Kiểm thử service (gateway, participants, switching, settlement) và harness integration dùng database PostgreSQL tạm đã migrate head.
-Docker dev NAPAS chạy service `postgres` riêng; xem [Docker local](docker-local.md). Chưa kiểm chứng PostgreSQL production/HA.
+Docker dev NAPAS chạy service `postgres` riêng; xem [Docker local](docker-local.md). Trong Kubernetes, database do CloudNativePG quản lý
+(1 primary + 2 standby, replication đồng bộ quorum, failover tự động); xem [PostgreSQL HA](postgresql-ha.md). Chưa có backup/PITR.
 Đã bổ sung kiểm thử revision `.03` bảo toàn dữ liệu ingress khi upgrade/downgrade và đối chiếu cả hai metadata bằng `alembic check`.
 
 Tham khảo [Alembic tutorial](https://alembic.sqlalchemy.org/en/latest/tutorial.html)

@@ -126,6 +126,7 @@ note over U,B: Lỗi bất kỳ làm up.sh dừng; chạy lại tiếp tục t�
 
 Luồng thanh toán giữa các deployment: [sequence thanh toán](../services/switching/handbook/modules/payments/sequence-thanh-toan.puml);
 bù trừ: [sequence chốt phiên](../services/settlement/handbook/modules/clearing/sequence-chot-phien.puml),
+quyết toán: [sequence quyết toán](../services/settlement/handbook/modules/settlement/sequence-quyet-toan.puml),
 [báo cáo thành viên](../services/gateway/handbook/modules/ingress/sequence-bao-cao-bu-tru.puml).
 
 ## Hướng mở rộng (dự kiến, chưa triển khai)
@@ -135,8 +136,9 @@ Tách deployment là bước chuẩn bị cho bài toán scale của NAPAS: thê
 Gateway, switching, settlement và worker không giữ trạng thái trong tiến trình, worker đã có lease/fencing để chạy nhiều bản;
 settlement là service riêng nên scale/triển khai độc lập với switching. Hiện mọi service NAPAS dùng chung một image
 (`napas-system:dev`); tách image theo service là bước dự kiến tiếp theo.
-Database đã là PostgreSQL nên các service có thể chạy nhiều bản trên nhiều máy; ghi trong mỗi service được tuần tự hóa
-bằng khóa advisory theo phạm vi service, đây là điểm nghẽn throughput tiếp theo. Chưa có replication/HA hoặc pooler.
+Database đã là PostgreSQL nên các service có thể chạy nhiều bản; khóa ghi đã thu hẹp theo ngân hàng/lệnh.
+Phiên bản chạy nhiều bản thật với nginx, HPA và KEDA nằm ở [Kubernetes và nginx](kubernetes-nginx.md) (`deploy/k8s`,
+dùng chung cổng 38000/38030 nên thay thế deployment NAPAS Docker này khi chạy). Chưa có replication/HA hoặc pooler.
 
 ## Giới hạn
 

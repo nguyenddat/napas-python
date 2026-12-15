@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from core.settings import get_settings
+from services.gateway.common.http_client import tls_context
 from services.gateway.common.type_formatters import utc_now
 
 from ..schemas.messages import IngressHeaders
@@ -35,7 +36,7 @@ def lookup(payload: bytes, headers: IngressHeaders, received_at: datetime) -> di
     if settings.internal_key is None:
         raise failure(503, "STATUS_UPSTREAM_UNAVAILABLE", "Chưa cấu hình tra cứu trạng thái switching.")
     try:
-        with httpx.Client(timeout=5, follow_redirects=False, trust_env=False) as client:
+        with httpx.Client(verify=tls_context(), timeout=5, follow_redirects=False, trust_env=False) as client:
             response = client.get(
                 settings.switching_url.rstrip("/") + f"/internal/payments/receipts/{data.receipt_id}",
                 headers={"X-Internal-Key": settings.internal_key.get_secret_value()},
@@ -63,7 +64,7 @@ def settlement_state(payment_id: str) -> str:
     if settings.settlement_key is None:
         return "UNAVAILABLE"
     try:
-        with httpx.Client(timeout=5, follow_redirects=False, trust_env=False) as client:
+        with httpx.Client(verify=tls_context(), timeout=5, follow_redirects=False, trust_env=False) as client:
             response = client.get(
                 settings.settlement_url.rstrip("/") + f"/internal/payments/{UUID(payment_id)}/clearing",
                 headers={"X-Gateway-Key": settings.settlement_key.get_secret_value()},

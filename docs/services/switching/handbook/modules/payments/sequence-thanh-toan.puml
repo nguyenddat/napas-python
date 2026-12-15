@@ -33,7 +33,7 @@ else Chưa có
   break Participants lỗi / credential sai
     S --> C: 503 PARTICIPANTS_UNAVAILABLE; chưa tạo payment, worker RETRY
   end
-  S -> D: BEGIN; khóa ghi switching; kiểm tra lại receipt hoặc sender+MsgId
+  S -> D: BEGIN; khóa switching:payment:<sender>:<MsgId>; kiểm tra lại receipt hoặc sender+MsgId
   alt Đã có, fingerprint khác
     S -> D: ROLLBACK
     S --> C: 409 PAYMENT_IDEMPOTENCY_CONFLICT
@@ -63,7 +63,7 @@ else Chưa có
       R --x S: Chưa rõ ngân hàng nhận đã commit hay chưa
       S -> S: Kết quả UNKNOWN; không tự giải phóng tiền
     end
-    S -> D: BEGIN; khóa ghi switching; chỉ đổi PROCESSING/UNKNOWN;\nACCEPTED gán clearing_sequence + accepted_at; COMMIT
+    S -> D: BEGIN; khóa switching:payment-result:<id>; chỉ đổi PROCESSING/UNKNOWN;\nACCEPTED: khóa switching:clearing-sequence, gán clearing_sequence + accepted_at; COMMIT
     S --> C: Payment; ACCEPTED nhận clearing_sequence (vào feed settlement), chưa bù trừ
   end
 end

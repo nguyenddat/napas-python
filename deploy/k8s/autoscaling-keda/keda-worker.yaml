@@ -1,0 +1,38 @@
+# Worker outbox autoscale theo backlog thật (số receipt PENDING đến hạn), không theo CPU: worker chủ yếu chờ I/O.
+# Mỗi bản chạy 8 luồng claim; mục tiêu 20 việc chờ/bản. Vai trò napas_keda chỉ SELECT bảng ingress_handoffs.
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: outbox-backlog
+  namespace: napas
+spec:
+  secretTargetRef:
+    - {parameter: connection, name: napas-database, key: KEDA_CONNECTION}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: switching-worker
+  namespace: napas
+spec:
+  scaleTargetRef: {name: switching-worker}
+  # Giữ tối thiểu 1 bản: lease hết hạn/việc retry đến hạn vẫn được xử lý mà không chờ KEDA kích hoạt từ 0.
+  minReplicaCount: 1
+  maxReplicaCount: 10
+  pollingInterval: 5
+  cooldownPeriod: 120
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: 120
+          policies: [{type: Percent, value: 50, periodSeconds: 60}]
+  triggers:
+    - type: postgresql
+      authenticationRef: {name: outbox-backlog}
+      metadata:
+        targetQueryValue: "20"
+        activationTargetQueryValue: "1"
+        query: >-
+          SELECT count(*) FROM ingress_handoffs
+          WHERE (state = 'PENDING' AND available_at <= now()) OR (state = 'LEASED' AND lease_expires_at <= now())

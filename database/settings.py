@@ -1,7 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL, make_url
 
@@ -21,6 +21,11 @@ class DatabaseSettings(BaseSettings):
     database_url: SecretStr | None = None
     # PostgreSQL quản trị dùng cho kiểm thử: mỗi test tạo rồi xóa một database riêng, không đụng database đang chạy.
     test_database_url: SecretStr | None = None
+    # Pool kết nối mỗi tiến trình. Khi autoscale, tổng kết nối ≈ số pod × (pool_size + max_overflow) phải nhỏ hơn
+    # max_connections của PostgreSQL (hoặc giới hạn của pooler); xem docs/handbook/kubernetes-nginx.md.
+    database_pool_size: int = Field(default=5, ge=1, le=50)
+    database_max_overflow: int = Field(default=10, ge=0, le=100)
+    database_pool_timeout: float = Field(default=10, gt=0, le=60)
 
 
 @lru_cache(maxsize=1)

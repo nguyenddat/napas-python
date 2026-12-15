@@ -1,0 +1,24 @@
+# Job thử tải chạy trong cụm: tạo cặp thành viên thử tải riêng rồi gửi message ký qua Service nginx (đi đúng đường L7).
+# Không thuộc base; image lấy từ registry local của k3s (up.sh). Chạy thủ công: kubectl -n napas delete job loadtest --ignore-not-found && kubectl apply -f deploy/k8s/loadtest/job.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: loadtest
+  namespace: napas
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: loadtest
+          image: localhost:15000/napas-system:dev
+          imagePullPolicy: Always
+          command: ["python", "ops/napas/loadtest.py", "--concurrency", "48", "--duration", "240"]
+          env:
+            - name: NAPAS_PARTICIPANTS_ADMIN_KEY
+              valueFrom: {secretKeyRef: {name: participants-secrets, key: NAPAS_PARTICIPANTS_ADMIN_KEY}}
+          resources:
+            requests: {cpu: "1", memory: 256Mi}
+            limits: {memory: 1Gi}

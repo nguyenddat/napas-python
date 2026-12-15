@@ -2,7 +2,8 @@
 FROM python:3.12-slim-bookworm
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 WORKDIR /app
-ENV UV_COMPILE_BYTECODE=1 PYTHONUNBUFFERED=1 PYTHONIOENCODING=utf-8
+# PYTHONFAULTHANDLER: lỗi native (segfault) in stack Python ra log trước khi tiến trình chết, phục vụ điều tra sự cố.
+ENV UV_COMPILE_BYTECODE=1 PYTHONUNBUFFERED=1 PYTHONIOENCODING=utf-8 PYTHONFAULTHANDLER=1
 COPY pyproject.toml uv.lock ./
 COPY database ./database
 COPY services ./services

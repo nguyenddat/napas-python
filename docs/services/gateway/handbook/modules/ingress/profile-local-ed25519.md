@@ -1,4 +1,4 @@
-# Profile local LOCAL_ED25519_V1
+# Profile local LOCAL_ED25519 (envelope V2)
 
 **Đã triển khai, 13/12/2026.** Đây là quyết định tương tác **local của bài tập**, không phải đặc tả
 được NAPAS/ngân hàng phê duyệt. Mặc định `NAPAS_LOCAL_SIGNED_INGRESS=true`: ingress bắt buộc chữ ký,
@@ -31,7 +31,7 @@ Khóa được sinh bởi quy trình participants hiện có; không có thay đ
 Header chuỗi được trim như schema hiện có. Timestamp sau parse được biểu diễn thành số thập phân Unix milliseconds,
 không dấu cộng/zero padding trong nội dung ký. X-Signature là base64 chuẩn, đúng 64 byte signature Ed25519.
 
-Nội dung ký là ASCII gồm **bảy dòng**, nối bằng LF byte `0a`, **không newline ở cuối**:
+Nội dung ký (envelope V2) là ASCII gồm **tám dòng**, nối bằng LF byte `0a`, **không newline ở cuối**:
 
 ```text
 NAPAS-LOCAL-ED25519-V1
@@ -42,6 +42,10 @@ POST
 <nonce đã trim>
 <SHA-256 hex chữ thường của nguyên bytes HTTP XML>
 ```
+
+Cùng envelope dùng cho các API chỉ đọc có ký (`/v1/gateway/status`, `/v1/gateway/account-inquiry`,
+`/v1/gateway/clearing-report`) với path tương ứng và dòng khóa rỗng. Đổi khóa sau khi ký làm hỏng chữ ký.
+Envelope V1 (bảy dòng, không có dòng khóa) không còn được nhận.
 
 Không ký JSON envelope, không canonicalize/re-serialize XML; đổi bất kỳ byte XML đều đổi hash.
 Sign bằng Ed25519 trực tiếp trên nội dung trên, không prehash thêm. Method/path/domain được ràng buộc cố định.

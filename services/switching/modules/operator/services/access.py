@@ -36,7 +36,7 @@ def login(username: str, password: str) -> str:
     now = utc_now()
     token = None
     # 1. Khóa bộ đếm tài khoản cấu hình, kiểm tra scrypt; tên sai cũng dùng chung giới hạn đăng nhập.
-    with transaction(write=True) as session:
+    with transaction(write=True, lock="switching:operator") as session:
         repository = OperatorRepository(session)
         state = repository.login_state(configured)
         valid = secrets.compare_digest(hash_password(password, bytes.fromhex(stored.split(":")[0])), stored)
@@ -69,5 +69,5 @@ def profile(token: str) -> dict:
 
 
 def logout(token: str) -> None:
-    with transaction(write=True) as session:
+    with transaction(write=True, lock="switching:operator") as session:
         OperatorRepository(session).revoke(digest(token))

@@ -2,6 +2,7 @@ import httpx
 from pydantic import ValidationError
 
 from core.settings import get_settings
+from services.settlement.common.http_client import tls_context
 from services.settlement.common.http_errors import failure
 
 from ..schemas.clearing import FeedPage, FeedSnapshot
@@ -27,7 +28,7 @@ def pull(after: int) -> FeedSnapshot:
     if settings.switching_feed_key is None:
         raise failure(503, "CLEARING_FEED_NOT_CONFIGURED", "Chưa cấu hình feed giao dịch từ switching.")
     try:
-        with httpx.Client(timeout=settings.timeout, follow_redirects=False, trust_env=False) as client:
+        with httpx.Client(verify=tls_context(), timeout=settings.timeout, follow_redirects=False, trust_env=False) as client:
             # 1. Trang đầu cố định điểm chốt: watermark và số giao dịch chưa có kết quả cuối tại thời điểm chụp.
             first = page(client, after, None)
             if first.high_watermark < after:

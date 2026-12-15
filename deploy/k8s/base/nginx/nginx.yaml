@@ -1,0 +1,73 @@
+# Tầng nginx L7: ≥2 bản trải qua các node/zone, HPA theo CPU. Điểm vào từ ngoài cụm là Service LoadBalancer của từng môi trường
+# (k3s: ServiceLB mở cổng host 38000/38030; production: cloud LB hoặc MetalLB + BGP).
+apiVersion: v1
+kind: Service
+metadata:
+  name: nginx
+  namespace: napas
+spec:
+  # Service nội bộ (Job thử tải, kiểm tra trong cụm). Cổng ra ngoài do từng môi trường khai báo (overlay k3s: nginx-public).
+  type: ClusterIP
+  selector: {app: nginx}
+  ports:
+    - {name: gateway, port: 8080, targetPort: 8080}
+    - {name: portal, port: 8081, targetPort: 8081}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nginx
+  namespace: napas
+  labels: {app: nginx}
+spec:
+  # Không khai báo replicas: số bản sao do HPA/KEDA quyết định; apply manifest không ghi đè giá trị autoscale.
+  revisionHistoryLimit: 3
+  strategy:
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels: {app: nginx}
+  template:
+    metadata:
+      labels: {app: nginx}
+    spec:
+      terminationGracePeriodSeconds: 30
+      tolerations:
+        # Node mất liên lạc: gỡ pod sau 30 giây thay vì mặc định 300 giây để Deployment tạo bản thay thế trên node còn sống.
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+      topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: nginx}}}
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: DoNotSchedule, labelSelector: {matchLabels: {app: nginx}}}
+      containers:
+        - name: nginx
+          # Bản không chạy root của image nginx chính thức; cần >= 1.27.3 cho tham số resolve trong upstream.
+          image: nginxinc/nginx-unprivileged:1.28-alpine
+          ports:
+            - {containerPort: 8080, name: gateway}
+            - {containerPort: 8081, name: portal}
+            - {containerPort: 8082, name: status}
+          readinessProbe:
+            httpGet: {path: /healthz, port: 8082}
+            periodSeconds: 3
+          livenessProbe:
+            httpGet: {path: /healthz, port: 8082}
+            periodSeconds: 10
+          lifecycle:
+            # Gỡ khỏi Endpoints trước, rồi nginx dừng êm (SIGQUIT) để hoàn tất request đang xử lý.
+            preStop: {exec: {command: ["sh", "-c", "sleep 6 && nginx -s quit && while pgrep -x nginx >/dev/null; do sleep 1; done"]}}
+          resources:
+            requests: {cpu: 100m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: config, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: config
+          configMap: {name: nginx-config}
+        - name: tmp
+          emptyDir: {}

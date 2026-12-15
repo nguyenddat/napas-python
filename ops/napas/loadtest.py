@@ -1,0 +1,177 @@
+import argparse
+import base64
+import os
+import secrets
+import statistics
+import sys
+import threading
+import time
+from collections import Counter
+from datetime import UTC, datetime
+from hashlib import sha256
+from uuid import uuid4
+
+import httpx
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+NAMESPACE = "urn:iso:std:iso:20022:tech:xsd:pacs.008.001.08"
+
+
+def add_idempotency_key(request: httpx.Request) -> None:
+    if request.method in {"POST", "PATCH"} and "idempotency-key" not in request.headers:
+        request.headers["Idempotency-Key"] = str(uuid4())
+
+
+def admin_client(url: str) -> httpx.Client:
+    return httpx.Client(
+        base_url=url,
+        headers={"X-Admin-Key": os.environ["NAPAS_PARTICIPANTS_ADMIN_KEY"]},
+        timeout=20,
+        trust_env=False,
+        event_hooks={"request": [add_idempotency_key]},
+    )
+
+
+def provision(participants: str, origin: str, code: str) -> Ed25519PrivateKey:
+    # 1. Thành viên thử tải riêng, mã ngẫu nhiên theo lượt chạy: không đụng ngân hàng demo, khóa chỉ nằm trong bộ nhớ tiến trình.
+    password = secrets.token_urlsafe(18)
+    with admin_client(participants) as admin:
+        created = admin.post(
+            "/v1/membership-applications",
+            json={
+                "legal_name": f"Thử tải {code}",
+                "registration_number": f"LOAD-{code}",
+                "representative_name": "Thử tải",
+                "technical_contact_name": "Thử tải",
+                "technical_contact_email": f"{code.lower()}@example.test",
+                "document_refs": ["loadtest-only"],
+            },
+        )
+        created.raise_for_status()
+        admin.post(
+            f"/v1/membership-applications/{created.json()['id']}/approve", json={"participant_code": code, "reason": "Thành viên thử tải"}
+        ).raise_for_status()
+        admin.put(f"/v1/member/credentials/{code}", json={"password": password}).raise_for_status()
+        # 2. Nhận khóa và chứng minh sở hữu qua cổng thành viên như ngân hàng thật, rồi quản trị kích hoạt ACTIVE.
+        with httpx.Client(
+            base_url=participants + "/v1/member",
+            headers={"Origin": origin},
+            timeout=20,
+            trust_env=False,
+            event_hooks={"request": [add_idempotency_key]},
+        ) as member:
+            login = member.post("/login", json={"code": code, "password": password})
+            login.raise_for_status()
+            # Cookie jar của httpx không gửi lại cookie cho host một nhãn (participants); gắn phiên thủ công.
+            member.headers["Cookie"] = "napas_member_session=" + login.cookies["napas_member_session"]
+            member.cookies.clear()
+            claimed = member.post("/private-key")
+            claimed.raise_for_status()
+            key = serialization.load_pem_private_key(claimed.content, password=None)
+            challenge = member.post("/key-registration/challenge").json()["challenge"]
+            signature = base64.b64encode(key.sign(challenge.encode("ascii"))).decode()
+            member.post("/key-registration", json={"challenge": challenge, "signature": signature}).raise_for_status()
+        admin.patch(f"/v1/participants/{code}/status", json={"status": "ACTIVE", "reason": "Thành viên thử tải"}).raise_for_status()
+    return key
+
+
+def message(sender: str, receiver: str, message_id: str) -> bytes:
+    return (
+        f'<?xml version="1.0" encoding="utf-8"?><Document xmlns="{NAMESPACE}"><FIToFICstmrCdtTrf><GrpHdr><MsgId>{message_id}</MsgId>'
+        f"<CreDtTm>{datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%S')}</CreDtTm><NbOfTxs>1</NbOfTxs><SttlmInf><SttlmMtd>CLRG</SttlmMtd>"
+        "<ClrSys><Prtry>BANK_DEMO</Prtry></ClrSys></SttlmInf></GrpHdr><CdtTrfTxInf><PmtId>"
+        f'<EndToEndId>{message_id}</EndToEndId><UETR>{uuid4()}</UETR></PmtId><IntrBkSttlmAmt Ccy="VND">1000</IntrBkSttlmAmt><ChrgBr>SHAR</ChrgBr>'
+        "<Dbtr><Nm>THU TAI</Nm></Dbtr><DbtrAcct><Id><Othr><Id>900001</Id></Othr></Id></DbtrAcct>"
+        f"<DbtrAgt><FinInstnId><Othr><Id>{sender}</Id></Othr></FinInstnId></DbtrAgt>"
+        f"<CdtrAgt><FinInstnId><Othr><Id>{receiver}</Id></Othr></FinInstnId></CdtrAgt>"
+        "<Cdtr><Nm>THU TAI</Nm></Cdtr><CdtrAcct><Id><Othr><Id>900002</Id></Othr></Id></CdtrAcct>"
+        "</CdtTrfTxInf></FIToFICstmrCdtTrf></Document>"
+    ).encode()
+
+
+def signed(key: Ed25519PrivateKey, sender: str, payload: bytes) -> dict:
+    # Envelope V2: Idempotency-Key mới cho mỗi lệnh thử tải nằm trong nội dung ký.
+    headers = {"Content-Type": "application/xml", "X-Participant-ID": sender, "X-Nonce": uuid4().hex, "Idempotency-Key": str(uuid4())}
+    headers["X-Timestamp"] = str(int(datetime.now(UTC).timestamp() * 1000))
+    envelope = "\n".join(
+        [
+            "NAPAS-LOCAL-ED25519-V2",
+            "POST",
+            "/v1/gateway/message",
+            sender,
+            headers["X-Timestamp"],
+            headers["X-Nonce"],
+            headers["Idempotency-Key"],
+            sha256(payload).hexdigest(),
+        ]
+    )
+    headers["X-Signature"] = base64.b64encode(key.sign(envelope.encode("ascii"))).decode("ascii")
+    return headers
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Tạo tải ký LOCAL_ED25519_V2 vào gateway qua nginx bằng cặp thành viên thử tải riêng.")
+    parser.add_argument("--gateway", default="http://nginx:8080")
+    parser.add_argument("--participants", default="http://participants:8001")
+    parser.add_argument("--origin", default="http://localhost:38030")
+    parser.add_argument("--concurrency", type=int, default=32)
+    parser.add_argument("--duration", type=int, default=120)
+    # In MsgId của mọi lệnh nhận 201 để đối chiếu với DB sau failover (kiểm chứng không mất lệnh đã xác nhận).
+    parser.add_argument("--accepted-log", action="store_true")
+    arguments = parser.parse_args()
+    prefix = "LOAD_" + secrets.token_hex(3).upper()
+    sender, receiver = prefix + "_A", prefix + "_B"
+    key = provision(arguments.participants, arguments.origin, sender)
+    provision(arguments.participants, arguments.origin, receiver)
+    print(f"Thành viên thử tải: {sender} -> {receiver} (ngân hàng nhận không kết nối nên switching từ chối cuối, không ghi sổ ngân hàng demo)")
+
+    # 3. Gửi song song trong khoảng thời gian cố định; ghi mã trạng thái và độ trễ, báo cáo theo từng 10 giây.
+    codes: Counter = Counter()
+    latencies: list[float] = []
+    accepted: list[str] = []
+    lock = threading.Lock()
+    deadline = time.monotonic() + arguments.duration
+
+    def run() -> None:
+        with httpx.Client(base_url=arguments.gateway, timeout=15, trust_env=False) as client:
+            while time.monotonic() < deadline:
+                message_id = "LT" + uuid4().hex[:30]
+                payload = message(sender, receiver, message_id)
+                started = time.monotonic()
+                try:
+                    status = client.post("/v1/gateway/message", content=payload, headers=signed(key, sender, payload)).status_code
+                except httpx.HTTPError as error:
+                    status = type(error).__name__
+                with lock:
+                    codes[status] += 1
+                    if status == 201:
+                        accepted.append(message_id)
+                    latencies.append(time.monotonic() - started)
+
+    threads = [threading.Thread(target=run, daemon=True) for _ in range(arguments.concurrency)]
+    for thread in threads:
+        thread.start()
+    started, last = time.monotonic(), 0
+    while any(thread.is_alive() for thread in threads):
+        time.sleep(10)
+        with lock:
+            total = sum(codes.values())
+            print(f"t={time.monotonic() - started:5.0f}s  {(total - last) / 10:7.1f} req/s  {dict(codes)}", flush=True)
+            last = total
+    ordered = sorted(latencies)
+    print(
+        f"TỔNG {sum(codes.values())} request, {sum(codes.values()) / arguments.duration:.1f} req/s; mã {dict(codes)}; "
+        f"p50 {statistics.median(ordered) * 1000:.0f} ms, p95 {ordered[int(len(ordered) * 0.95)] * 1000:.0f} ms, "
+        f"p99 {ordered[int(len(ordered) * 0.99)] * 1000:.0f} ms",
+        flush=True,
+    )
+    if arguments.accepted_log:
+        for message_id in accepted:
+            print("ACCEPTED", message_id)
+        print(f"ACCEPTED_TOTAL {len(accepted)} sender {sender}", flush=True)
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    main()

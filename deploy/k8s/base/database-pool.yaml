@@ -1,0 +1,11 @@
+# Pool mỗi pod: 5 + 4 overflow. Tổng maxReplicas các service dùng DB là 38 (40 khi bật settlement-autosettle 2 bản)
+# → tối đa ~342 (~360) kết nối < max_connections 400.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: napas-database-pool
+  namespace: napas
+data:
+  NAPAS_DATABASE_POOL_SIZE: "5"
+  NAPAS_DATABASE_MAX_OVERFLOW: "4"
+  NAPAS_DATABASE_POOL_TIMEOUT: "5"

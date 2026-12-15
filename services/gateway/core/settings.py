@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     participants_url: AnyHttpUrl | None = None
     participants_lookup_key: SecretStr | None = Field(default=None, min_length=32, max_length=512)
     participants_timeout_seconds: float = Field(default=3, gt=0, le=10)
+    # Hạn kết nối mỗi lượt, nằm trong deadline tổng; ngắn để chuyển sang backend khác khi pod/node không phản hồi SYN.
+    participants_connect_timeout_seconds: float = Field(default=0.5, gt=0, le=10)
     participants_allow_private_http: bool = False
     switching_url: str = "http://127.0.0.1:8002"
     # Service settlement trả trạng thái bù trừ và báo cáo bù trừ thành viên; khóa khớp NAPAS_SETTLEMENT_GATEWAY_KEY.

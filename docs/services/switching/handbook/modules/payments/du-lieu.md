@@ -13,7 +13,7 @@ Các bảng `switch_clearing_batches`, `switch_settlement_accounts`, `switch_fun
 UUID và audit timestamp UTC/actor theo base service; instruction chứa tài khoản khách hàng,
 không trả ra PaymentResult. Bảo vệ DB và API nội bộ như dữ liệu nhạy cảm.
 Repository chỉ đọc/flush; context transaction được service dùng để commit/rollback.
-Mutation giữ khóa advisory PostgreSQL phạm vi `switching` (READ COMMITTED), đọc dùng REPEATABLE READ; chưa khẳng định concurrency production.
+Mutation giữ khóa advisory PostgreSQL phạm vi hẹp (theo sender+MsgId, theo payment, khóa riêng cho sequence bù trừ; READ COMMITTED), đọc dùng REPEATABLE READ; chưa khẳng định concurrency production.
 Không transaction nguyên tử qua HTTP. Payment intent commit trước ngân hàng, bằng chứng commit sau HTTP;
 reconcile cùng ID khi crash. Không có API sửa/xóa payment.
 

@@ -1,0 +1,20 @@
+# Migration chạy một lần trước khi rollout (up.sh chờ Job hoàn tất); service không tự tạo bảng khi khởi động.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate
+  namespace: napas
+spec:
+  backoffLimit: 6
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: migrate
+          image: napas-system:dev
+          command: ["sh", "-c", "alembic -c database/alembic.ini upgrade head && python ops/napas/k8s_grants.py"]
+          envFrom:
+            - secretRef: {name: napas-database}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 512Mi}

@@ -67,7 +67,7 @@ Frontend giữ `request_id` trên biểu mẫu để thử lại khi mất phả
 ## Transaction và tính nhất quán
 
 Không có transaction chung với switching: feed là đọc HTTP; tính đầy đủ dựa trên con trỏ `clearing_sequence` mà switching gán trong
-cùng commit chuyển ACCEPTED (ghi switching tuần tự nhờ khóa advisory PostgreSQL phạm vi `switching` nên thứ tự commit trùng thứ tự sequence).
+cùng commit chuyển ACCEPTED (switching gán sequence dưới khóa riêng `switching:clearing-sequence` giữ tới commit nên thứ tự commit trùng thứ tự sequence).
 Hai transaction ghi ở settlement giữ khóa advisory phạm vi `settlement`; `request_id` unique và `(business_date, cycle_number)` unique chống trùng.
 Chốt song song cùng `request_id` trả một kỳ; khác `request_id` thì phiên sau chỉ nhận phần còn lại hoặc 409 không có lệnh.
 Item chỉ thuộc một kỳ; kỳ không bị sửa sau khi chốt (trừ trạng thái quyết toán ở luồng 4).

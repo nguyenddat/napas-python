@@ -1,0 +1,24 @@
+# Overlay k3s một node trên máy dev (deploy/k8s/up.sh): base giữ cấu hình nhiều node gần production,
+# overlay chỉ đổi phần phụ thuộc môi trường: nguồn image, cổng ra ngoài và ràng buộc "bắt buộc khác node".
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../base
+  - nginx-public.yaml
+images:
+  # up.sh build bằng Docker rồi đẩy vào registry local 127.0.0.1:15000; k3s (containerd riêng) kéo qua mirror registries.yaml.
+  - {name: napas-system, newName: localhost:15000/napas-system, newTag: dev}
+  - {name: napas-frontend, newName: localhost:15000/napas-frontend, newTag: dev}
+patches:
+  # Tag dev được đẩy đè mỗi lần build: luôn kéo lại khi tạo pod để rollout dùng đúng image mới.
+  - target: {kind: Deployment}
+    patch: |-
+      - {op: add, path: /spec/template/spec/containers/0/imagePullPolicy, value: Always}
+  - target: {kind: Job}
+    patch: |-
+      - {op: add, path: /spec/template/spec/containers/0/imagePullPolicy, value: Always}
+  # Một node: 3 instance PostgreSQL không thể nằm trên 3 node khác nhau. Chuyển anti-affinity sang "ưu tiên";
+  # failover vẫn bảo vệ khi pod/tiến trình primary chết, nhưng không bảo vệ khi cả máy chết.
+  - target: {kind: Cluster, name: napas-db}
+    patch: |-
+      - {op: replace, path: /spec/affinity/podAntiAffinityType, value: preferred}

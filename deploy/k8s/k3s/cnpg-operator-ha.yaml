@@ -1,0 +1,21 @@
+# Patch cho Deployment operator CloudNativePG (up.sh áp dụng sau khi cài operator).
+# Operator là bên quyết định failover. Khi thử trên cụm kind 4 node: 1 bản operator nằm chung node với primary,
+# dừng node đó thì không còn ai thăng cấp standby (cụm giữ primary chết hơn 2 phút). Vì vậy chạy 2 bản có leader election
+# (--leader-elect sẵn trong manifest); bản dự phòng nhận quyền sau khi lease leader hết hạn (~15 giây).
+# k3s một node: anti-affinity "ưu tiên" để 2 bản vẫn chạy được (chỉ bảo vệ khi pod operator chết);
+# cụm nhiều node nên đổi thành requiredDuringSchedulingIgnoredDuringExecution như đã kiểm chứng trên kind.
+spec:
+  replicas: 2
+  template:
+    spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector: {matchLabels: {app.kubernetes.io/name: cloudnative-pg}}
+                topologyKey: kubernetes.io/hostname
+      tolerations:
+        # Node mất liên lạc: gỡ pod sau 30 giây (mặc định 300) để bản thay thế chạy trên node còn sống.
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30}

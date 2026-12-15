@@ -1,0 +1,21 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: napas
+resources:
+  - namespace.yaml
+  - secrets.dev.yaml
+  - database-pool.yaml
+  - postgres.yaml
+  - migrate-job.yaml
+  - participants.yaml
+  - gateway.yaml
+  - switching.yaml
+  - settlement.yaml
+  - frontend.yaml
+  - nginx/nginx.yaml
+  - autoscaling.yaml
+  - disruption.yaml
+configMapGenerator:
+  # Đổi nginx.conf tạo ConfigMap tên mới (hash) nên Deployment nginx rollout lại có kiểm soát.
+  - name: nginx-config
+    files: [nginx/nginx.conf]

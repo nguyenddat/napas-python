@@ -15,7 +15,7 @@ R -> R: Origin chính xác, không cross-site; kiểm tra request rỗng
 break Request không hợp lệ
   R --> C: 403 Origin / 422 UNEXPECTED_TARGET
 end
-R -> S: claim_key(token)
+R -> S: claim_key(token, key)
 S -> D: BEGIN; tìm member từ digest phiên\nexpiry còn hiệu lực, chưa TERMINATED
 break Không có phiên hoặc envelope
   S -> D: ROLLBACK

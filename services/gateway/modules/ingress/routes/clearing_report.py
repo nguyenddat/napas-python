@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from core.settings import get_settings
+from services.gateway.common.http_client import tls_context
 from services.gateway.common.type_formatters import utc_now
 
 from ..schemas.messages import IngressHeaders
@@ -39,7 +40,7 @@ def report(payload: bytes, headers: IngressHeaders, received_at: datetime) -> di
     # 2. Settlement chỉ trả nghĩa vụ và giao dịch của chính ngân hàng đã ký; kỳ không liên quan trả 404.
     path = f"/internal/members/{bank}/clearing-batches" + (f"/{data.batch_id}" if data.batch_id else "")
     try:
-        with httpx.Client(timeout=5, follow_redirects=False, trust_env=False) as client:
+        with httpx.Client(verify=tls_context(), timeout=5, follow_redirects=False, trust_env=False) as client:
             response = client.get(settings.settlement_url.rstrip("/") + path, headers={"X-Gateway-Key": settings.settlement_key.get_secret_value()})
         if response.status_code == 404 and data.batch_id:
             raise failure(404, "CLEARING_BATCH_NOT_FOUND", "Không tìm thấy kỳ bù trừ của thành viên.")

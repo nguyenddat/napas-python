@@ -1,0 +1,6 @@
+# Add-on tùy chọn: Headlamp (giao diện web Kubernetes của Kubernetes SIGs) để quan sát cụm dev, quyền chỉ đọc.
+# Không nằm trong deploy/k8s/up.sh; cài/gỡ thủ công theo docs/handbook/kubernetes-nginx.md.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - headlamp.yaml

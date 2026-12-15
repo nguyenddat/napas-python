@@ -1,0 +1,126 @@
+# Headlamp chạy trong namespace riêng, chỉ mở ClusterIP; truy cập bằng kubectl port-forward, không NodePort/Ingress.
+# ServiceAccount của pod Headlamp không được gắn quyền nào; người xem đăng nhập bằng token tạm
+# của ServiceAccount headlamp-viewer (kubectl create token), quyền chỉ đọc.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: headlamp
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: headlamp
+  namespace: headlamp
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: headlamp-viewer
+  namespace: headlamp
+automountServiceAccountToken: false
+---
+# ClusterRole view có sẵn chỉ gồm tài nguyên trong namespace (pod, deployment, HPA...).
+# Bổ sung quyền đọc tài nguyên cấp cụm và CRD cần để xem node, metrics, KEDA, CloudNativePG; không có quyền ghi hay đọc Secret.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: headlamp-viewer-extra
+rules:
+  - apiGroups: [""]
+    resources: [nodes, namespaces, persistentvolumes]
+    verbs: [get, list, watch]
+  - apiGroups: [metrics.k8s.io]
+    resources: [nodes, pods]
+    verbs: [get, list]
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses]
+    verbs: [get, list, watch]
+  - apiGroups: [apiextensions.k8s.io]
+    resources: [customresourcedefinitions]
+    verbs: [get, list, watch]
+  - apiGroups: [keda.sh]
+    resources: [scaledobjects, scaledjobs, triggerauthentications]
+    verbs: [get, list, watch]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters, backups, poolers]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: headlamp-viewer-view
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+subjects:
+  - {kind: ServiceAccount, name: headlamp-viewer, namespace: headlamp}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: headlamp-viewer-extra
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: headlamp-viewer-extra
+subjects:
+  - {kind: ServiceAccount, name: headlamp-viewer, namespace: headlamp}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: headlamp
+  namespace: headlamp
+spec:
+  type: ClusterIP
+  selector: {app: headlamp}
+  ports: [{name: http, port: 80, targetPort: 4466}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: headlamp
+  namespace: headlamp
+  labels: {app: headlamp}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: headlamp}
+  template:
+    metadata:
+      labels: {app: headlamp}
+    spec:
+      serviceAccountName: headlamp
+      # Chế độ in-cluster đọc địa chỉ API server và CA từ volume ServiceAccount; token này không có quyền,
+      # mọi lời gọi API dùng token người xem nhập trên trình duyệt.
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: headlamp
+          image: ghcr.io/headlamp-k8s/headlamp:v0.46.0
+          args: ["-in-cluster", "-plugins-dir=/headlamp/plugins"]
+          ports: [{name: http, containerPort: 4466}]
+          readinessProbe:
+            httpGet: {path: /, port: 4466}
+            initialDelaySeconds: 5
+          livenessProbe:
+            httpGet: {path: /, port: 4466}
+            initialDelaySeconds: 30
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: plugins, mountPath: /headlamp/plugins}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        - {name: plugins, emptyDir: {}}

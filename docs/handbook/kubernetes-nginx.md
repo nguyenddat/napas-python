@@ -317,6 +317,30 @@ deploy/k8s/down.sh          # xóa namespace napas (gồm 3 instance PostgreSQL)
 để ngân hàng nhận khóa mới (sổ tài khoản `bank-postgres` giữ nguyên); ngân hàng đã ACTIVE giữ nguyên khóa.
 Phiên bản đặt qua `KEDA_VERSION` (mặc định 2.21.1), `CNPG_VERSION` (mặc định 1.30.3).
 
+### Quan sát cụm bằng Headlamp (add-on tùy chọn, chỉ đọc)
+
+**Đã triển khai** 15/12/2026 tại [deploy/k8s/addons/headlamp](../../deploy/k8s/addons/headlamp/). Headlamp (giao diện web
+Kubernetes của Kubernetes SIGs) dùng để xem node, deployment, pod, HPA, ScaledObject KEDA và cụm CloudNativePG khi chạy thực nghiệm.
+Không nằm trong `up.sh`/`down.sh`, không ảnh hưởng namespace `napas`.
+
+- Namespace riêng `headlamp`, Service chỉ `ClusterIP`; truy cập bằng `kubectl port-forward` vào loopback, không NodePort/Ingress.
+- ServiceAccount của pod Headlamp không được gắn quyền. Người xem đăng nhập bằng token tạm của ServiceAccount `headlamp-viewer`:
+  ClusterRole `view` có sẵn cộng quyền đọc node, metrics, KEDA, CloudNativePG; không có quyền ghi, không đọc Secret.
+- Image `ghcr.io/headlamp-k8s/headlamp:v0.46.0`, chạy non-root, filesystem chỉ đọc.
+
+```bash
+export KUBECONFIG=~/.kube/k3s-napas.yaml
+kubectl apply -k deploy/k8s/addons/headlamp                       # cài hoặc cập nhật
+kubectl -n headlamp rollout status deployment/headlamp
+kubectl -n headlamp port-forward svc/headlamp 38200:80            # mở http://localhost:38200
+kubectl -n headlamp create token headlamp-viewer --duration=8h    # dán token vào màn hình đăng nhập
+kubectl delete -k deploy/k8s/addons/headlamp                      # gỡ
+```
+
+Token chỉ in ra terminal, hết hạn theo `--duration`; không lưu vào tệp, không đưa vào tài liệu hay ảnh chụp.
+Trong Headlamp chọn namespace `napas`: mục Nodes, Workloads → Deployments/Pods, Configuration → HPA hiện số bản sao
+khi HPA/KEDA tăng giảm. Thu hồi sớm: xóa rồi tạo lại ServiceAccount `headlamp-viewer` (token cũ mất hiệu lực).
+
 ## Kiểm chứng
 
 | Kiểm tra | Kết quả |

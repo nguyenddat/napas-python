@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     bank_endpoints: dict[str, str] = Field(default_factory=dict)
     bank_keys: dict[str, SecretStr] = Field(default_factory=dict)
     timeout: float = Field(default=5, gt=0, le=60)
+    aml_max_amount: int = Field(default=0, ge=0, le=999_999_999_999)
+    aml_max_transactions: int = Field(default=0, ge=0)
+    aml_window_seconds: int = Field(default=60, gt=0, le=86400)
 
     @field_validator("operator_password_hash")
     @classmethod

@@ -16,6 +16,11 @@ const settlement = {
   UNAVAILABLE: "Chưa lấy được trạng thái từ service settlement. Hãy cập nhật lại.",
 };
 
+const rejectionReasons: Record<string, string> = {
+  AML_AMOUNT_LIMIT: "Vượt hạn mức số tiền mỗi lệnh theo quy tắc kiểm soát mô phỏng. Ngân hàng nhận chưa được yêu cầu ghi có.",
+  AML_VELOCITY_LIMIT: "Vượt số lệnh cho phép của tài khoản gửi trong cửa sổ thời gian. Ngân hàng nhận chưa được yêu cầu ghi có.",
+};
+
 export type Payment = {
   id: string;
   receipt_id: string;
@@ -63,7 +68,7 @@ export function PaymentStatus({
           ["Mã thông điệp", payment.message_id],
           ["Ngân hàng gửi → nhận", `${payment.source_bank} → ${payment.destination_bank}`],
           ["Số tiền", `${payment.amount.toLocaleString("vi-VN")} VND`],
-          ["Lý do", payment.reason],
+          ["Lý do", payment.reason ? rejectionReasons[payment.reason] ?? payment.reason : null],
           ["Kỳ bù trừ", payment.batch_id],
         ].map(([label, value]) => value && (
           <div key={label} className="grid gap-1 py-3 sm:grid-cols-[9rem_1fr]">

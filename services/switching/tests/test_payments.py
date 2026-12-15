@@ -1,22 +1,27 @@
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from unittest.mock import patch
 from uuid import uuid4
 
 import httpx
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from sqlalchemy import update
+from sqlalchemy.orm import Session
 
 from core.settings import Settings
 from database.idempotency import IdempotencyBase
 from database.session import create_database_engine
 from database.testing import temporary_database
 from main import app
+from modules.payments.models.payments import Payment
 from modules.payments.schemas.payments import Instruction, ProcessReceipt
 from modules.payments.services import clearing_feed, clients, payments
 from modules.payments.services.handoff_worker import run_once
 from services.switching.common.base_model import Base
+from services.switching.common.type_formatters import utc_now
 
 
 class PaymentTests(unittest.TestCase):
@@ -38,12 +43,12 @@ class PaymentTests(unittest.TestCase):
         self.status = patch("modules.payments.services.clients.participant_status", return_value="ACTIVE")
         self.status.start()
         self.addCleanup(self.status.stop)
-        directory = Settings(
+        self.directory = Settings(
             _env_file=None,
             bank_endpoints={"BANK_A": "http://bank-a.test", "BANK_B": "http://bank-b.test"},
             bank_keys={"BANK_A": "a" * 32, "BANK_B": "b" * 32},
         )
-        bank_directory = patch("modules.payments.services.payments.get_settings", return_value=directory)
+        bank_directory = patch("modules.payments.services.payments.get_settings", return_value=self.directory)
         bank_directory.start()
         self.addCleanup(bank_directory.stop)
         self.instruction = Instruction(
@@ -117,6 +122,103 @@ class PaymentTests(unittest.TestCase):
             with self.assertRaises(HTTPException) as caught:
                 payments.process(ProcessReceipt(receipt_id=uuid4(), local_demo_authorized=True))
         self.assertEqual(caught.exception.detail["code"], "PAYMENT_IDEMPOTENCY_CONFLICT")
+
+    def test_aml_amount_limit_boundary_disabled_and_final_rejection(self) -> None:
+        self.directory.aml_max_amount = 100
+        admitted, _ = self.accepted()
+        denied, receipt = self.accepted(message_id="AML002", amount=101)
+        self.assertEqual(admitted.processing_state, "ACCEPTED")
+        self.assertEqual((denied.processing_state, denied.reason, denied.bank_reference), ("REJECTED", "AML_AMOUNT_LIMIT", None))
+        with patch("modules.payments.services.clients.credit_receiver") as bank:
+            self.assertEqual(payments.process(receipt).id, denied.id)
+            self.assertEqual(payments.dispatch(denied.id).processing_state, "REJECTED")
+            bank.assert_not_called()
+        self.directory.aml_max_amount = 0
+        disabled, _ = self.accepted(message_id="AML003", amount=101)
+        self.assertEqual(disabled.processing_state, "ACCEPTED")
+        self.assertEqual([item.payment_id for item in clearing_feed.feed(0, None, 10).items], [admitted.id, disabled.id])
+
+    def test_aml_velocity_retries_scope_and_expiry(self) -> None:
+        self.directory.aml_max_transactions = 2
+        first, receipt = self.accepted()
+        self.assertEqual(payments.process(receipt).id, first.id)
+        duplicate, _ = self.accepted()
+        self.assertEqual(duplicate.id, first.id)
+        second, _ = self.accepted(message_id="AML002")
+        denied, _ = self.accepted(message_id="AML003")
+        other_account, _ = self.accepted(message_id="AML004", source_number="100002")
+        other_bank, _ = self.accepted(message_id="AML005", source_bank="BANK_B", destination_bank="BANK_A")
+        self.assertEqual(second.processing_state, "ACCEPTED")
+        self.assertEqual((denied.processing_state, denied.reason), ("REJECTED", "AML_VELOCITY_LIMIT"))
+        self.assertEqual((other_account.processing_state, other_bank.processing_state), ("ACCEPTED", "ACCEPTED"))
+        with Session(self.engine) as session:
+            session.execute(update(Payment).where(Payment.id.in_([first.id, second.id])).values(created_at=utc_now() - timedelta(seconds=61)))
+            session.commit()
+        expired, _ = self.accepted(message_id="AML006")
+        self.assertEqual(expired.processing_state, "ACCEPTED")
+
+    def test_aml_velocity_counts_unknown_and_bank_rejection_but_not_local_denial(self) -> None:
+        self.directory.aml_max_transactions = 1
+        self.directory.aml_max_amount = 100
+        self.accepted(message_id="AMLBIG", amount=101)
+        for index, state in enumerate(["UNKNOWN", "REJECTED"]):
+            number = f"10000{index + 1}"
+            instruction = self.instruction.model_copy(update={"message_id": f"AML{index}", "source_number": number})
+            receipt = ProcessReceipt(receipt_id=uuid4(), local_demo_authorized=True)
+            with (
+                patch("modules.payments.services.clients.load_instruction", return_value=(instruction, "same")),
+                patch(
+                    "modules.payments.services.clients.credit_receiver",
+                    return_value={"status": state, "reference": "proof" if state == "REJECTED" else None, "reason": "BANK_RESULT"},
+                ),
+            ):
+                self.assertEqual(payments.process(receipt).processing_state, state)
+            denied, _ = self.accepted(message_id=f"AMLNEXT{index}", source_number=number)
+            self.assertEqual(denied.reason, "AML_VELOCITY_LIMIT")
+
+    def test_aml_velocity_concurrent_distinct_receipts_admit_only_limit(self) -> None:
+        self.directory.aml_max_transactions = 1
+        receipts = {uuid4(): self.instruction.model_copy(update={"message_id": f"AML{index}"}) for index in range(8)}
+        with (
+            patch("modules.payments.services.clients.load_instruction", side_effect=lambda receipt_id: (receipts[receipt_id], str(receipt_id))),
+            patch(
+                "modules.payments.services.clients.credit_receiver",
+                return_value={"status": "ACCEPTED", "reference": "proof", "reason": "POSTED_LOCAL"},
+            ) as bank,
+            ThreadPoolExecutor(max_workers=8) as pool,
+        ):
+            results = list(pool.map(lambda receipt_id: payments.process(ProcessReceipt(receipt_id=receipt_id, local_demo_authorized=True)), receipts))
+        self.assertEqual(sum(item.processing_state == "ACCEPTED" for item in results), 1)
+        self.assertEqual(sum(item.reason == "AML_VELOCITY_LIMIT" for item in results), 7)
+        self.assertEqual(bank.call_count, 1)
+        self.assertEqual(len(payments.list_payments(10, 0)), 8)
+
+    def test_aml_applies_to_operator_and_automatic_worker(self) -> None:
+        self.directory.aml_max_amount = 99
+        instruction = self.instruction
+        with (
+            patch("modules.payments.services.clients.load_instruction", side_effect=lambda _: (instruction, instruction.message_id)),
+            patch("modules.payments.services.clients.credit_receiver") as bank,
+        ):
+            response = self.client.post(
+                "/v1/payments",
+                headers={**self.headers, "Idempotency-Key": str(uuid4())},
+                json={"receipt_id": str(uuid4()), "local_demo_authorized": True},
+            )
+            self.assertEqual((response.status_code, response.json()["reason"]), (200, "AML_AMOUNT_LIMIT"))
+            instruction = instruction.model_copy(update={"message_id": "AMLWORKER"})
+            claim = {"receipt_id": str(uuid4()), "lease_token": str(uuid4())}
+            replies = [httpx.Response(200, json=data, request=httpx.Request("POST", "http://gateway.test")) for data in [claim, {}]]
+            settings = Settings(_env_file=None, local_demo_enabled=True, require_signed_ingress=True, handoff_worker_enabled=True)
+            with (
+                patch("modules.payments.services.handoff_worker.get_settings", return_value=settings),
+                patch("modules.payments.services.clients.request", side_effect=replies) as requests,
+            ):
+                self.assertTrue(run_once())
+            outcome = requests.call_args.kwargs["json"]
+            self.assertEqual((outcome["delivery_state"], outcome["processing_state"]), ("DELIVERED", "REJECTED"))
+            self.assertEqual({item.reason for item in payments.list_payments(10, 0)}, {"AML_AMOUNT_LIMIT"})
+            bank.assert_not_called()
 
     def test_default_unsigned_receipt_cannot_create_intent_or_call_bank(self) -> None:
         receipt = ProcessReceipt(receipt_id=uuid4(), local_demo_authorized=True)

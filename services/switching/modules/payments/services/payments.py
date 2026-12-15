@@ -45,11 +45,12 @@ def process(data: ProcessReceipt) -> PaymentResult:
 
     # 2.1. Thành viên không còn ACTIVE hoặc ngân hàng nhận chưa kết nối là từ chối nghiệp vụ cuối cùng, không gọi ngân hàng.
     rejection = None
+    settings = get_settings()
     for role, bank in [("SOURCE", instruction.source_bank), ("RECEIVER", instruction.destination_bank)]:
         if clients.participant_status(bank) != "ACTIVE":
             rejection = f"{role}_NOT_ACTIVE"
             break
-    if rejection is None and instruction.destination_bank not in get_settings().bank_endpoints:
+    if rejection is None and instruction.destination_bank not in settings.bank_endpoints:
         rejection = "RECEIVER_NOT_CONNECTED"
 
     # 3. Khóa theo ngân hàng gửi/MsgId, chống trùng và commit ý định (hoặc từ chối cuối) trước HTTP.
@@ -60,6 +61,15 @@ def process(data: ProcessReceipt) -> PaymentResult:
             if existing.fingerprint != fingerprint:
                 raise failure(409, "PAYMENT_IDEMPOTENCY_CONFLICT", "Ngân hàng gửi/MsgId đã dùng với nội dung khác.")
             return result(existing)
+        # 3.1. AML mô phỏng trước ghi có; khóa tài khoản giữ đến commit để nhiều worker không vượt ngưỡng cùng lúc.
+        if rejection is None and settings.aml_max_amount and instruction.amount > settings.aml_max_amount:
+            rejection = "AML_AMOUNT_LIMIT"
+        if rejection is None and settings.aml_max_transactions:
+            if (
+                repository.count_admitted(instruction.source_bank, instruction.source_number, settings.aml_window_seconds)
+                >= settings.aml_max_transactions
+            ):
+                rejection = "AML_VELOCITY_LIMIT"
         payment = repository.add(
             Payment(
                 receipt_id=data.receipt_id,

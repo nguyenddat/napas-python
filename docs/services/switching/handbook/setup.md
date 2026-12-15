@@ -13,7 +13,7 @@ uv run --locked alembic -c database/alembic.ini upgrade head
 ```
 
 Các tiến trình gateway, participants, switching, settlement dùng cùng NAPAS_DATABASE_URL PostgreSQL.
-`src_demo` dùng BANK_DEMO_DATABASE_URL riêng, chạy seed lặp không reset dữ liệu.
+`demo/src_bank` dùng BANK_DEMO_DATABASE_URL riêng, chạy seed lặp không reset dữ liệu.
 Chọn các khóa ngẫu nhiên khác nhau ở server, không đưa vào frontend:
 
 | Cặp cấu hình phải khớp | Mục đích |
@@ -29,6 +29,11 @@ Chọn các khóa ngẫu nhiên khác nhau ở server, không đưa vào fronten
 copy `.env.example` không tự cấp quyền. Tạo BANK_A/BANK_B qua quy trình đăng ký/phê duyệt/kích hoạt
 [participants](../../participants/handbook/setup.md). Dùng escrow đã cấu hình; không sửa/xóa KMS đang dùng.
 Approval mặc định INACTIVE; chỉ người vận hành xác nhận điều kiện mới chuyển ACTIVE.
+
+AML mô phỏng mặc định tắt từng quy tắc. Để thử giới hạn 1.000.000 VND/lệnh và 3 lệnh/60 giây, đặt
+`NAPAS_SWITCHING_AML_MAX_AMOUNT=1000000`, `NAPAS_SWITCHING_AML_MAX_TRANSACTIONS=3`,
+`NAPAS_SWITCHING_AML_WINDOW_SECONDS=60` đồng nhất trên HTTP app và mọi worker/pod rồi khởi động lại.
+Đặt `0` cho hạn mức hoặc số lệnh để tắt quy tắc tương ứng. Xem [ngữ nghĩa, khóa và giới hạn AML](modules/payments/api-thanh-toan.md#aml-mô-phỏng-opt-in).
 
 Tạo hash mật khẩu operator bằng nhập kín trong terminal local, lưu kết quả vào .env riêng:
 
@@ -47,10 +52,10 @@ Chạy mỗi lệnh trong terminal riêng:
 uv run --locked --directory services/gateway python main.py
 uv run --locked --directory services/participants python main.py
 uv run --locked --directory services/switching python main.py
-# Mỗi ngân hàng một bộ biến BANK_DEMO_* riêng (mã, cổng, kho, khóa ký, khóa switch); xem src_demo/README.md.
-uv run --locked --directory src_demo python main.py --seed
-uv run --locked --directory src_demo python main.py
-uv run --locked --directory src_demo python reconciler.py
+# Mỗi ngân hàng một bộ biến BANK_DEMO_* riêng (mã, cổng, kho, khóa ký, khóa switch); xem demo/src_bank/README.md.
+uv run --locked --directory demo/src_bank python main.py --seed
+uv run --locked --directory demo/src_bank python main.py
+uv run --locked --directory demo/src_bank python reconciler.py
 ```
 
 Cách dựng đầy đủ bằng Docker, NAPAS và từng ngân hàng là deployment riêng: [môi trường Docker dev](../../../handbook/docker-local.md).
@@ -70,10 +75,10 @@ uv run --locked --directory services/switching python tests/integration_local.py
 uv run --locked --only-group database python -m unittest discover -s database/tests -v
 uv run --locked --directory services/gateway python -m unittest discover -s tests -v
 uv run --locked --directory services/participants python -m unittest discover -s tests -v
-uv run --locked --directory src_demo python -m unittest discover -s tests -v
+uv run --locked --directory demo/src_bank python -m unittest discover -s tests -v
 uv run --locked ruff check .
 uv run --locked ruff format --check .
-uv run --locked python -m compileall -q database services src_demo
+uv run --locked python -m compileall -q database services demo/src_bank
 ```
 
 Unit test dùng database PostgreSQL tạm qua `NAPAS_TEST_DATABASE_URL`. Integration khởi động năm HTTP process (gateway, participants, switching, BANK_A, BANK_B) với cổng động,

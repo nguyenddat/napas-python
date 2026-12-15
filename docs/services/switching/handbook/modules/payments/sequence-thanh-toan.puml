@@ -53,6 +53,15 @@ else Chưa có
     S -> D: INSERT REJECTED + reason SOURCE_NOT_ACTIVE / RECEIVER_NOT_ACTIVE / RECEIVER_NOT_CONNECTED; COMMIT
     S --> C: REJECTED cuối cùng; không gọi ngân hàng nào
   else Ý định mới
+    S -> S: AML mô phỏng: nếu max_amount > 0, kiểm tra amount <= max_amount
+    opt Chưa bị từ chối và max_transactions > 0
+      S -> D: Khóa switching:aml:<sender>:<source_number>;\nđếm lệnh đã cho qua trong cửa sổ theo sender + source_number
+      D --> S: Số lệnh (không đếm lại receipt/MsgId)
+    end
+    break Vượt hạn mức mỗi lệnh hoặc tần suất
+      S -> D: INSERT REJECTED + AML_AMOUNT_LIMIT / AML_VELOCITY_LIMIT; COMMIT nhả khóa
+      S --> C: REJECTED cuối; không gọi B, không vào feed; worker DELIVERED
+    end
     S -> D: INSERT PROCESSING + instruction; COMMIT trước HTTP
     S -> R: POST {bank_endpoints[nhận]}/internal/switch/credits\nX-Switch-Key riêng của ngân hàng nhận + payment ID + instruction\nIdempotency-Key = uuid5("bank-credit:<payment_id>")
     R -> RK: khóa dòng bank_meta; tra Idempotency-Key (cùng nội dung: phát lại; khác: 422)\nrồi payment_id hoặc sender+MsgId

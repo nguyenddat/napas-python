@@ -1,5 +1,6 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import timedelta
 from uuid import UUID
 
 from sqlalchemy import func, or_, select
@@ -7,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from database.session import get_engine
 from database.transactions import begin_read, begin_write
+from services.switching.common.type_formatters import utc_now
 
 from ..exceptions import failure
 from ..models.payments import Payment
@@ -51,6 +53,23 @@ class PaymentRepository:
         self.session.add(payment)
         self.session.flush()
         return payment
+
+    def count_admitted(self, source_bank: str, source_number: str, window_seconds: int) -> int:
+        begin_write(self.session, f"switching:aml:{source_bank}:{source_number}")
+        since = utc_now() - timedelta(seconds=window_seconds)
+        return (
+            self.session.scalar(
+                select(func.count())
+                .select_from(Payment)
+                .where(
+                    Payment.source_bank == source_bank,
+                    Payment.instruction["source_number"].as_string() == source_number,
+                    Payment.created_at >= since,
+                    or_(Payment.processing_state != "REJECTED", Payment.bank_reference.is_not(None)),
+                )
+            )
+            or 0
+        )
 
     def next_clearing_sequence(self) -> int:
         # Khóa riêng giữ tới commit: các transaction gán sequence chạy tuần tự nên thứ tự commit trùng thứ tự sequence,

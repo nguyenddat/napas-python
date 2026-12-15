@@ -17,6 +17,12 @@ Mutation giữ khóa advisory PostgreSQL phạm vi hẹp (theo sender+MsgId, the
 Không transaction nguyên tử qua HTTP. Payment intent commit trước ngân hàng, bằng chứng commit sau HTTP;
 reconcile cùng ID khi crash. Không có API sửa/xóa payment.
 
+AML mô phỏng (15/12/2026) dùng `instruction.source_number`, `source_bank`, `created_at` và trạng thái/bằng chứng hiện có,
+không đổi schema hoặc dữ liệu cũ. Lệnh bị từ chối ghi `REJECTED` cùng reason `AML_AMOUNT_LIMIT` / `AML_VELOCITY_LIMIT`,
+không có reference ngân hàng hoặc sequence feed. Khi bật giới hạn tần suất, thêm advisory lock theo ngân hàng gửi + tài khoản gửi
+trong transaction tạo payment; chỉ đếm sau khi khóa và chỉ nhả khi commit/rollback. Không lưu snapshot chính sách hoặc lịch sử AML riêng;
+truy vấn JSON chưa có chỉ mục chuyên biệt. Xem [quy tắc và cấu hình AML](api-thanh-toan.md#aml-mô-phỏng-opt-in).
+
 Upgrade `.06` tạo bảng mới, không backfill/sửa dữ liệu gateway/thành viên cũ. `.11` gán sequence cho ACCEPTED cũ theo thứ tự tạo.
 Downgrade `.06` xóa toàn bộ lịch sử switching, tuyệt đối không chạy trên DB đang dùng chỉ để thử.
 Các kiểm thử migration dùng DB/thư mục tạm và `alembic check`; [setup](../../setup.md).

@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { PaymentConsole } from "@/components/payment-console";
+import { useCallback, useEffect, useState } from "react";
+import { PaymentConsole, type RecentPayment } from "@/components/payment-console";
 import type { Payment } from "@/components/payment-status";
 import { Settlement } from "@/components/settlement";
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,18 @@ export default function OperatorPage() {
   const [signedIn, setSignedIn] = useState(false);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
+
+  const expired = useCallback(() => {
+    setSignedIn(false);
+    setError("Phiên vận hành đã hết hạn. Hãy đăng nhập lại.");
+  }, []);
+
+  // Đọc 10 lệnh mới nhất qua proxy operator; hết phiên thì quay về màn hình đăng nhập.
+  const loadRecent = useCallback(async (): Promise<RecentPayment[] | null> => {
+    const response = await fetch("/api/operator/payments?limit=10", { cache: "no-store" });
+    if (response.status === 401) expired();
+    return response.ok ? response.json() : null;
+  }, [expired]);
 
   async function submit(action: "login" | "logout", data?: FormData) {
     setBusy(true);
@@ -93,7 +105,7 @@ export default function OperatorPage() {
         </main>
       ) : (
         <>
-        <PaymentConsole paymentAction={async (action, id) => {
+        <PaymentConsole loadRecent={loadRecent} paymentAction={async (action, id) => {
           if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id)) return { error: "Nhập đúng mã UUID." };
           const path = action === "process" ? "" : "/" + id.toLowerCase() + (action === "reconcile" ? "/reconcile" : "");
           // Xử lý/đối soát gửi Idempotency-Key theo thao tác và mã lệnh; thử lại sau mất phản hồi nhận lại đúng kết quả lần trước.
@@ -107,10 +119,7 @@ export default function OperatorPage() {
             cache: "no-store",
           });
           if (action !== "lookup") settleIdempotency(operation, response.status);
-          if (response.status === 401) {
-            setSignedIn(false);
-            setError("Phiên vận hành đã hết hạn. Hãy đăng nhập lại.");
-          }
+          if (response.status === 401) expired();
           if (response.status === 404) return { error: "Không tìm thấy hồ sơ hoặc lệnh tương ứng." };
           if (response.status === 409) return { error: "Kiểm tra trạng thái thành viên và thông điệp trùng trước khi xử lý tiếp." };
           if (response.status === 422) return { error: "Dữ liệu không phù hợp với hồ sơ mô phỏng." };
@@ -127,10 +136,7 @@ export default function OperatorPage() {
           }
           return { payment: { ...payment, ...clearing } };
         }} />
-        <Settlement onExpired={() => {
-          setSignedIn(false);
-          setError("Phiên vận hành đã hết hạn. Hãy đăng nhập lại.");
-        }} />
+        <Settlement onExpired={expired} />
         </>
       )}
     </div>

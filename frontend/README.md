@@ -40,6 +40,9 @@ Trang `/operator` dùng phiên HttpOnly riêng cho nhân viên vận hành. Đ�
 Proxy chỉ chuyển cookie `napas_operator_session`. Không dùng tài khoản thành viên hoặc khóa quản trị.
 
 Nhập mã tiếp nhận để xử lý lệnh thử nghiệm. Dùng mã lệnh để tra cứu hoặc cập nhật.
+Bảng **Lệnh gần đây** (đã triển khai 15/12/2026) đọc 10 lệnh mới nhất qua `GET /api/operator/payments?limit=10`, tự làm mới mỗi 3 giây (hoặc bấm **Làm mới**),
+hiển thị thời điểm, ngân hàng gửi/nhận, số tiền, trạng thái (Đang xử lý, Đã chấp nhận, Bị từ chối, Chưa rõ kết quả) và lý do;
+nút **Xem** tra cứu chi tiết lệnh. Bảng chỉ đọc, không gửi lại hay đổi trạng thái lệnh.
 Nếu kết quả chưa rõ, kiểm tra lệnh hiện tại trước khi đối soát. Ngân hàng chấp nhận lệnh
 chưa đồng nghĩa với quyết toán. Chỉ sử dụng dữ liệu giả trong môi trường cô lập.
 

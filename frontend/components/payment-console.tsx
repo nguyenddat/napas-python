@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { Badge } from "@/components/badge";
 import { PaymentStatus, type Payment } from "@/components/payment-status";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -10,15 +11,52 @@ import { Input } from "@/components/ui/input";
 
 type Action = "process" | "lookup" | "reconcile";
 type Result = { payment: Payment } | { error: string };
+export type RecentPayment = Omit<Payment, "settlement_state" | "batch_id"> & { created_at: string };
+
+const states = {
+  PROCESSING: { label: "Đang xử lý", tone: "warning" },
+  ACCEPTED: { label: "Đã chấp nhận", tone: "success" },
+  REJECTED: { label: "Bị từ chối", tone: "danger" },
+  UNKNOWN: { label: "Chưa rõ kết quả", tone: "danger" },
+} as const;
 
 export function PaymentConsole({
   paymentAction,
+  loadRecent,
 }: {
   paymentAction: (action: Action, id: string) => Promise<Result>;
+  loadRecent: () => Promise<RecentPayment[] | null>;
 }) {
   const [payment, setPayment] = useState<Payment>();
   const [busy, setBusy] = useState<Action>();
   const [error, setError] = useState("");
+  const [recent, setRecent] = useState<RecentPayment[] | null>(null);
+
+  const [reloading, setReloading] = useState(false);
+
+  // Danh sách lệnh mới nhất chỉ đọc, tự làm mới mỗi 3 giây để vận hành theo dõi lệnh UNKNOWN được worker gửi lại.
+  useEffect(() => {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      const items = await loadRecent().catch(() => null);
+      if (stopped) return;
+      if (items) setRecent(items);
+      timer = setTimeout(refresh, 3000);
+    }
+    void refresh();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [loadRecent]);
+
+  async function reloadRecent() {
+    setReloading(true);
+    const items = await loadRecent().catch(() => null);
+    if (items) setRecent(items);
+    setReloading(false);
+  }
 
   async function run(action: Action, id: string) {
     setBusy(action);
@@ -96,6 +134,36 @@ export function PaymentConsole({
           </CardContent>
         </Card>
       </div>
+      <section className="mt-8 grid gap-3" aria-labelledby="recent-heading">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-lg font-semibold" id="recent-heading">Lệnh gần đây</h2>
+          <Button variant="outline" disabled={reloading} onClick={() => void reloadRecent()}>{reloading ? "Đang tải…" : "Làm mới"}</Button>
+        </div>
+        <p className="text-sm text-muted-foreground">
+          10 lệnh mới nhất, tự cập nhật mỗi 3 giây. “Chưa rõ kết quả” là chưa nhận được trả lời của ngân hàng nhận; hệ thống tự gửi lại cùng khóa.
+        </p>
+        {recent === null ? <p className="text-sm text-muted-foreground" role="status">Đang tải danh sách lệnh…</p>
+          : recent.length === 0 ? <p className="text-sm text-muted-foreground">Chưa có lệnh.</p>
+          : <div className="overflow-x-auto">
+            <table className="w-full min-w-[40rem] text-left text-sm tabular-nums">
+              <thead className="text-muted-foreground">
+                <tr><th className="py-2">Thời điểm</th><th>Gửi → Nhận</th><th className="text-right">Số tiền (VND)</th><th className="pl-4">Trạng thái</th><th>Lý do</th><th /></tr>
+              </thead>
+              <tbody>{recent.map((item) => (
+                <tr key={item.id} className="border-t align-middle">
+                  <td className="py-2">{new Date(item.created_at).toLocaleString("vi-VN")}</td>
+                  <td>{item.source_bank} → {item.destination_bank}</td>
+                  <td className="text-right">{item.amount.toLocaleString("vi-VN")}</td>
+                  <td className="pl-4"><Badge tone={states[item.processing_state].tone}>{states[item.processing_state].label}</Badge></td>
+                  <td className="wrap-anywhere text-muted-foreground">{item.reason ?? "—"}</td>
+                  <td className="text-right">
+                    <Button variant="outline" size="sm" disabled={!!busy} onClick={() => run("lookup", item.id)}>Xem</Button>
+                  </td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>}
+      </section>
     </main>
   );
 }

@@ -25,6 +25,8 @@ x-image: &image
     BANK_DEMO_HOST: 0.0.0.0
     BANK_DEMO_PORT: "8010"
     BANK_DEMO_SECURE_COOKIE: "false"
+    # Chỉ để kiểm thử mất phản hồi ghi có; mặc định 0 (tắt).
+    BANK_DEMO_FAULT_CREDIT_RESPONSE_DELAY: ${BANK_DEMO_FAULT_CREDIT_RESPONSE_DELAY:-0}
 
 services:
   seed:

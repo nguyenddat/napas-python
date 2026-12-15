@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     switch_key: SecretStr | None = Field(default=None, min_length=32, max_length=512)
     signing_key_file: Path | None = None
     reconcile_interval: float = Field(default=3, gt=0, le=300)
+    # Chỉ để kiểm thử mất phản hồi: ghi có xong (đã commit) mới chờ trước khi trả lời switching. Mặc định 0 là tắt.
+    fault_credit_response_delay: float = Field(default=0, ge=0, le=60)
 
 
 @lru_cache(maxsize=1)

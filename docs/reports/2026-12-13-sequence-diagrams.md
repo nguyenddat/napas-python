@@ -44,6 +44,12 @@ Lệnh Linux (từ root, thay danh sách file):
 | [sequence-bao-cao-bu-tru.puml](../services/gateway/handbook/modules/ingress/sequence-bao-cao-bu-tru.puml), [SVG](../services/gateway/handbook/modules/ingress/sequence-bao-cao-bu-tru.svg) | Ngân hàng ký yêu cầu, gateway xác thực (không tiêu thụ nonce), gọi settlement bằng `X-Gateway-Key`, chỉ trả nghĩa vụ của mình | gateway `routes/clearing_report.py`, settlement `services/reports.py` |
 | [sequence-thanh-toan.puml](../services/switching/handbook/modules/payments/sequence-thanh-toan.puml), [SVG](../services/switching/handbook/modules/payments/sequence-thanh-toan.svg) | Cập nhật: gán `clearing_sequence`/`accepted_at` cùng commit ACCEPTED, bỏ bù trừ trong switching | switching `services/payments.py` |
 
+## Luồng 4 — quyết toán (15/12/2026, chờ duyệt gate)
+
+| Sơ đồ | Nội dung | Code đối chiếu |
+| --- | --- | --- |
+| [sequence-quyet-toan.puml](../services/settlement/handbook/modules/settlement/sequence-quyet-toan.puml), [SVG](../services/settlement/handbook/modules/settlement/sequence-quyet-toan.svg) | Operator qua proxy hoặc worker tự động → settlement: xác minh phiên với switching, Idempotency-Key, khóa ghi, FIFO, kiểm tra nguồn, SETTLED/REJECTED (commit lần thử rồi 409)/ORDER_BLOCKED | settlement `modules/settlement/services/settlement.py`, `routes/settlement.py`, `settlement_worker.py`, `core/security.py` |
+
 ## Công cụ và lệnh
 
 Host không có Java/PlantUML CLI; có Docker. Chỉ pull image công cụ, không mount source lúc pull.

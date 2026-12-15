@@ -92,6 +92,7 @@ Legacy unsigned không có status ký nên reconciler không chạy được; l�
 | `BANK_DEMO_PORTAL_URL`, `BANK_DEMO_PORTAL_ORIGIN`, `BANK_DEMO_MEMBER_PASSWORD` | Không có | Chỉ cho `onboard.py`: cổng thành viên NAPAS và mật khẩu được cấp |
 | `BANK_DEMO_HOST`, `BANK_DEMO_PORT` | `127.0.0.1`, `8010` | Địa chỉ/cổng, vừa là giao diện khách hàng vừa là adapter NAPAS |
 | `BANK_DEMO_SECURE_COOKIE` | `false` | Cho phép cookie trên HTTP loopback; cần true khi dùng HTTPS |
+| `BANK_DEMO_FAULT_CREDIT_RESPONSE_DELAY` | `0` (tắt), tối đa 60 giây | **Chỉ để kiểm thử mất phản hồi.** Adapter ghi có và commit xong mới chờ số giây này rồi trả lời; đặt lớn hơn timeout switching (5 giây) để NAPAS ghi UNKNOWN rồi gửi lại cùng Idempotency-Key. Lần phát lại không bị trễ. Docker: `BANK_DEMO_FAULT_CREDIT_RESPONSE_DELAY=8 docker compose -f deploy/bank/compose.yaml --env-file deploy/bank/bank-b.env up -d bank` |
 
 ## Chức năng và trạng thái tiền
 

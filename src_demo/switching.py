@@ -1,4 +1,5 @@
 import json
+import time
 import unicodedata
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -133,7 +134,12 @@ def credit(data: Credit, response: Response, key: Annotated[str, Depends(idempot
                 key,
             ),
         )
-        return {"payment_id": str(data.payment_id), "message_id": data.message_id, "status": status, "reference": reference, "reason": reason}
+        result = {"payment_id": str(data.payment_id), "message_id": data.message_id, "status": status, "reference": reference, "reason": reason}
+    # 4. Giả lập mất phản hồi (opt-in, chỉ để kiểm thử): ghi có đã commit, phản hồi đến muộn hơn timeout của switching.
+    delay = get_settings().fault_credit_response_delay
+    if delay:
+        time.sleep(delay)
+    return result
 
 
 @router.post("/accounts/inquiry", dependencies=[Depends(require_switch)])

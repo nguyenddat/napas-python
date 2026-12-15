@@ -4,14 +4,14 @@
 Luồng 1 đã được coordinator rà bằng chứng và chốt trong phạm vi local ngày 13/12/2026.
 Luồng 2 được người dùng duyệt gate ngày 13/12/2026. Ngày 14/12/2026 database NAPAS chuyển hẳn sang PostgreSQL theo yêu cầu người dùng;
 luồng 1–2 đã chạy lại trên PostgreSQL, luồng 3 đạt trên PostgreSQL và **được người dùng duyệt gate ngày 14/12/2026**;
-luồng 4 tiếp tục chờ, không suy hoàn tất từ code/test lịch sử.
+luồng 4 được rà soát riêng ngày 15/12/2026 (mục [Rà soát luồng 4](#rà-soát-luồng-4--quyết-toán-15122026)), **được người dùng duyệt gate ngày 15/12/2026**.
 
 | Thứ tự | Luồng nghiệp vụ | Trạng thái đánh giá hiện tại |
 | --- | --- | --- |
 | 1 | Xác thực ngân hàng/thành viên tại gateway | **Đạt phạm vi local sau khi sửa hồi quy** (rà soát lại bên dưới); chạy lại đạt trên PostgreSQL 14/12/2026 |
 | 2 | Chuyển mạch/xử lý lệnh | **Đạt phạm vi local, người dùng duyệt gate 13/12/2026** (commit `fb33b54`); chạy lại đạt trên PostgreSQL 14/12/2026 |
 | 3 | Bù trừ | **Đạt phạm vi local trên PostgreSQL, người dùng duyệt gate 14/12/2026** (chưa commit, rà soát bên dưới) |
-| 4 | Quyết toán | **Chờ đánh giá riêng** sau luồng 3; không suy từ ACCEPTED hoặc bù trừ |
+| 4 | Quyết toán | **Đạt phạm vi local trên PostgreSQL/k3s, người dùng duyệt gate 15/12/2026** (chưa commit, rà soát bên dưới) |
 
 ## Rà soát lại luồng 1 trên HEAD 7f7ec73
 
@@ -161,6 +161,156 @@ Kho ngân hàng demo vẫn là SQLite riêng, ngoài phạm vi database NAPAS.
 một database PostgreSQL dùng chung (chưa HA/replication), ghi mỗi service tuần tự qua khóa advisory; settlement đọc feed qua HTTP nhưng chung DB vật lý; chưa có báo cáo file/thông điệp ISO (camt) cho thành viên;
 chưa có hủy/unwind kỳ khi thành viên mất khả năng thanh toán; UNKNOWN chỉ chuyển kỳ, đối soát vẫn ngoài hệ thống;
 quyết toán (luồng 4) giữ nguyên code đã chuyển sang settlement, **chưa rà soát**. Chưa click giao diện bằng trình duyệt thật.
+
+## Chạy lại luồng 1–3 sau thay đổi phục vụ autoscale (14/12/2026)
+
+Thay đổi chạm luồng đã duyệt, theo quyết định của người dùng khi chuẩn bị Kubernetes/nginx
+([thiết kế](../handbook/kubernetes-nginx.md)):
+- Khóa ghi gateway thu hẹp theo sender+nonce và sender+MsgId (ban đầu theo ngân hàng gửi); outbox claim bằng `FOR UPDATE SKIP LOCKED`.
+- Khóa switching chuyển sang theo sender+MsgId và theo payment, cộng khóa `switching:clearing-sequence` riêng.
+- Worker xử lý liên tục khi còn việc.
+- `/ready` chỉ xét chính service; kiểm tra sâu chuyển sang `/ready/dependencies`.
+- Pool DB cấu hình được; revision `.13` thêm chỉ mục outbox.
+
+| Kiểm tra (PostgreSQL) | Kết quả |
+| --- | --- |
+| Unit test | gateway 41, participants 52, switching 20, settlement 11, database 12, demo 22: đạt (thêm claim song song SKIP LOCKED, sequence 1..N khi song song, readiness hai mức) |
+| `integration_local.py` switching 5 biến thể, `src_demo` integration | Tất cả PASS |
+| Docker `deploy/up.sh` (code mới) | Migration lên `a10d00000013`, hai chỉ mục outbox có mặt; BANK_A/BANK_B ACTIVE |
+| Luồng 1 runtime | 42/42 (harness cập nhật hợp đồng readiness: participants offline thì `/ready` 200, `/ready/dependencies` 503) |
+| Luồng 2 Docker E2E | 14/14 |
+| Luồng 3 Docker E2E | `E2E_CLEARING=PASS` |
+
+Đợt sửa thứ hai sau khi đo trên cụm kind (chi tiết số liệu tại [Kubernetes/nginx](../handbook/kubernetes-nginx.md#kiểm-chứng)):
+- SSLContext httpx tạo một lần mỗi tiến trình (`common/http_client.py` của gateway/switching/settlement).
+- Worker switching chạy `NAPAS_SWITCHING_HANDOFF_WORKER_CONCURRENCY` luồng claim song song (mặc định 1, Kubernetes 8).
+- Tra cứu participants của gateway: hạn kết nối 0,5 giây, thử kết nối lại tối đa 3 lượt trong deadline 3 giây; vẫn không cache,
+  không thử lại khi đã có phản hồi/timeout đọc, lỗi vẫn fail closed 503.
+
+| Kiểm tra lại (PostgreSQL, image mới) | Kết quả |
+| --- | --- |
+| Unit test gateway/switching/settlement | 42 (thêm test thử lại chỉ khi lỗi kết nối) / 20 / 11: đạt |
+| Luồng 1 runtime | 42/42 |
+| Luồng 2 E2E trên cụm kind | 14 PASS |
+| Luồng 3 E2E trên cụm kind | `E2E_CLEARING=PASS` (gồm kỳ chốt tự động) |
+| Toàn vẹn sau load test, mất node, rolling update | 246.143 handoff DELIVERED, mỗi receipt đúng một payment |
+
+## Chạy lại luồng 1–3 sau PostgreSQL HA và chuyển sang k3s (15/12/2026)
+
+Thay đổi theo quyết định của người dùng: CloudNativePG 1 primary + 2 standby, replication đồng bộ quorum `ANY 1`
+([PostgreSQL HA](../handbook/postgresql-ha.md)); môi trường Kubernetes chuyển từ kind sang k3s một node.
+Thay đổi chạm code chung: engine DB thêm keepalive/`tcp_user_timeout`; probe Kubernetes tách readiness khỏi database;
+`k8s_grants.py` thoát lỗi khi chưa có vai trò KEDA.
+
+| Kiểm tra (PostgreSQL HA) | Kết quả |
+| --- | --- |
+| Unit test database | 12: đạt |
+| Luồng 1 runtime | 42/42 (kind và k3s) |
+| Luồng 2 E2E | 14 PASS (kind và k3s) |
+| Luồng 3 E2E | `E2E_CLEARING=PASS` (kind và k3s) |
+| Failover dưới tải, đối chiếu từng MsgId nhận 201 | Không mất lệnh nào ở mọi kịch bản (xóa pod primary trên kind và k3s, dừng node chứa primary trên kind) |
+
+## Chạy lại luồng 1–3 sau khi áp dụng Idempotency-Key (15/12/2026)
+
+Thay đổi theo quyết định của người dùng: Idempotency-Key bắt buộc cho mọi API ghi, tách hai lớp, lưu giữ 7 ngày
+([thiết kế](../handbook/idempotency.md)). Thay đổi hợp đồng luồng 1: envelope ký `NAPAS-LOCAL-ED25519-V2` có thêm
+Idempotency-Key; nonce chỉ dùng chống replay (nonce đã dùng luôn bị từ chối); trong profile local, UETR là bắt buộc
+và không được trùng. Migration `a10d00000014` (bảng `idempotency_records`) và `a10d00000015` (cột UETR), head `a10d00000015`.
+Mọi bằng chứng dưới đây chạy trên PostgreSQL; E2E chạy trên k3s sau khi `deploy/k8s/up.sh` triển khai lại.
+
+| Kiểm tra | Kết quả |
+| --- | --- |
+| Unit test | gateway 43, participants 53, switching 21, settlement 11, ngân hàng demo 24, database 14: tất cả đạt |
+| Luồng 1 runtime, hai tiến trình riêng (`flow1_runtime_pg.py`) | 49/49 PASS. 7 kiểm tra mới: gửi lại nguyên request (nonce cũ) bị 409; ký lại cùng khóa trả về receipt cũ kèm `Idempotent-Replayed`; cùng khóa nhưng bytes khác bị 422; khóa mới cùng MsgId bị 409 kèm receipt; trùng UETR bị 409 không kèm receipt; thiếu khóa bị 400; đổi khóa sau khi ký bị 401 |
+| Luồng 2 E2E k3s | 14 kiểm tra cũ và 9 kiểm tra mới đều PASS (`E2E_FLOW2=PASS`), gồm: thiếu khóa bị 400; cùng khóa phát lại kết quả; khóa mới cùng receipt về cùng payment; cùng khóa khác receipt bị 422; gateway ngừng khi ngân hàng A gửi thì lệnh giữ tiền ở UNKNOWN, khi gateway lên lại bộ đối soát gửi lại cùng bytes và cùng khóa, kết quả ACCEPTED, A trừ sổ một lần, B ghi có một lần, NAPAS có đúng 1 payment |
+| Luồng 3 E2E k3s | 26 PASS (`E2E_CLEARING=PASS`): thiếu khóa bị 400; `request_id` của kỳ bằng Idempotency-Key; gửi lại cùng khóa trả cùng kỳ kèm `Idempotent-Replayed` |
+| Đối chiếu dữ liệu sau E2E | Bản ghi tách đúng theo phạm vi và bên gọi, thời hạn 7 ngày; UETR có ở 9 lệnh mới (397.410 lệnh cũ để trống, nhãn V1); 6 lệnh ghi có tại ngân hàng B mang khóa đúng bằng `uuid5(payment_id)` |
+
+Giới hạn: lệnh SUBMITTING/UNKNOWN tạo trước nâng cấp không có khóa nên vẫn phải đối soát tay; với các thao tác
+nhiều transaction (switching, settlement), kết quả được phát lại là kết quả đầu tiên đã lưu, không phải trạng thái
+hiện tại; khóa bị xóa sau 7 ngày, từ đó chỉ còn lớp chống trùng nghiệp vụ.
+
+## Rà soát luồng 4 — quyết toán (15/12/2026)
+
+**Linux, working tree sau `0b3f7b5` (chưa commit), PostgreSQL, k3s.** Code quyết toán chuyển nguyên từ switching ngày 13/12 và chưa từng qua gate.
+Phát hiện khi rà soát:
+
+| Phát hiện | Bằng chứng | Hệ quả |
+| --- | --- | --- |
+| Quyết toán kỳ theo thứ tự tùy ý | `settle()` chỉ đọc kỳ theo ID | Kỳ sau có thể đi trước kỳ đang thiếu nguồn; không có hàng đợi nghĩa vụ tồn đọng |
+| Thiếu nguồn chỉ trả 409 chung, không lưu gì | `failure(409, "SETTLEMENT_FUNDS_UNAVAILABLE")` trong transaction bị rollback; UI báo "Kiểm tra nguồn tiền của từng ngân hàng" | Operator không biết ngân hàng nào thiếu bao nhiêu; không có bằng chứng lần thử bị từ chối |
+| Không ghi người thao tác | `created_by/updated_by` để trống ở kỳ, sổ, nạp tiền; `require_operator` không trả danh tính | Không truy vết được ai quyết toán/nạp tiền |
+| Không có quyết toán tự động | Chỉ có nút thủ công | Kỳ chốt tự động 120 giây vẫn phải chờ người bấm |
+| Nạp tiền cho mã ngân hàng chưa đăng ký trả 503 | `raise_for_status()` biến 404 của participants thành lỗi hạ tầng | Lỗi nghiệp vụ bị báo như sự cố, operator thử lại vô ích |
+| Chỉ 1 unit test, không có E2E, không có tài liệu luồng API/sequence | `tests/test_clearing.py`, README "chờ rà soát" | Không đạt điều kiện hoàn thành theo AGENTS.md |
+
+**Quyết định của người dùng ngày 15/12/2026:** FIFO bắt buộc; lưu lịch sử lần thử; thêm worker quyết toán tự động opt-in.
+
+Thay đổi ([API quyết toán](../services/settlement/handbook/modules/settlement/api-quyet-toan.md),
+[sơ đồ tuần tự](../services/settlement/handbook/modules/settlement/sequence-quyet-toan.puml),
+[dữ liệu](../services/settlement/handbook/modules/settlement/du-lieu.md)):
+- Revision `a10d00000016` thêm bảng `settlement_attempts` (SETTLED/REJECTED, MANUAL/AUTO/LEGACY, lý do, thiếu hụt từng ngân hàng, người thao tác);
+  tối đa một lần SETTLED mỗi kỳ (unique index một phần); kỳ đã quyết toán trước đó được bù một lần thử LEGACY. Head mới `a10d00000016`.
+- FIFO theo (ngày làm việc, số phiên): kỳ không đứng đầu trả 409 `SETTLEMENT_ORDER_BLOCKED` kèm kỳ đang chặn, không ghi lần thử.
+- Thiếu nguồn: ghi lần thử REJECTED và commit trước, rồi mới trả 409 kèm `shortfalls`; kỳ vẫn CLEARED, không tạo tài khoản/bút toán.
+- Người thao tác: `operator:<username>` (switching xác minh phiên) hoặc `admin-key`, ghi vào cột audit của lần thử, bút toán, nạp tiền, kỳ.
+- `GET /v1/settlement/queue` (hàng đợi FIFO, lần thử gần nhất của kỳ đầu), `GET /v1/settlement/attempts`.
+- Worker `settlement_worker.py` (opt-in): mỗi chu kỳ xả hàng đợi tới khi hết hoặc kỳ đầu bị từ chối; không ghi lặp lần thử khi thiếu hụt không đổi.
+  k3s: Deployment `settlement-autosettle` mặc định 0 bản; Docker: profile `auto-settlement`.
+- Đối soát thêm: mỗi kỳ SETTLED_LOCAL đúng một lần SETTLED, kỳ CLEARED không có; kỳ quyết toán sau `.16` không được vượt kỳ CLEARED cũ hơn.
+- Nạp tiền: participants trả 404 (chưa đăng ký) thành 409 `PARTICIPANT_NOT_ACTIVE`.
+- Frontend: khu vực hàng đợi FIFO, nút quyết toán chỉ ở kỳ đứng đầu, thông báo thiếu hụt từng ngân hàng, bảng 20 lần thử gần nhất;
+  proxy cho phép đọc `settlement/queue`, `settlement/attempts` (kiểm tra `batch_id` là UUID).
+
+| Kiểm tra (PostgreSQL) | Kết quả |
+| --- | --- |
+| Unit test settlement | 15 đạt (5 mới: FIFO và lịch sử theo operator, phát hiện vượt FIFO khi đối soát, 6 luồng quyết toán song song chỉ ghi sổ một lần, worker xả hàng đợi và chờ nạp nguồn, nạp cho ngân hàng chưa đăng ký) |
+| Unit test các service khác | gateway 43, participants 53, switching 21, ngân hàng demo 24, database 14 (thêm kiểm tra bù lần thử LEGACY và `alembic check`): đạt |
+| Frontend | typecheck, lint, `node --test` (đối soát, diễn giải lỗi quyết toán), build image: đạt |
+| `deploy/k8s/up.sh` | Exit 0; migration lên `a10d00000016`; `settlement-autosettle` 0/0 |
+| **E2E luồng 4 trên k3s** (`/tmp/napas-audit/k8s_e2e_settlement.py`, ngoài source) | **Toàn bộ PASS, `E2E_FLOW4=PASS`** (chi tiết bên dưới) |
+| Chạy lại luồng 1 (`flow1_runtime_pg.py`) | 49/49 PASS |
+| Chạy lại luồng 2 E2E k3s | `E2E_FLOW2=PASS` |
+| Chạy lại luồng 3 E2E k3s | 26/26 PASS |
+| ruff, format, compileall, `git diff --check`, UTF-8, liên kết nội bộ | Đạt (404 liên kết trong 44 file Markdown đã đổi) |
+
+Kịch bản E2E luồng 4 đi xuyên cả bốn luồng theo ví dụ TX1/TX2 của [phân tích nghiệp vụ](../business/interbank-transfer-three-stages.md):
+1. Xả 15 kỳ CLEARED tồn đọng từ các lần chạy trước theo FIFO (nạp đúng phần thiếu); sổ cân bằng trước kịch bản.
+2. An (BANK_A) chuyển Bình 100.339, Bình chuyển An 70.339 qua giao diện ngân hàng có OTP: cả hai ACCEPTED, số dư khách hàng đổi theo từng giao dịch.
+3. Chốt kỳ: đúng hai lệnh, vị thế ròng A −30.000, B +30.000.
+4. Quyền: không có phiên operator 401, thiếu Origin 403, thiếu Idempotency-Key 400, `batch_id` sai 400, khách hàng không xem được báo cáo bù trừ.
+5. Thiếu nguồn: 409 kèm thiếu hụt BANK_A 30.000; kỳ vẫn CLEARED, số dư và sổ không đổi; hàng đợi ghi lần thử REJECTED của `operator:operator`;
+   ngân hàng A thấy kỳ chưa quyết toán qua báo cáo ký tại gateway.
+6. FIFO: kỳ thứ hai bị 409 `SETTLEMENT_ORDER_BLOCKED` chỉ ra kỳ đầu, không ghi lần thử.
+7. Nạp thiếu 1 đồng rồi thử lại cùng Idempotency-Key: vẫn 409, thiếu hụt 1 (lỗi không được lưu để phát lại nên chạy lại); nạp đủ: SETTLED_LOCAL.
+   Cùng khóa phát lại kèm `Idempotent-Replayed`; khóa mới vẫn trả SETTLED_LOCAL; sổ đúng hai bút toán A −30.000, B +30.000;
+   payment TX1 SETTLED_LOCAL; ngân hàng A thấy tham chiếu `batch:<id>`; số dư khách hàng không đổi do quyết toán.
+8. Bật 2 bản worker tự động: quyết toán kỳ hai (AUTO), dừng ở kỳ ba thiếu 195.000; sau hơn hai chu kỳ vẫn chỉ một lần thử;
+   nạp đủ thì worker quyết toán kỳ ba. Hàng đợi trống; đối soát cân bằng (72 bút toán, 36 lần thử). Cụm trả về mặc định (worker 0 bản, chốt tự động 2 bản).
+
+**Giới hạn còn lại:** sổ quyết toán là mô phỏng local (`LOCAL_DEMO`), không kết nối TTLNH/NHNN, không có settlement finality pháp lý;
+không có rút số dư quyết toán, tài sản bảo đảm, hạn mức nợ ròng, loại trừ/unwind thành viên mất khả năng thanh toán, cửa sổ/lịch quyết toán;
+nạp tiền là nguồn giả `$FUNDING`. Một kỳ thiếu nguồn chặn toàn bộ hàng đợi cho tới khi được nạp đủ (đúng FIFO, chưa có cơ chế xử lý ngoại lệ).
+Chưa chạy bước quyết toán trên Docker dev (chỉ k3s); chưa click giao diện bằng trình duyệt thật (kiểm tra qua proxy HTTP).
+
+## Kịch bản bổ sung: mất phản hồi ghi có và đồng thời cùng khóa (15/12/2026)
+
+Hai kịch bản còn thiếu khi rà soát phạm vi trước báo cáo cuối, chạy trên k3s + PostgreSQL HA, ngân hàng là deployment Docker riêng
+(`/tmp/napas-audit/k8s_e2e_resilience.py`, ngoài source). Để tái lập mất phản hồi, ngân hàng demo có thêm cấu hình chỉ dùng cho kiểm thử
+`BANK_DEMO_FAULT_CREDIT_RESPONSE_DELAY` (mặc định 0): ghi có commit xong mới chờ rồi trả lời; lần phát lại không bị trễ
+([README demo](../../src_demo/README.md), unit test `test_fault_delay_answers_after_commit_and_retry_replays_without_second_credit`, demo 25 test đạt).
+
+| Kịch bản | Kết quả |
+| --- | --- |
+| B trả lời chậm 8 giây (timeout switching 5 giây) sau khi đã ghi có | Switching ghi UNKNOWN, không coi là thất bại; lúc NAPAS còn UNKNOWN thì B đã ghi có. Gateway giao lại lần 2, worker gửi lại cùng khóa `bank-credit:{payment_id}`, B phát lại kết quả, payment ACCEPTED. A trừ sổ một lần, B ghi có một lần, B có đúng một bản ghi tiền đến, NAPAS có đúng một payment |
+| Gateway: 12 request song song cùng khóa và nội dung (mỗi request ký lại với nonce mới) | Cả 12 trả 201 cùng receipt; 1 lần xử lý gốc, 11 lần phát lại kèm `Idempotent-Replayed`; 1 receipt trong DB |
+| Gateway: 8 nội dung khác nhau song song cùng một khóa | 1 trả 201, 7 trả 422 `IDEMPOTENCY_KEY_REUSED`; 1 receipt |
+| Gateway: 8 khóa khác nhau song song cùng MsgId và UETR | 1 trả 201, 7 trả 409 `INGRESS_DUPLICATE_MESSAGE` trỏ cùng receipt |
+| Switching: 8 request xử lý lệnh song song cùng khóa | 200 cùng payment (B từ chối vì tài khoản không tồn tại, REJECTED); 1 payment, 1 bản ghi idempotency |
+| Settlement: 8 lần nạp tiền song song cùng khóa | 200 cùng mã nạp; số dư chỉ tăng một lần; 1 bản ghi nạp; sổ cân bằng |
+
+Kết quả: `E2E_RESILIENCE=PASS` (23 kiểm tra). Giới hạn: độ trễ giả lập chỉ mô phỏng mất phản hồi HTTP sau khi ghi có,
+không mô phỏng mất gói ở tầng mạng, phân vùng mạng hay ngân hàng nhận trả kết quả trái ngược.
 
 ## Luồng 1 — ranh giới và điều kiện nghiệm thu local
 

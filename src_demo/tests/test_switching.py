@@ -109,6 +109,17 @@ class IncomingCreditTests(BankStoreCase):
         incoming = banking.incoming(1)
         self.assertEqual((incoming[0]["amount"], incoming[0]["debtor_name"], incoming[0]["status"]), (100000, "Nguyễn An", "ACCEPTED"))
 
+    def test_fault_delay_answers_after_commit_and_retry_replays_without_second_credit(self) -> None:
+        # Giả lập mất phản hồi: khi switching hết thời gian chờ, ghi có đã commit; gửi lại cùng khóa chỉ phát lại kết quả.
+        self.settings.fault_credit_response_delay = 9
+        data, key, before = self.credit(), str(uuid4()), self.balance("200001")
+        committed: list[int] = []
+        with patch("switching.time.sleep", side_effect=lambda _: committed.append(self.balance("200001"))) as sleep:
+            first = self.post(data, key)
+            replay = self.post(data, key)
+        self.assertEqual((committed, sleep.call_count), ([before + 100000], 1))
+        self.assertEqual((replay, self.balance("200001")), (first, before + 100000))
+
     def test_account_inquiry_returns_only_display_name_of_own_account(self) -> None:
         inquiry = {"inquiry_id": str(uuid4()), "source_bank": "BANK_A", "destination_bank": "BANK_B", "account_number": "200001"}
         with TestClient(app) as client:

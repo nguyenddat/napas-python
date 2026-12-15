@@ -63,8 +63,11 @@ def sql(query: str) -> list[list[str]]:
 
 @cache
 def compose_env() -> dict[str, str]:
-    # Ngân hàng gọi NAPAS qua IP bridge của Docker, giống deploy/up.sh.
-    bridge = subprocess.check_output(["docker", "network", "inspect", "bridge", "-f", "{{(index .IPAM.Config 0).Gateway}}"], text=True).strip()
+    # Ngân hàng gọi NAPAS qua IP bridge của Docker, giống deploy/up.sh; HOST_BRIDGE_IP đặt sẵn (vd. Docker Desktop) được ưu tiên.
+    bridge = (
+        os.environ.get("HOST_BRIDGE_IP")
+        or subprocess.check_output(["docker", "network", "inspect", "bridge", "-f", "{{(index .IPAM.Config 0).Gateway}}"], text=True).strip()
+    )
     return {**os.environ, "HOST_BRIDGE_IP": bridge}
 
 

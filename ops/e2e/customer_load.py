@@ -29,7 +29,7 @@ ADD_SCRIPT = r"""
 import json, sys
 from store import add_customer
 spec = json.loads(sys.stdin.readline())
-password = sys.stdin.readline().rstrip("\n")
+password = sys.stdin.readline().rstrip("\r\n")
 print(json.dumps({"created": sum(add_customer(c["number"], c["name"], c["number"], c["balance"], password) for c in spec)}))
 """
 HPA_FIELDS = ["gateway", "switching", "participants", "keda-hpa-switching-worker", "nginx", "frontend", "settlement"]

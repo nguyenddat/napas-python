@@ -33,6 +33,22 @@ Biến môi trường tùy chọn (mặc định khớp `deploy/`):
 | `NAPAS_E2E_FRONTEND_URL` | `http://localhost:38030` |
 | `NAPAS_E2E_KUBECONFIG`, `NAPAS_E2E_NAMESPACE` | `~/.kube/k3s-napas.yaml`, `napas` |
 | `NAPAS_E2E_CUSTOMER_PASSWORD`, `NAPAS_E2E_OPERATOR_PASSWORD` | Mật khẩu dữ liệu giả đã công bố trong [môi trường Docker dev](docker-local.md) |
+| `HOST_BRIDGE_IP` | IP gateway mạng `bridge` của Docker; đặt sẵn thì script dùng giá trị này khi gọi `docker compose` của ngân hàng |
+
+### Chạy trên Windows với k3d (đã dùng cho KB-03/S1, S2 ngày 16/12/2026)
+
+Khi không cài được k3s (cần sudo), có thể dựng cụm một nút bằng k3d trên Docker Desktop. Đây là cách chạy thay thế đã thử,
+không phải cấu hình chuẩn của handbook:
+
+- Tạo cụm `k3d cluster create napas` với `--disable=traefik`, các tham số kubelet như cấu hình k3s, cổng `38000:38000@loadbalancer`,
+  `38030:38030@loadbalancer` và `--registry-config` trỏ mirror `localhost:15000` tới `http://napas-registry:5000`;
+  ghi kubeconfig vào `~/.kube/k3s-napas.yaml`, nối container `napas-registry` vào mạng `k3d-napas`.
+- Docker Desktop không bind được cổng lên `172.17.0.1`: chạy `deploy/k8s/up.sh` với `HOST_BRIDGE_IP=127.0.0.1`,
+  rồi sửa ConfigMap `napas-bank-directory` sang `http://192.168.65.254:<cổng>` (`host.docker.internal`) và khởi động lại
+  `switching`, `switching-worker` để pod gọi được adapter ngân hàng.
+- Trong Git Bash, đặt `MSYS_NO_PATHCONV=1` để `/app/...` không bị đổi thành đường dẫn Windows, và đặt `KUBECONFIG` dạng `C:/...`.
+- Khi chạy script, đặt `HOST_BRIDGE_IP=127.0.0.1`, `NAPAS_E2E_KUBECONFIG=C:/Users/<user>/.kube/k3s-napas.yaml`
+  và `NAPAS_E2E_BANK_<X>_URL=http://127.0.0.1:<cổng>`; trên Windows `localhost` thử IPv6 trước nên mỗi kết nối mới chậm khoảng 2 giây.
 
 ## Chạy
 

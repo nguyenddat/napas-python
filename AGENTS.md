@@ -40,6 +40,7 @@ Khóa ghi hẹp (sender+nonce, sender+MsgId, UETR, payment; sequence riêng), ou
 Mọi API ghi bắt buộc `Idempotency-Key` (UUID, lưu 7 ngày, `.14` bảng `idempotency_records`), tách khỏi chống trùng nghiệp vụ (MsgId/UETR/receipt/payment_id);
 nonce chỉ chống replay. Envelope ký gateway là V2 (ký cả khóa), `.15` thêm UETR; đọc `docs/handbook/idempotency.md` trước khi sửa.
 Head `.16` thêm `settlement_attempts`: quyết toán FIFO, lịch sử lần thử, worker opt-in `settlement_worker.py`.
+E2E bằng chứng từng luồng tại `ops/e2e/` (thao tác thật trên cụm dev); đọc `docs/handbook/kiem-thu-e2e.md` trước khi sửa hoặc chạy.
 Đọc `docs/services/gateway/handbook/modules/ingress/api-ban-giao-tu-dong.md` trước khi sửa delivery/recovery; FAILED không phải REJECTED.
 Phân tích module theo nghiệp vụ trước khi quyết định cách chia service và công nghệ.
 

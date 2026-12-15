@@ -268,7 +268,7 @@ Thay đổi ([API quyết toán](../services/settlement/handbook/modules/settlem
 | Unit test các service khác | gateway 43, participants 53, switching 21, ngân hàng demo 24, database 14 (thêm kiểm tra bù lần thử LEGACY và `alembic check`): đạt |
 | Frontend | typecheck, lint, `node --test` (đối soát, diễn giải lỗi quyết toán), build image: đạt |
 | `deploy/k8s/up.sh` | Exit 0; migration lên `a10d00000016`; `settlement-autosettle` 0/0 |
-| **E2E luồng 4 trên k3s** (`/tmp/napas-audit/k8s_e2e_settlement.py`, ngoài source) | **Toàn bộ PASS, `E2E_FLOW4=PASS`** (chi tiết bên dưới) |
+| **E2E luồng 4 trên k3s** (`/tmp/napas-audit/k8s_e2e_settlement.py`, nay là `ops/e2e/flow4_settlement.py`) | **Toàn bộ PASS, `E2E_FLOW4=PASS`** (chi tiết bên dưới) |
 | Chạy lại luồng 1 (`flow1_runtime_pg.py`) | 49/49 PASS |
 | Chạy lại luồng 2 E2E k3s | `E2E_FLOW2=PASS` |
 | Chạy lại luồng 3 E2E k3s | 26/26 PASS |
@@ -296,7 +296,7 @@ Chưa chạy bước quyết toán trên Docker dev (chỉ k3s); chưa click gia
 ## Kịch bản bổ sung: mất phản hồi ghi có và đồng thời cùng khóa (15/12/2026)
 
 Hai kịch bản còn thiếu khi rà soát phạm vi trước báo cáo cuối, chạy trên k3s + PostgreSQL HA, ngân hàng là deployment Docker riêng
-(`/tmp/napas-audit/k8s_e2e_resilience.py`, ngoài source). Để tái lập mất phản hồi, ngân hàng demo có thêm cấu hình chỉ dùng cho kiểm thử
+(`/tmp/napas-audit/k8s_e2e_resilience.py`, nay là `ops/e2e/resilience.py`). Để tái lập mất phản hồi, ngân hàng demo có thêm cấu hình chỉ dùng cho kiểm thử
 `BANK_DEMO_FAULT_CREDIT_RESPONSE_DELAY` (mặc định 0): ghi có commit xong mới chờ rồi trả lời; lần phát lại không bị trễ
 ([README demo](../../src_demo/README.md), unit test `test_fault_delay_answers_after_commit_and_retry_replays_without_second_credit`, demo 25 test đạt).
 
@@ -311,6 +311,23 @@ Hai kịch bản còn thiếu khi rà soát phạm vi trước báo cáo cuối,
 
 Kết quả: `E2E_RESILIENCE=PASS` (23 kiểm tra). Giới hạn: độ trễ giả lập chỉ mô phỏng mất phản hồi HTTP sau khi ghi có,
 không mô phỏng mất gói ở tầng mạng, phân vùng mạng hay ngân hàng nhận trả kết quả trái ngược.
+
+## Đưa kịch bản E2E vào source (15/12/2026)
+
+Các script trước đây nằm ngoài source tại `/tmp/napas-audit/` được chuyển vào [`ops/e2e/`](../../ops/e2e/) để chạy lại được
+([hướng dẫn](../handbook/kiem-thu-e2e.md)). Phần lặp lại tách vào `harness.py`; địa chỉ, kubeconfig và mật khẩu demo đổi được qua biến môi trường.
+Giữ nguyên các kiểm tra; bỏ `--build` khi khởi động lại ngân hàng B vì image đã có cấu hình chèn lỗi. Chạy lại trên HEAD 9e36a5e, cụm k3s và PostgreSQL HA:
+
+| Script (tên cũ) | Kết quả |
+| --- | --- |
+| `flow1_member_auth.py` (`flow1_runtime_pg.py`) | 49/49 PASS |
+| `flow2_switching.py` (`k8s_e2e_otp.py`) | 23 PASS, `E2E_FLOW2=PASS` |
+| `flow3_clearing.py` (`k8s_e2e_clearing_otp.py`) | 26 PASS, `E2E_CLEARING=PASS` |
+| `flow4_settlement.py` (`k8s_e2e_settlement.py`) | 45 PASS, `E2E_FLOW4=PASS`; đối soát cân bằng (118 bút toán, 58 lần thử) |
+| `resilience.py` (`k8s_e2e_resilience.py`) | 23 PASS, `E2E_RESILIENCE=PASS` |
+
+Sau khi chạy: `settlement-autosettle` 0 bản, `settlement-cutoff` 2 bản, `switching-worker` 1 bản, gateway 3 bản,
+ngân hàng B chạy với `BANK_DEMO_FAULT_CREDIT_RESPONSE_DELAY=0`. Các bản Docker E2E cũ (`docker_e2e_*.py`) đã được thay bằng bản k3s, không đưa vào source.
 
 ## Luồng 1 — ranh giới và điều kiện nghiệm thu local
 

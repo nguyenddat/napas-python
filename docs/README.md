@@ -6,6 +6,7 @@
 | [Handbook chung](handbook/README.md) | Kiến trúc workspace, quy ước và setup chung |
 | [Luồng 1: xác thực ngân hàng tại gateway](handbook/luong-1-xac-thuc-thanh-vien.md) | Tiền đề membership/key, chữ ký ngân hàng, replay và giới hạn local |
 | [Checklist nghiệp vụ theo thứ tự](reports/2026-12-13-business-flow-checklist.md) | Gate gateway authentication → switching → clearing → settlement; bằng chứng riêng từng luồng |
+| [Kiểm thử E2E](handbook/kiem-thu-e2e.md) | Kịch bản `ops/e2e/` theo bốn luồng và chịu lỗi, điều kiện chạy, tác động lên cụm dev |
 | [Coverage sequence diagrams](reports/2026-12-13-sequence-diagrams.md) | Source PlantUML, SVG, render local và phần đang chờ gate |
 | [Hợp đồng thanh toán local](handbook/backend-frontend-integration.md) | Switching, settlement (bù trừ, sổ quyết toán giả), trạng thái và API cho frontend |
 | [Quyết toán local (luồng 4)](services/settlement/handbook/modules/settlement/api-quyet-toan.md) | Quyết toán FIFO, lịch sử lần thử, worker tự động opt-in, đối soát; đã duyệt gate 15/12/2026 |

@@ -5,7 +5,7 @@
 - **Tên luồng:** tra cứu tên chủ tài khoản nhận trước khi chuyển tiền liên ngân hàng.
 - **Module sở hữu:** gateway `ingress` (cửa vào có ký), switching `payments` (định tuyến), adapter ngân hàng nhận.
 - **Trạng thái:** đã triển khai cho profile LOCAL_ED25519 (envelope V2) và ngân hàng demo; chưa phải dịch vụ tra cứu của rail thật.
-- **Ngày cập nhật:** 13/12/2026.
+- **Ngày cập nhật:** 15/12/2026 (khoang luồng riêng ở adapter ngân hàng demo).
 - **Tác nhân và mục đích:** khách hàng ngân hàng gửi nhập số tài khoản và chọn ngân hàng nhận. Ngân hàng gửi hỏi NAPAS,
   NAPAS định tuyến tới ngân hàng nhận, ngân hàng nhận trả tên hiển thị. Khách hàng không tự gõ tên người nhận.
 - **Endpoint:**
@@ -135,6 +135,7 @@ alt một bên chưa ACTIVE
   A --> C: 409 ngân hàng nhận tạm thời không nhận
 end
 S -> B: POST {inquiry_id, source_bank, destination_bank, account_number}\nX-Switch-Key
+note right of B: chạy trên khoang luồng riêng cho NAPAS (16 luồng),\nkhông xếp hàng sau yêu cầu khách hàng đang chờ NAPAS
 B -> DB: SELECT tên chủ tài khoản theo số tài khoản (chỉ đọc)
 B --> S: FOUND + tên hiển thị / NOT_FOUND
 alt timeout, lỗi mạng hoặc sai hợp đồng
@@ -171,6 +172,12 @@ Không có transaction nào cần commit/rollback, và không có retry tự đ�
 ## Quyết định thiết kế và giới hạn
 
 - Định tuyến qua NAPAS: ngân hàng gửi chỉ biết gateway, giống luồng thanh toán. Switching dùng cùng danh bạ `BANK_ENDPOINTS/BANK_KEYS`.
+- Khoang luồng riêng (bulkhead, sửa 15/12/2026): adapter ngân hàng demo chạy tra cứu, ghi có và `/ready` từ NAPAS trên nhóm 16 luồng riêng,
+  tách khỏi nhóm luồng phục vụ khách hàng. Trước khi sửa, khi 500 khách hàng cùng tra cứu, nhóm luồng chung (40) của mỗi ngân hàng
+  kín vì khách hàng chờ NAPAS; tra cứu từ NAPAS tới ngân hàng nhận xếp hàng sau chính các yêu cầu đó, các ngân hàng chờ vòng lẫn nhau
+  tới hết thời gian chờ 5 giây và mọi tra cứu trả 503. Kiểm thử `InboundBulkheadTests` chặn hồi quy.
+- Thời gian chờ ở ba chặng bằng nhau (ngân hàng gửi → gateway 5 giây, gateway → switching 5 giây, switching → adapter 5 giây):
+  khi adapter trả gần sát 5 giây, switching vẫn ghi 200 nhưng gateway đã trả 503. Kết quả vẫn an toàn vì luồng chỉ đọc; chưa đặt ngân sách thời gian giảm dần.
 - NAPAS không lưu danh bạ chủ tài khoản. Dữ liệu chủ tài khoản thuộc ngân hàng nhận, nên tên luôn phản ánh sổ ngân hàng nhận tại thời điểm hỏi.
 - Yêu cầu chỉ đọc nên không ghi nonce. Một yêu cầu đã ký có thể bị phát lại trong cửa sổ 300 giây; kẻ phát lại chỉ nhận lại đúng kết quả đó.
 - Chưa giới hạn tần suất và chưa chống dò tìm (enumeration) số tài khoản. Chưa lưu nhật ký tra cứu để kiểm toán.

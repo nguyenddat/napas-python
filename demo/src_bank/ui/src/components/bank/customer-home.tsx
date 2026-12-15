@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowDownLeft, ArrowUpRight, Check, Copy, History, House, QrCode, RefreshCw, Send } from 'lucide-react'
 import { LiquidTabs } from '@/components/liquid-tabs'
 import { SegmentedControl } from '@/components/segmented-control'
@@ -8,9 +8,11 @@ import { Spinner } from '@/components/ui/spinner'
 import { ActivityList, ActivitySheet, GroupedActivityList, fromIncoming, fromTransfer, type Activity } from '@/components/bank/activity'
 import { BalanceCard } from '@/components/bank/balance-card'
 import { Feedback, type Message } from '@/components/bank/feedback'
+import { SmsBanner } from '@/components/bank/sms-banner'
 import { TopBar } from '@/components/bank/top-bar'
 import { TransferView } from '@/components/bank/transfer-view'
 import { api, type Account, type Bank, type Incoming, type Transfer, type User } from '@/lib/api'
+import { amount as plainAmount } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 type View = 'home' | 'transfer' | 'history'
@@ -28,6 +30,40 @@ const FILTERS = [
 ]
 
 type Props = { bank: Bank; user: User; onLogout: () => void }
+type Notice = { key: string; text: string; activity: Activity }
+
+const ascii = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D')
+const stamp = (value: string) => {
+  const date = new Date(value)
+  const pad = (part: number) => String(part).padStart(2, '0')
+  return `${pad(date.getHours())}:${pad(date.getMinutes())} ${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()}`
+}
+
+// Tin nhắn biến động số dư như ngân hàng thật gửi khi tiền vào (ghi có) hoặc tiền ra đã được trừ sổ (NAPAS xác nhận ACCEPTED).
+function balanceNotices(accounts: Account[], transfers: Transfer[], incoming: Incoming[]): Notice[] {
+  const sms = (account: Account | undefined, sign: string, value: number, time: string, memo: string) =>
+    `TK ${account?.number ?? ''} ${sign}${plainAmount(value)} VND luc ${stamp(time)}. SD: ${plainAmount(account?.available ?? 0)} VND. ND: ${ascii(memo)}`
+  return [
+    ...incoming
+      .filter((credit) => credit.status === 'ACCEPTED')
+      .map((credit) => ({
+        key: 'in-' + credit.payment_id,
+        time: credit.created_at,
+        text: sms(accounts.find((item) => item.number === credit.destination_number), '+', credit.amount, credit.created_at, credit.memo || 'Nhan tien'),
+        activity: fromIncoming(credit),
+      })),
+    ...transfers
+      .filter((transfer) => transfer.payment_status === 'ACCEPTED')
+      .map((transfer) => ({
+        key: 'out-' + transfer.id,
+        time: transfer.created_at,
+        text: sms(accounts.find((item) => item.id === transfer.account_id), '-', transfer.amount, transfer.created_at, transfer.memo || 'Chuyen tien'),
+        activity: fromTransfer(transfer),
+      })),
+  ]
+    .sort((a, b) => a.time.localeCompare(b.time))
+    .map(({ key, text, activity }) => ({ key, text, activity }))
+}
 
 export function CustomerHome({ bank, user, onLogout }: Props) {
   const [accounts, setAccounts] = useState<Account[]>([])
@@ -40,6 +76,8 @@ export function CustomerHome({ bank, user, onLogout }: Props) {
   const [receiving, setReceiving] = useState(false)
   const [message, setMessage] = useState<Message | null>(null)
   const [refreshing, setRefreshing] = useState(false)
+  const [notice, setNotice] = useState<Notice | null>(null)
+  const seen = useRef<Set<string> | null>(null)
 
   const refresh = useCallback(async () => {
     const [nextAccounts, nextTransfers, nextIncoming] = await Promise.all([
@@ -50,7 +88,18 @@ export function CustomerHome({ bank, user, onLogout }: Props) {
     setAccounts(nextAccounts)
     setTransfers(nextTransfers)
     setIncoming(nextIncoming)
+    // Lần tải đầu sau đăng nhập chỉ ghi nhận các biến động đã có; các lần sau báo biến động mới nhất như tin nhắn đến.
+    const notices = balanceNotices(nextAccounts, nextTransfers, nextIncoming)
+    if (seen.current === null) {
+      seen.current = new Set(notices.map((item) => item.key))
+      return
+    }
+    const known = seen.current
+    const fresh = notices.filter((item) => !known.has(item.key))
+    fresh.forEach((item) => known.add(item.key))
+    if (fresh.length) setNotice(fresh.at(-1)!)
   }, [])
+  const dismissNotice = useCallback(() => setNotice(null), [])
 
   useEffect(() => {
     refresh().catch((error: Error) => setMessage({ tone: 'error', text: error.message }))
@@ -88,8 +137,28 @@ export function CustomerHome({ bank, user, onLogout }: Props) {
     { label: 'Lịch sử', icon: History, onClick: () => go('history', 'all') },
   ]
 
+  const banner = notice && (
+    <SmsBanner
+      key={notice.key}
+      sender={bank.name}
+      text={notice.text}
+      onOpen={() => {
+        if (view !== 'transfer') setSelected(notice.activity)
+        setNotice(null)
+      }}
+      onDismiss={dismissNotice}
+    />
+  )
+
   // Chuyển tiền là luồng nhiều bước toàn màn hình, không hiện thanh điều hướng chính.
-  if (view === 'transfer') return <TransferView bank={bank} user={user} accounts={accounts} onSent={refresh} onDone={() => go('home')} />
+  if (view === 'transfer') {
+    return (
+      <>
+        <TransferView bank={bank} user={user} accounts={accounts} onSent={refresh} onDone={() => go('home')} onExit={onLogout} />
+        {banner}
+      </>
+    )
+  }
 
   return (
     <div className="relative flex min-h-dvh flex-col bg-background">
@@ -164,6 +233,7 @@ export function CustomerHome({ bank, user, onLogout }: Props) {
 
       <ActivitySheet activity={selected} onClose={() => setSelected(null)} />
       <ReceiveSheet open={receiving} onClose={() => setReceiving(false)} user={user} accounts={accounts} />
+      {banner}
     </div>
   )
 }

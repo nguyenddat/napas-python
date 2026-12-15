@@ -4,6 +4,8 @@ export type User = { id: number; username?: string; name: string; bank: string; 
 export type Account = { id: number; bank: string; number: string; available: number; balance: number; held: number }
 export type Transfer = {
   id: string
+  request_id: string
+  account_id: number
   amount: number
   recipient_name: string
   status: string

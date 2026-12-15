@@ -1,12 +1,15 @@
 import json
 import time
 import unicodedata
+from collections.abc import Callable
 from datetime import UTC, datetime
+from functools import partial
 from hashlib import sha256
 from secrets import compare_digest
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
+import anyio
 from config import BANK_CODE_PATTERN, get_settings
 from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
@@ -14,9 +17,16 @@ from store import connect
 
 router = APIRouter(prefix="/internal/switch", tags=["napas-adapter"])
 MAX_BALANCE = 9_000_000_000_000_000
+# Khoang luồng riêng (bulkhead) cho yêu cầu NAPAS gọi vào: luồng chung có thể đang kẹt vì khách hàng chờ NAPAS
+# (tra cứu, gửi lệnh); nếu yêu cầu từ NAPAS xếp hàng sau đó, các ngân hàng chờ vòng lẫn nhau tới hết thời gian chờ.
+INBOUND_LIMITER = anyio.CapacityLimiter(16)
 
 
-def require_switch(x_switch_key: Annotated[str | None, Header(max_length=512)] = None) -> None:
+async def inbound(function: Callable[..., Any], *args: Any) -> Any:
+    return await anyio.to_thread.run_sync(partial(function, *args), limiter=INBOUND_LIMITER)
+
+
+async def require_switch(x_switch_key: Annotated[str | None, Header(max_length=512)] = None) -> None:
     key = get_settings().switch_key
     if key is None:
         raise HTTPException(503, "Chưa cấu hình khóa kết nối NAPAS của ngân hàng.")
@@ -57,14 +67,18 @@ def outcome(row) -> dict:
 
 
 @router.get("/ready", dependencies=[Depends(require_switch)])
-def ready() -> dict:
+async def ready() -> dict:
+    return await inbound(check_ready)
+
+
+def check_ready() -> dict:
     with connect() as connection:
         connection.execute("SELECT payment_id FROM incoming_credits LIMIT 0")
         connection.execute("SELECT id FROM accounts LIMIT 0")
     return {"ready": True, "bank": get_settings().bank_code}
 
 
-def idempotency_key(idempotency_key: Annotated[str | None, Header(max_length=80)] = None) -> str:
+async def idempotency_key(idempotency_key: Annotated[str | None, Header(max_length=80)] = None) -> str:
     # NAPAS gửi khóa cố định suy ra từ payment_id; nhận UUID chuẩn chữ thường (cho phép dạng sf-string có ngoặc kép).
     raw = (idempotency_key or "").strip().strip('"')
     if not raw:
@@ -79,6 +93,10 @@ def idempotency_key(idempotency_key: Annotated[str | None, Header(max_length=80)
 
 
 @router.post("/credits", dependencies=[Depends(require_switch)])
+async def receive_credit(data: Credit, response: Response, key: Annotated[str, Depends(idempotency_key)]) -> dict:
+    return await inbound(credit, data, response, key)
+
+
 def credit(data: Credit, response: Response, key: Annotated[str, Depends(idempotency_key)]) -> dict:
     bank_code = get_settings().bank_code
     # 1. Chỉ nhận lệnh ghi có liên ngân hàng gửi tới đúng ngân hàng này.
@@ -86,64 +104,74 @@ def credit(data: Credit, response: Response, key: Annotated[str, Depends(idempot
         raise HTTPException(422, "Lệnh ghi có không thuộc ngân hàng nhận này.")
     fingerprint = sha256(json.dumps(data.model_dump(mode="json"), sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     with connect(write=True) as connection:
-        # 2. Lớp HTTP: cùng Idempotency-Key và cùng nội dung phát lại kết quả đã ghi; khác nội dung trả 422.
-        keyed = connection.execute("SELECT * FROM incoming_credits WHERE idempotency_key=%s", (key,)).fetchone()
-        if keyed:
-            if keyed["fingerprint"] != fingerprint:
-                raise HTTPException(422, {"code": "IDEMPOTENCY_KEY_REUSED", "message": "Idempotency-Key đã dùng cho lệnh ghi có khác."})
-            response.headers["Idempotent-Replayed"] = "true"
-            return outcome(keyed)
-        # 2.1. Lớp nghiệp vụ: cùng payment_id hoặc cùng ngân hàng gửi/MsgId trả lại kết quả cũ, khác nội dung trả 409.
-        existing = connection.execute(
-            "SELECT * FROM incoming_credits WHERE payment_id=%s OR (source_bank=%s AND message_id=%s)",
-            (str(data.payment_id), data.source_bank, data.message_id),
-        ).fetchall()
-        if existing:
-            if len(existing) != 1 or existing[0]["fingerprint"] != fingerprint:
-                raise HTTPException(409, "Lệnh ghi có đã tồn tại với nội dung hoặc payment_id khác.")
-            return outcome(existing[0])
-
-        # 3. Kiểm tra tài khoản nhận trong sổ của chính ngân hàng rồi ghi có cùng transaction với bằng chứng.
-        account = connection.execute("SELECT id, balance FROM accounts WHERE number=%s", (data.destination_number,)).fetchone()
-        if account is None:
-            status, reason = "REJECTED", "ACCOUNT_NOT_FOUND"
-        elif account["balance"] + data.amount > MAX_BALANCE:
-            status, reason = "REJECTED", "ACCOUNT_LIMIT_EXCEEDED"
-        else:
-            status, reason = "ACCEPTED", "CREDITED_LOCAL"
-            connection.execute("UPDATE accounts SET balance=balance+%s WHERE id=%s", (data.amount, account["id"]))
-        reference = "CR" + uuid4().hex
-        connection.execute(
-            "INSERT INTO incoming_credits (payment_id, reference, source_bank, message_id, fingerprint, account_id, source_number, debtor_name, "
-            "destination_number, amount, memo, status, reason, created_at, idempotency_key) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-            (
-                str(data.payment_id),
-                reference,
-                data.source_bank,
-                data.message_id,
-                fingerprint,
-                account["id"] if account else None,
-                data.source_number,
-                data.debtor_name,
-                data.destination_number,
-                data.amount,
-                data.memo,
-                status,
-                reason,
-                datetime.now(UTC).isoformat(),
-                key,
-            ),
-        )
-        result = {"payment_id": str(data.payment_id), "message_id": data.message_id, "status": status, "reference": reference, "reason": reason}
+        result, replayed = record_credit(connection, data, key, fingerprint)
+    if replayed == "key":
+        response.headers["Idempotent-Replayed"] = "true"
     # 4. Giả lập mất phản hồi (opt-in, chỉ để kiểm thử): ghi có đã commit, phản hồi đến muộn hơn timeout của switching.
-    delay = get_settings().fault_credit_response_delay
-    if delay:
-        time.sleep(delay)
+    # Mặc định lần phát lại trả ngay; bật fault_delay_replays thì phát lại cũng trễ (ngân hàng nhận chậm kéo dài).
+    settings = get_settings()
+    if settings.fault_credit_response_delay and (not replayed or settings.fault_delay_replays):
+        time.sleep(settings.fault_credit_response_delay)
     return result
 
 
+def record_credit(connection, data: Credit, key: str, fingerprint: str) -> tuple[dict, str | None]:
+    # 2. Lớp HTTP: cùng Idempotency-Key và cùng nội dung phát lại kết quả đã ghi; khác nội dung trả 422.
+    keyed = connection.execute("SELECT * FROM incoming_credits WHERE idempotency_key=%s", (key,)).fetchone()
+    if keyed:
+        if keyed["fingerprint"] != fingerprint:
+            raise HTTPException(422, {"code": "IDEMPOTENCY_KEY_REUSED", "message": "Idempotency-Key đã dùng cho lệnh ghi có khác."})
+        return outcome(keyed), "key"
+    # 2.1. Lớp nghiệp vụ: cùng payment_id hoặc cùng ngân hàng gửi/MsgId trả lại kết quả cũ, khác nội dung trả 409.
+    existing = connection.execute(
+        "SELECT * FROM incoming_credits WHERE payment_id=%s OR (source_bank=%s AND message_id=%s)",
+        (str(data.payment_id), data.source_bank, data.message_id),
+    ).fetchall()
+    if existing:
+        if len(existing) != 1 or existing[0]["fingerprint"] != fingerprint:
+            raise HTTPException(409, "Lệnh ghi có đã tồn tại với nội dung hoặc payment_id khác.")
+        return outcome(existing[0]), "business"
+
+    # 3. Kiểm tra tài khoản nhận trong sổ của chính ngân hàng rồi ghi có cùng transaction với bằng chứng.
+    account = connection.execute("SELECT id, balance FROM accounts WHERE number=%s", (data.destination_number,)).fetchone()
+    if account is None:
+        status, reason = "REJECTED", "ACCOUNT_NOT_FOUND"
+    elif account["balance"] + data.amount > MAX_BALANCE:
+        status, reason = "REJECTED", "ACCOUNT_LIMIT_EXCEEDED"
+    else:
+        status, reason = "ACCEPTED", "CREDITED_LOCAL"
+        connection.execute("UPDATE accounts SET balance=balance+%s WHERE id=%s", (data.amount, account["id"]))
+    reference = "CR" + uuid4().hex
+    connection.execute(
+        "INSERT INTO incoming_credits (payment_id, reference, source_bank, message_id, fingerprint, account_id, source_number, debtor_name, "
+        "destination_number, amount, memo, status, reason, created_at, idempotency_key) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        (
+            str(data.payment_id),
+            reference,
+            data.source_bank,
+            data.message_id,
+            fingerprint,
+            account["id"] if account else None,
+            data.source_number,
+            data.debtor_name,
+            data.destination_number,
+            data.amount,
+            data.memo,
+            status,
+            reason,
+            datetime.now(UTC).isoformat(),
+            key,
+        ),
+    )
+    return {"payment_id": str(data.payment_id), "message_id": data.message_id, "status": status, "reference": reference, "reason": reason}, None
+
+
 @router.post("/accounts/inquiry", dependencies=[Depends(require_switch)])
+async def receive_account_inquiry(data: AccountInquiry) -> dict:
+    return await inbound(account_inquiry, data)
+
+
 def account_inquiry(data: AccountInquiry) -> dict:
     bank_code = get_settings().bank_code
     # 1. Chỉ trả lời tra cứu tài khoản của chính ngân hàng này, do ngân hàng khác hỏi qua NAPAS.

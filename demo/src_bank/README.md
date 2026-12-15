@@ -176,6 +176,7 @@ Legacy unsigned không có status ký nên reconciler không chạy được; l�
 | `BANK_DEMO_HOST`, `BANK_DEMO_PORT` | `127.0.0.1`, `8010` | Địa chỉ/cổng, vừa là giao diện khách hàng vừa là adapter NAPAS |
 | `BANK_DEMO_SECURE_COOKIE` | `false` | Cho phép cookie trên HTTP loopback; cần true khi dùng HTTPS |
 | `BANK_DEMO_FAULT_CREDIT_RESPONSE_DELAY` | `0` (tắt), tối đa 60 giây | **Chỉ để kiểm thử mất phản hồi.** Adapter ghi có và commit xong mới chờ số giây này rồi trả lời; đặt lớn hơn timeout switching (5 giây) để NAPAS ghi UNKNOWN rồi gửi lại cùng Idempotency-Key. Lần phát lại không bị trễ. Docker: `BANK_DEMO_FAULT_CREDIT_RESPONSE_DELAY=8 docker compose -f deploy/bank/compose.yaml --env-file deploy/bank/bank-b.env up -d bank` |
+| `BANK_DEMO_FAULT_DELAY_REPLAYS` | `false` | **Chỉ để kiểm thử/demo ngân hàng nhận chậm kéo dài** (thêm 15/12/2026). Bật cùng độ trễ ở trên thì lần phát lại (cùng Idempotency-Key hoặc cùng payment) cũng trễ, nên NAPAS giữ lệnh UNKNOWN và tiếp tục gửi lại theo backoff cho tới khi tắt lỗi; vẫn không ghi có lần hai. Tắt lỗi (khởi động lại `bank` với độ trễ 0) thì lần gửi lại kế tiếp nhận ngay kết quả cũ. Cần tắt trước khi gateway hết 8 lượt giao (khoảng 4–5 phút), nếu không lệnh thành FAILED và phải requeue |
 
 ## Chức năng và trạng thái tiền
 
@@ -211,14 +212,37 @@ Component Hairline dùng thêm: `liquid-tabs` (thanh điều hướng dưới), 
 | Màn hình | Thành phần | Nội dung |
 | --- | --- | --- |
 | Đăng nhập | `components/bank/login-screen.tsx` | Tên đăng nhập, mật khẩu, lỗi từ server |
-| Trang chủ | `components/bank/customer-home.tsx`, `balance-card.tsx` | Số dư khả dụng (ẩn/hiện, tạm giữ khi có), thao tác nhanh, 5 giao dịch gần nhất, sheet "Nhận tiền" sao chép số tài khoản |
-| Chuyển tiền | `components/bank/transfer-view.tsx`, `sms-banner.tsx` | Toàn màn hình, 4 bước có thanh tiến trình (`steps`): chọn ngân hàng → số tài khoản (Enter/✓ hoặc rời ô nhập thì tra cứu, có tên thì tự sang bước sau) → số tiền và lời nhắn → OTP 6 số (`code-input`, tin nhắn mô phỏng ở đầu màn hình, chạm để điền) → biên lai tự cập nhật trạng thái (hỏi lại mỗi 1,5 giây, tối đa khoảng 60 giây) đến khi NAPAS chốt Thành công/Không thành công |
+| Trang chủ | `components/bank/customer-home.tsx`, `balance-card.tsx` | Số dư khả dụng (ẩn/hiện, tạm giữ khi có), thao tác nhanh, 5 giao dịch gần nhất, sheet "Nhận tiền" sao chép số tài khoản, tin nhắn biến động số dư |
+| Chuyển tiền | `components/bank/transfer-view.tsx`, `sms-banner.tsx` | Toàn màn hình, 4 bước có thanh tiến trình (`steps`): chọn ngân hàng → số tài khoản (Enter/✓ hoặc rời ô nhập thì tra cứu, có tên thì tự sang bước sau) → số tiền và lời nhắn → OTP 6 số (`code-input`, tin nhắn mô phỏng ở đầu màn hình, chạm để điền) → [màn hình khóa “đang xử lý”](#màn-hình-khóa-khi-chưa-có-kết-quả) cho tới khi có kết quả cuối, rồi biên lai Thành công/Không thành công |
 | Lịch sử | `components/bank/activity.tsx` | Gửi và nhận gộp theo ngày, lọc Tiền đi/Tiền đến, sheet chi tiết giao dịch |
 | Vận hành | `components/bank/operator-clearing.tsx` | Các phiên bù trừ, vị thế ròng và giao dịch từng phiên |
 
-Trạng thái cho khách hàng: `ACCEPTED` → Thành công; `RECEIVED`/`SUBMITTING` → Đang xử lý; `UNKNOWN` → Đang xác minh (tiền vẫn tạm giữ,
+Trạng thái cho khách hàng: `ACCEPTED` → Thành công; `RECEIVED`/`SUBMITTING`/`UNKNOWN` → Đang xử lý (tiền vẫn tạm giữ,
 không thực hiện lại); `REJECTED` → Không thành công (đã hoàn tiền giữ). "Đang xử lý" không phải chuyển thành công.
 Giao diện tự làm mới mỗi 5 giây. Phát triển bằng `npm run dev --prefix demo/src_bank/ui` (proxy `/api` tới `127.0.0.1:8010`).
+
+**Tin nhắn biến động số dư** (đã triển khai 15/12/2026): sau lần tải đầu tiên khi đăng nhập, mỗi lần làm mới nếu có tiền đến `ACCEPTED`
+hoặc lệnh chuyển đi vừa được NAPAS xác nhận `ACCEPTED` (đã trừ sổ) thì giao diện hiện một tin nhắn mô phỏng ở đầu màn hình, dạng
+`TK <số tài khoản> +/-<số tiền> VND luc <giờ ngày>. SD: <số dư khả dụng> VND. ND: <nội dung>`. Chạm tin nhắn mở chi tiết giao dịch.
+Đây chỉ là hiển thị trên giao diện; demo không gửi SMS thật. Lệnh còn giữ chỗ không tạo tin nhắn vì sổ chưa đổi.
+
+### Màn hình khóa khi chưa có kết quả
+
+**Đã triển khai** 15/12/2026, chỉ ở giao diện; API và ngữ nghĩa giữ tiền không đổi. Sau khi khách hàng nhập đủ OTP:
+
+| Phản hồi của `POST /api/transfers` | Giao diện |
+| --- | --- |
+| 410/422 (sai, hết hạn, đã dùng mã), 409 (thiếu số dư, trùng mã yêu cầu khác nội dung), 404, 403 | Từ chối chắc chắn trước khi giữ tiền: giữ màn hình OTP và báo lỗi như trước |
+| 200, lệnh `REJECTED` hoặc đã có `payment_status` | Biên lai kết quả cuối, có “Về trang chủ” và “Giao dịch mới” |
+| 200, lệnh `SUBMITTING`/`UNKNOWN`/`RECEIVED` chưa có kết quả cuối | Khóa màn hình: “Đang xử lý” (chưa có receipt) hoặc “Đang chờ xác nhận” (NAPAS đã tiếp nhận) |
+| Mất kết nối, quá 20 giây không phản hồi, 5xx | Khóa màn hình “Đang xử lý”: chưa biết lệnh đã được tạo hay chưa |
+
+Màn hình khóa không có nút quay lại, nhập lại OTP, gửi lại hay sửa lệnh. Lối ra duy nhất là nút **Thoát**, chọn nghĩa
+**đăng xuất** (kết thúc phiên như đóng ứng dụng ngân hàng thật; vào lại phải đăng nhập). Trong lúc khóa, giao diện vẫn hỏi lại
+`GET /api/transfers` (1,5 giây trong khoảng 60 giây đầu, sau đó 5 giây) theo mã lệnh hoặc `request_id`; khi lệnh có kết quả cuối thì
+mở khóa và hiện biên lai. Khi khóa, mã ý định trong sessionStorage bị xóa: lệnh tạo sau đó, kể cả cùng nội dung, luôn có
+`request_id` mới, tức là một lệnh mới. Lệnh cũ vẫn giữ tiền, hiện “Đang xử lý” trong Lịch sử; số dư khả dụng đã trừ khoản giữ.
+Việc hoàn tất lệnh cũ do `reconciler.py` đảm nhận: gửi lại đúng bytes với cùng Idempotency-Key, rồi chốt theo status ký của NAPAS.
 
 ## Xác thực OTP khi chuyển tiền
 
@@ -276,7 +300,22 @@ else lệnh mới
     API -> G: gửi pacs.008 đã ký
     G --> API: RECEIVED / REJECTED / lỗi
     API -> DB: lưu trạng thái tiếp nhận
-    API --> UI: 200 lệnh (biên lai "Đang xử lý" nếu RECEIVED)
+    API --> UI: 200 lệnh
+  end
+end
+alt 200 và lệnh đã có kết quả cuối (REJECTED tại gateway)
+  UI --> C: biên lai, cho phép về trang chủ hoặc giao dịch mới
+else 200 SUBMITTING/UNKNOWN/RECEIVED, hoặc mất kết nối, quá 20 giây, 5xx
+  UI -> UI: xóa mã ý định; khóa màn hình "Đang xử lý"/"Đang chờ xác nhận"
+  loop đến khi có kết quả cuối hoặc khách hàng thoát
+    UI -> API: GET /api/transfers (theo mã lệnh hoặc request_id)
+    API --> UI: trạng thái hiện tại
+  end
+  alt khách hàng bấm Thoát
+    UI -> API: POST /api/logout
+    note over UI, API: lệnh cũ vẫn giữ tiền; reconciler gửi lại cùng bytes/Idempotency-Key\nlệnh tạo sau khi đăng nhập lại có request_id mới
+  else có kết quả cuối
+    UI --> C: biên lai Thành công / Không thành công
   end
 end
 @enduml
@@ -311,6 +350,11 @@ Nhận lệnh ghi có (`POST /internal/switch/credits`):
 2. Bắt buộc header `Idempotency-Key` (thiếu/sai 400). `khóa dòng bank_meta bằng SELECT FOR UPDATE`: cùng khóa cùng nội dung trả kết quả đã ghi kèm `Idempotent-Replayed: true`,
    khác nội dung 422 `IDEMPOTENCY_KEY_REUSED`; sau đó chống trùng theo `payment_id` hoặc ngân hàng gửi/MsgId: cùng nội dung trả lại kết quả cũ, khác nội dung trả 409.
 3. Tài khoản nhận tồn tại và trong hạn mức thì ghi có; ghi `incoming_credits` cùng transaction rồi trả `ACCEPTED/REJECTED` + `reference`.
+
+Khoang luồng riêng cho NAPAS gọi vào (sửa 15/12/2026): `/internal/switch/credits`, `/accounts/inquiry` và `/ready` là handler async,
+phần đồng bộ (DB) chạy trên `INBOUND_LIMITER` 16 luồng, tách khỏi nhóm 40 luồng mặc định phục vụ khách hàng. Khách hàng tra cứu/gửi lệnh
+giữ luồng chung trong lúc chờ NAPAS; nếu yêu cầu từ NAPAS xếp hàng chung, các ngân hàng chờ vòng lẫn nhau tới hết thời gian chờ
+(đo ở KB-03 S1 với 500 khách hàng: mọi tra cứu 503, ngân hàng ngừng tạo lệnh). Kiểm thử `InboundBulkheadTests`.
 
 Chốt kết quả (reconciler): chỉ lấy lệnh `RECEIVED` có receipt chưa có kết quả; gọi `POST /v1/gateway/status` có chữ ký;
 `ACCEPTED/REJECTED` kèm `payment_id` thì `banking.finalize` ghi `transfer_outcomes` và trừ sổ (nếu ACCEPTED) trong một transaction khóa ghi,

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { BadgeCheck, Check, ChevronLeft, ChevronRight, Landmark, ShieldCheck, Wallet } from 'lucide-react'
+import { BadgeCheck, Check, ChevronLeft, ChevronRight, Landmark, LogOut, ShieldCheck, Wallet } from 'lucide-react'
 import { AmountField } from '@/components/amount-field'
 import { CodeInput } from '@/components/code-input'
 import { Input } from '@/components/input'
@@ -17,15 +17,19 @@ import { cn } from '@/lib/utils'
 const ACCOUNT_PATTERN = /^[A-Za-z0-9-]{4,34}$/
 const PRESETS = [100_000, 500_000, 1_000_000]
 const STEPS = [{ label: 'Ngân hàng' }, { label: 'Người nhận' }, { label: 'Số tiền' }, { label: 'Xác thực' }]
-const UNCERTAIN = '\nNếu chưa chắc lệnh đã được gửi, hãy kiểm tra Lịch sử trước khi thực hiện lại.'
+// Chờ tối đa 20 giây cho lệnh chuyển tiền; quá hạn coi như chưa rõ kết quả, không cho gửi lại.
+const SUBMIT_TIMEOUT = 20_000
 
 type Recipient = { bank: string; number: string; name: string }
 type Payload = { account_id: number; destination_bank: string; destination_number: string; recipient_name: string; amount: number; memo: string }
 type Challenge = { id: string; requestId: string; payload: Payload }
 type Issued = { challenge_id: string; expires_in: number; demo_code: string }
-type Props = { bank: Bank; user: User; accounts: Account[]; onSent: () => Promise<void>; onDone: () => void }
+type Props = { bank: Bank; user: User; accounts: Account[]; onSent: () => Promise<void>; onDone: () => void; onExit: () => void }
 
-export function TransferView({ bank, user, accounts, onSent, onDone }: Props) {
+// Lệnh đã có kết quả cuối: NAPAS chốt ACCEPTED/REJECTED hoặc gateway từ chối ngay (đã giải phóng tiền giữ).
+const isFinal = (transfer: Transfer) => Boolean(transfer.payment_status) || transfer.status === 'REJECTED'
+
+export function TransferView({ bank, user, accounts, onSent, onDone, onExit }: Props) {
   const [step, setStep] = useState(0)
   const [forward, setForward] = useState(true)
   const [destinationBank, setDestinationBank] = useState('')
@@ -42,6 +46,8 @@ export function TransferView({ bank, user, accounts, onSent, onDone }: Props) {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<Message | null>(null)
   const [sent, setSent] = useState<Transfer | null>(null)
+  // Lệnh đã xác nhận OTP nhưng chưa nhận được phản hồi rõ ràng (mất kết nối, quá hạn, lỗi máy chủ): chưa biết đã tạo hay chưa.
+  const [unconfirmed, setUnconfirmed] = useState<Challenge | null>(null)
   const current = useRef(0)
   const latest = useRef('')
   const intentKey = 'bank-demo-intent-' + user.id
@@ -186,6 +192,7 @@ export function TransferView({ bank, user, accounts, onSent, onDone }: Props) {
       const transfer = await api<Transfer>('transfers', {
         method: 'POST',
         body: JSON.stringify({ ...challenge.payload, request_id: challenge.requestId, challenge_id: challenge.id, otp: code }),
+        signal: AbortSignal.timeout(SUBMIT_TIMEOUT),
       })
       sessionStorage.removeItem(intentKey)
       onSent().catch(() => {})
@@ -193,8 +200,16 @@ export function TransferView({ bank, user, accounts, onSent, onDone }: Props) {
       return true
     } catch (error) {
       const failure = error as ApiError
-      setMessage({ tone: 'error', text: failure.status === 410 || failure.status === 422 ? failure.message : failure.message + UNCERTAIN })
-      return false
+      // 4.1. Từ chối chắc chắn trước khi giữ tiền (sai/hết hạn OTP, thiếu số dư, dữ liệu sai): giữ nguyên màn hình như trước.
+      if (failure.status >= 400 && failure.status < 500) {
+        setMessage({ tone: 'error', text: failure.message })
+        return false
+      }
+      // 4.2. Chưa rõ kết quả: khóa màn hình "đang xử lý", không cho nhập lại OTP hay gửi lại; lệnh mới phải dùng mã yêu cầu mới.
+      sessionStorage.removeItem(intentKey)
+      setUnconfirmed(challenge)
+      onSent().catch(() => {})
+      return true
     }
   }
 
@@ -213,30 +228,51 @@ export function TransferView({ bank, user, accounts, onSent, onDone }: Props) {
     go(0)
   }
 
-  // Biên nhận theo dõi lệnh vừa gửi: NAPAS xử lý và ngân hàng chốt kết quả sau vài giây, không cần thao tác thêm.
-  const pending = sent !== null && sent.status === 'RECEIVED' && !sent.payment_status
+  // Lệnh chưa có kết quả cuối thì màn hình bị khóa: không nhập lại OTP, không sửa hay gửi lại; khách hàng chỉ có thể thoát.
+  const waiting = unconfirmed !== null || (sent !== null && !isFinal(sent))
+  const sentId = sent?.id
+  const requestId = unconfirmed?.requestId
+
+  // Theo dõi lệnh vừa gửi: ngân hàng tự gửi lại cùng khóa và chốt kết quả theo NAPAS, giao diện chỉ hỏi lại trạng thái.
   useEffect(() => {
-    if (!pending || !sent) return
+    if (!waiting) return
     let tries = 0
     let timer = 0
+    let stopped = false
     const poll = async () => {
       tries += 1
-      const latest = await api<Transfer[]>('transfers')
-        .then((items) => items.find((item) => item.id === sent.id))
-        .catch(() => undefined)
-      if (latest?.payment_status) {
+      const items = await api<Transfer[]>('transfers').catch(() => undefined)
+      if (stopped) return
+      const latest = items?.find((item) => (sentId ? item.id === sentId : item.request_id === requestId))
+      if (latest) {
+        setUnconfirmed(null)
         setSent(latest)
-        onSent().catch(() => {})
-      } else if (tries < 40) timer = window.setTimeout(poll, 1500)
+        if (isFinal(latest)) {
+          onSent().catch(() => {})
+          return
+        }
+      }
+      timer = window.setTimeout(poll, tries < 40 ? 1500 : 5000)
     }
     timer = window.setTimeout(poll, 1000)
-    return () => window.clearTimeout(timer)
-  }, [pending, sent, onSent])
+    return () => {
+      stopped = true
+      window.clearTimeout(timer)
+    }
+  }, [waiting, sentId, requestId, onSent])
+
+  if (waiting) {
+    return (
+      <div className="flex min-h-dvh flex-col bg-background px-5 pt-[max(env(safe-area-inset-top),1.5rem)] pb-[max(env(safe-area-inset-bottom),1.5rem)]">
+        <Processing transfer={sent} pending={unconfirmed} user={user} onExit={onExit} />
+      </div>
+    )
+  }
 
   if (sent) {
     return (
       <div className="flex min-h-dvh flex-col bg-background px-5 pt-[max(env(safe-area-inset-top),1.5rem)] pb-[max(env(safe-area-inset-bottom),1.5rem)]">
-        <Receipt activity={fromTransfer(sent)} pending={pending} onNew={newTransfer} onDone={onDone} />
+        <Receipt activity={fromTransfer(sent)} onNew={newTransfer} onDone={onDone} />
       </div>
     )
   }
@@ -523,7 +559,65 @@ function SourceAccount({ accounts, accountId, source, onChange }: SourceProps) {
   )
 }
 
-function Receipt({ activity, pending, onNew, onDone }: { activity: Activity; pending: boolean; onNew: () => void; onDone: () => void }) {
+type ProcessingProps = { transfer: Transfer | null; pending: Challenge | null; user: User; onExit: () => void }
+
+// Màn hình khóa khi lệnh chưa có kết quả cuối. Không có nút quay lại, gửi lại hay sửa lệnh; lối ra duy nhất là thoát (đăng xuất).
+function Processing({ transfer, pending, user, onExit }: ProcessingProps) {
+  const received = transfer?.status === 'RECEIVED'
+  const title = received ? 'Đang chờ xác nhận' : 'Đang xử lý'
+  const note = received
+    ? 'NAPAS đã tiếp nhận lệnh và đang chờ ngân hàng nhận xác nhận. Số tiền được tạm giữ cho đến khi có kết quả cuối cùng.'
+    : transfer
+      ? 'Chưa nhận được kết quả từ NAPAS. Số tiền được tạm giữ, ngân hàng sẽ tự hoàn tất giao dịch này.'
+      : 'Chưa nhận được phản hồi cho giao dịch. Nếu giao dịch đã được ghi nhận, số tiền được tạm giữ và kết quả sẽ hiển thị trong Lịch sử.'
+  const fields: [string, string][] = transfer
+    ? fromTransfer(transfer).fields
+    : pending
+      ? [
+          ['Người nhận', pending.payload.recipient_name],
+          ['Ngân hàng', pending.payload.destination_bank],
+          ['Số tài khoản', pending.payload.destination_number],
+          ['Nội dung', pending.payload.memo || user.name + ' chuyển tiền'],
+        ]
+      : []
+  return (
+    <div className="flex flex-1 flex-col gap-4 pt-2" aria-busy="true">
+      <section className="relative overflow-hidden rounded-[30px] bg-card px-5 pt-8 pb-6 text-center shadow-xs ring-1 ring-border/60">
+        <div aria-hidden="true" className="pointer-events-none absolute -top-24 left-1/2 size-64 -translate-x-1/2 rounded-full bg-warning/60 blur-3xl" />
+        <div className="relative flex flex-col items-center">
+          <span className="grid size-16 place-items-center rounded-full bg-warning text-warning-foreground" aria-hidden="true">
+            <Spinner className="size-7" />
+          </span>
+          <p className="mt-4 text-[13px] font-medium text-warning-foreground" role="status" aria-live="polite">
+            {title}
+          </p>
+          <p className="mt-2 text-[15px] text-muted-foreground">Chuyển tiền đến {transfer?.recipient_name ?? pending?.payload.recipient_name}</p>
+          <p className="mt-1 text-[38px] leading-tight font-semibold tracking-[-0.03em] tabular-nums">
+            {money(transfer?.amount ?? pending?.payload.amount ?? 0)}
+          </p>
+          <p className="mt-3 max-w-[32ch] text-[13px] leading-relaxed text-pretty text-muted-foreground">{note}</p>
+        </div>
+      </section>
+      <dl className="rounded-[28px] bg-card px-5 shadow-xs ring-1 ring-border/60">
+        {fields.map(([label, value], index) => (
+          <div key={label} className={cn('flex justify-between gap-6 py-3.5 text-sm', index > 0 && 'border-t border-border/70')}>
+            <dt className="shrink-0 text-muted-foreground">{label}</dt>
+            <dd className={cn('min-w-0 text-right font-medium break-words', label === 'Mã giao dịch' && 'text-xs break-all text-muted-foreground')}>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="px-2 text-center text-[13px] leading-relaxed text-pretty text-muted-foreground">
+        Vui lòng không thực hiện lại giao dịch này. Bạn có thể thoát ứng dụng; kết quả sẽ được cập nhật trong Lịch sử.
+      </p>
+      <Button size="lg" variant="outline" onClick={onExit} className="mt-auto h-14 rounded-full bg-card text-base font-semibold">
+        <LogOut data-icon="inline-start" />
+        Thoát
+      </Button>
+    </div>
+  )
+}
+
+function Receipt({ activity, onNew, onDone }: { activity: Activity; onNew: () => void; onDone: () => void }) {
   return (
     <div className="flex flex-col gap-4 pt-2">
       <section className="relative overflow-hidden rounded-[30px] bg-card px-5 pt-8 pb-6 text-center shadow-xs ring-1 ring-border/60">
@@ -535,11 +629,6 @@ function Receipt({ activity, pending, onNew, onDone }: { activity: Activity; pen
           <p className="mt-5 text-[15px] text-muted-foreground">Chuyển tiền đến {activity.title}</p>
           <p className="mt-1 text-[38px] leading-tight font-semibold tracking-[-0.03em] tabular-nums">{money(activity.amount)}</p>
           <p className="mt-3 max-w-[32ch] text-[13px] leading-relaxed text-pretty text-muted-foreground">{activity.note}</p>
-          {pending && (
-            <p className="mt-3 flex items-center gap-2 text-[13px] text-muted-foreground" aria-live="polite">
-              <Spinner /> Đang chờ xác nhận từ ngân hàng nhận…
-            </p>
-          )}
         </div>
       </section>
       <dl className="rounded-[28px] bg-card px-5 shadow-xs ring-1 ring-border/60">

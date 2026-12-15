@@ -27,6 +27,7 @@ x-image: &image
     BANK_DEMO_ALLOW_DUAL_VIEW: "true"
     # Chỉ để kiểm thử mất phản hồi ghi có; mặc định 0 (tắt).
     BANK_DEMO_FAULT_CREDIT_RESPONSE_DELAY: ${BANK_DEMO_FAULT_CREDIT_RESPONSE_DELAY:-0}
+    BANK_DEMO_FAULT_DELAY_REPLAYS: ${BANK_DEMO_FAULT_DELAY_REPLAYS:-false}
 
 services:
   postgres:

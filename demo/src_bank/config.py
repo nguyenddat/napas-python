@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     reconcile_interval: float = Field(default=3, gt=0, le=300)
     # Chỉ để kiểm thử mất phản hồi: ghi có xong (đã commit) mới chờ trước khi trả lời switching. Mặc định 0 là tắt.
     fault_credit_response_delay: float = Field(default=0, ge=0, le=60)
+    # Bật thì lần phát lại (cùng khóa/cùng lệnh) cũng trễ như lần đầu: ngân hàng nhận chậm kéo dài cho tới khi tắt lỗi.
+    fault_delay_replays: bool = False
 
     def postgres_url(self) -> str:
         url = self.database_url.get_secret_value() if self.database_url else ""

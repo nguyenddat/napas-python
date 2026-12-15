@@ -118,6 +118,12 @@ Các ngân hàng có cookie phiên riêng theo mã và khác origin nên mở c�
    thiếu nguồn hiển thị số phải trả/có/thiếu của từng ngân hàng, kỳ vẫn chờ và lần thử được lưu ở “20 lần thử quyết toán gần nhất”.
    Nạp thêm rồi bấm lại (hoặc để worker `auto-settle` tự thử ở chu kỳ sau). Xem [luồng API quyết toán](../services/settlement/handbook/modules/settlement/api-quyet-toan.md).
 
+8. Ngân hàng B trả lời chậm kéo dài (demo trên giao diện, thêm 15/12/2026): khởi động lại `bank` của BANK_B với
+   `BANK_DEMO_FAULT_CREDIT_RESPONSE_DELAY=8 BANK_DEMO_FAULT_DELAY_REPLAYS=true` (cả lần gửi lại cũng trễ hơn hạn chờ 5 giây).
+   Chuyển 500.000 VND từ A sang B trên trang 38100: B ghi có ngay, màn hình A khóa ở “Đang chờ xác nhận” (chỉ có nút Thoát),
+   bảng “Lệnh gần đây” ở `/operator` hiện “Chưa rõ kết quả”. Khởi động lại `bank` của BANK_B với độ trễ 0 trong vòng khoảng 4 phút:
+   lần gửi lại kế tiếp nhận kết quả cũ, A thành công, B chỉ được cộng một lần.
+
 Kịch bản 1–5 và màn hình vận hành đã được kiểm tra tự động trên chính các deployment này ngày 13/12/2026.
 
 ## Onboarding giữa hai tổ chức

@@ -1,6 +1,8 @@
+import asyncio
 import base64
 import json
 import tempfile
+import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
@@ -8,6 +10,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
+import anyio
 import banking
 import gateway
 import httpx
@@ -123,6 +126,27 @@ class IncomingCreditTests(BankStoreCase):
         self.assertEqual((committed, sleep.call_count), ([before + 100000], 1))
         self.assertEqual((replay, self.balance("0867226364")), (first, before + 100000))
 
+    def test_fault_delay_replays_keeps_bank_slow_until_fault_is_turned_off(self) -> None:
+        # Ngân hàng nhận chậm kéo dài: phát lại cùng khóa hoặc cùng lệnh cũng trễ, nhưng không ghi có lần hai.
+        self.settings.fault_credit_response_delay, self.settings.fault_delay_replays = 9, True
+        data, key, before = self.credit(), str(uuid4()), self.balance("0867226364")
+        with patch("switching.time.sleep") as sleep:
+            first = self.post(data, key)
+            replay = self.post(data, key)
+            business = self.post(data, str(uuid4()))
+        self.assertEqual(sleep.call_count, 3)
+        self.assertEqual((replay, business, self.balance("0867226364")), (first, first, before + 100000))
+        # Tắt lỗi thì lần phát lại kế tiếp trả ngay kết quả cũ; khác nội dung vẫn bị từ chối, không trễ.
+        self.settings.fault_credit_response_delay = 0
+        with patch("switching.time.sleep") as sleep:
+            self.assertEqual(self.post(data, key), first)
+            with self.assertRaises(HTTPException) as caught:
+                self.post(data.model_copy(update={"amount": 1}), key)
+        self.assertEqual((sleep.call_count, caught.exception.status_code), (0, 422))
+        with connect() as connection:
+            rows = connection.execute("SELECT count(*) n FROM incoming_credits WHERE payment_id=%s", (str(data.payment_id),)).fetchone()
+        self.assertEqual(rows["n"], 1)
+
     def test_account_inquiry_returns_only_display_name_of_own_account(self) -> None:
         inquiry = {"inquiry_id": str(uuid4()), "source_bank": "BANK_A", "destination_bank": "BANK_B", "account_number": "0867226364"}
         with TestClient(app) as client:
@@ -147,6 +171,41 @@ class IncomingCreditTests(BankStoreCase):
             connection.execute("UPDATE accounts SET balance=9000000000000000 WHERE number='0867226364'")
         self.assertEqual(self.post(self.credit())["reason"], "ACCOUNT_LIMIT_EXCEEDED")
         self.assertEqual(self.balance("0867226364"), 9000000000000000)
+
+
+class InboundBulkheadTests(BankStoreCase, unittest.IsolatedAsyncioTestCase):
+    bank_code = "BANK_B"
+
+    async def test_napas_calls_are_answered_while_customer_threads_wait_on_napas(self) -> None:
+        # Mọi luồng chung đang bận (khách hàng chờ NAPAS trả lời) thì tra cứu/ghi có từ NAPAS vẫn chạy trên khoang luồng riêng.
+        anyio.to_thread.current_default_thread_limiter().total_tokens = 1
+        release = threading.Event()
+        busy = asyncio.create_task(anyio.to_thread.run_sync(release.wait))
+        await asyncio.sleep(0.05)
+        ok = {"X-Switch-Key": "x" * 32}
+        inquiry = {"inquiry_id": str(uuid4()), "source_bank": "BANK_A", "destination_bank": "BANK_B", "account_number": "0867226364"}
+        credit = {
+            "payment_id": str(uuid4()),
+            "message_id": "D" + uuid4().hex,
+            "source_bank": "BANK_A",
+            "source_number": "0967231469",
+            "destination_bank": "BANK_B",
+            "destination_number": "0867226364",
+            "amount": 100000,
+            "currency": "VND",
+            "memo": "Tiền đến khi tải cao",
+        }
+        try:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://bank") as client:
+                found = await asyncio.wait_for(client.post("/internal/switch/accounts/inquiry", json=inquiry, headers=ok), timeout=5)
+                credited = await asyncio.wait_for(
+                    client.post("/internal/switch/credits", json=credit, headers={**ok, "Idempotency-Key": str(uuid4())}), timeout=5
+                )
+                refused = await asyncio.wait_for(client.post("/internal/switch/accounts/inquiry", json=inquiry), timeout=5)
+        finally:
+            release.set()
+            await busy
+        self.assertEqual((found.json()["status"], credited.json()["status"], refused.status_code), ("FOUND", "ACCEPTED", 401))
 
 
 class SenderFinalizationTests(BankStoreCase):

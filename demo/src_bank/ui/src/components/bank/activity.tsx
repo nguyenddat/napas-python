@@ -6,12 +6,14 @@ import { cn } from '@/lib/utils'
 
 // Trạng thái hiển thị cho khách hàng. RECEIVED/UNKNOWN/SUBMITTING vẫn là "đang xử lý": tiền chỉ tạm giữ, chưa phải chuyển thành công.
 type Tone = 'done' | 'pending' | 'failed'
+// SUBMITTING/UNKNOWN: chưa có xác nhận tiếp nhận của NAPAS; ngân hàng tự gửi lại đúng lệnh cũ, khách hàng không cần và không nên thực hiện lại.
+const HELD_NOTE = 'Chưa nhận được kết quả từ NAPAS. Số tiền được tạm giữ, ngân hàng sẽ tự hoàn tất giao dịch; vui lòng không thực hiện lại.'
 const OUTGOING: Record<string, { label: string; tone: Tone; note: string }> = {
   ACCEPTED: { label: 'Thành công', tone: 'done', note: 'Người nhận đã được ghi có.' },
   REJECTED: { label: 'Không thành công', tone: 'failed', note: 'Giao dịch không thực hiện được. Số tiền tạm giữ đã được hoàn lại tài khoản.' },
-  RECEIVED: { label: 'Đang xử lý', tone: 'pending', note: 'Số tiền đang được tạm giữ cho đến khi có kết quả cuối cùng.' },
-  SUBMITTING: { label: 'Đang xử lý', tone: 'pending', note: 'Số tiền đang được tạm giữ cho đến khi có kết quả cuối cùng.' },
-  UNKNOWN: { label: 'Đang xác minh', tone: 'pending', note: 'Ngân hàng đang xác minh kết quả. Số tiền được tạm giữ, vui lòng không thực hiện lại giao dịch.' },
+  RECEIVED: { label: 'Đang xử lý', tone: 'pending', note: 'NAPAS đã tiếp nhận, đang chờ ngân hàng nhận xác nhận. Số tiền được tạm giữ cho đến khi có kết quả cuối cùng.' },
+  SUBMITTING: { label: 'Đang xử lý', tone: 'pending', note: HELD_NOTE },
+  UNKNOWN: { label: 'Đang xử lý', tone: 'pending', note: HELD_NOTE },
 }
 
 export type Activity = {

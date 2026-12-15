@@ -8,7 +8,7 @@ Mỗi service có `pyproject.toml`, mã Python và cấu hình cục bộ; công
 Đã chốt một database toàn cục dùng chung cho bài tập lớn; không tự tách database/tài khoản riêng theo service.
 Giữ trách nhiệm bảng/repository rõ ràng theo module. Schema dùng một lịch sử Alembic và một head chung;
 cấu hình/migration nằm tại `database/` cùng cấp `services/`, đã có migration bảng `ingress_receipts`; đã chốt chỉ PostgreSQL (psycopg),
-ghi dùng `begin_write` khóa advisory theo service, test dùng `NAPAS_TEST_DATABASE_URL` tạo DB tạm; bank demo vẫn SQLite riêng.
+ghi dùng `begin_write` khóa advisory theo service, test dùng `NAPAS_TEST_DATABASE_URL` tạo DB tạm; mỗi ngân hàng demo có PostgreSQL riêng.
 Service participants sở hữu hồ sơ đăng ký, phê duyệt/từ chối, thành viên và lịch sử trạng thái; revision `a10d00000003` nối head `.02`.
 Đọc `docs/services/participants/handbook/README.md` và setup/API/dữ liệu liên quan khi sửa service này.
 API nghiệp vụ participants chỉ dành cho quản trị, xác thực `X-Admin-Key` với `NAPAS_PARTICIPANTS_ADMIN_KEY`; thiếu cấu hình phải từ chối.
@@ -127,6 +127,9 @@ Phân biệt đăng nhập cổng thành viên, xác thực ngân hàng gửi t�
 - `docs/business/` giữ phân tích nghiệp vụ toàn hệ thống; `docs/handbook/` giữ hướng dẫn workspace và quy ước chung.
   `docs/services/<ten_service>/handbook/` giữ kiến trúc, setup, dữ liệu, module và từng luồng API của service, theo cách viết hiện tại.
   `docs/reports/` dành cho báo cáo theo yêu cầu, không bắt buộc tạo báo cáo cho mỗi thay đổi.
+- Khi soạn báo cáo cuối kỳ, đọc [quy ước báo cáo](docs/reports/2026-12-15-ghi-chu-bao-cao-cuoi.md).
+  Dùng `docs/reports/final_reports/contents/*.md` làm nguồn nội dung duy nhất. Sau mỗi chương hoặc mỗi lần sửa, xóa
+  nội dung báo cáo, xuất lại và kiểm tra `docs/reports/final_reports/bao-cao.pdf`.
 
 ## Quy ước viết mã và kiểm tra
 
@@ -160,8 +163,8 @@ Không thêm lại lớp package `gateway/` hoặc `src/` khi chưa có yêu c�
 ## Ngân hàng participant demo
 
 `src_demo/` là project uv `napas-bank-demo` do người dùng yêu cầu, không phải service participants của trung tâm.
-Đọc `src_demo/README.md` trước khi sửa. Kho SQLite chỉ dành cho dữ liệu giả, tách khỏi database toàn cục NAPAS;
-`--seed` chỉ khởi tạo kho demo và không reset dữ liệu cũ, không áp dụng Alembic trung tâm vào kho này.
+Đọc `src_demo/README.md` trước khi sửa. Kho PostgreSQL của từng ngân hàng chỉ dành cho dữ liệu giả, tách khỏi database toàn cục NAPAS;
+`--seed` chạy migration riêng tại `src_demo/database/` và không reset dữ liệu cũ, không áp dụng Alembic trung tâm vào kho này.
 Giữ đúng ngữ nghĩa gateway hiện có: `RECEIVED/PENDING` là tiếp nhận/chờ xử lý, không phải chuyển thành công.
 Tiền nguyên VND được giữ chỗ trước khi gửi; UNKNOWN/SUBMITTING không tự giải phóng; reconciler chỉ gửi lại cùng bytes/Idempotency-Key, không tạo lệnh mới.
 Mỗi tiến trình demo là một ngân hàng (`BANK_DEMO_BANK_CODE`), kho/khóa riêng; chỉ trừ sổ khi reconciler đọc status ký ACCEPTED.

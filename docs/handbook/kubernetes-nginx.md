@@ -325,6 +325,9 @@ Phiên bản đặt qua `KEDA_VERSION` (mặc định 2.21.1), `CNPG_VERSION` (m
 Load test: Job [loadtest](../../deploy/k8s/loadtest/job.yaml) chạy [loadtest.py](../../ops/napas/loadtest.py)
 48 luồng trong 240 giây, gửi pacs.008 có chữ ký qua Service nginx. Thành viên thử tải được tạo ngẫu nhiên; ngân hàng nhận
 không có adapter nên switching từ chối ở bước cuối (đủ chặng gateway → outbox → worker → switching, không ghi sổ ngân hàng demo).
+Để thử tải từ nhiều thành viên, truyền thêm `--pairs` khi chạy script, ví dụ `--concurrency 48 --duration 240 --pairs 4`.
+Script phát yêu cầu HTTP bất đồng bộ và chia chúng vòng tròn cho các cặp. Mỗi cặp có ngân hàng gửi, ngân hàng nhận và khóa riêng.
+Báo cáo ghi số yêu cầu đang chờ phản hồi cao nhất phía client, số yêu cầu mỗi giây tính cả thời gian chờ các phản hồi cuối, tỷ lệ HTTP 201 và độ trễ tiếp nhận.
 Mọi pod chạy chung 24 CPU của một máy, nên số liệu là **so sánh tương đối**, không phải dung lượng production.
 
 | Lần | Thay đổi so với lần trước | Kết quả ingress | Outbox / worker |

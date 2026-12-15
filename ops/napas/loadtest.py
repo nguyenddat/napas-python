@@ -1,14 +1,15 @@
 import argparse
+import asyncio
 import base64
 import os
 import secrets
 import statistics
 import sys
-import threading
 import time
 from collections import Counter
 from datetime import UTC, datetime
 from hashlib import sha256
+from math import ceil
 from uuid import uuid4
 
 import httpx
@@ -110,68 +111,99 @@ def signed(key: Ed25519PrivateKey, sender: str, payload: bytes) -> dict:
     return headers
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Tạo tải ký LOCAL_ED25519_V2 vào gateway qua nginx bằng cặp thành viên thử tải riêng.")
+async def main() -> None:
+    parser = argparse.ArgumentParser(description="Tạo tải ký LOCAL_ED25519_V2 vào gateway qua nginx bằng các cặp thành viên thử tải riêng.")
     parser.add_argument("--gateway", default="http://nginx:8080")
     parser.add_argument("--participants", default="http://participants:8001")
     parser.add_argument("--origin", default="http://localhost:38030")
     parser.add_argument("--concurrency", type=int, default=32)
     parser.add_argument("--duration", type=int, default=120)
+    parser.add_argument("--pairs", type=int, default=1)
     # In MsgId của mọi lệnh nhận 201 để đối chiếu với DB sau failover (kiểm chứng không mất lệnh đã xác nhận).
     parser.add_argument("--accepted-log", action="store_true")
     arguments = parser.parse_args()
+    if arguments.duration < 1 or not 1 <= arguments.pairs <= arguments.concurrency:
+        parser.error("Cần thời lượng dương và 1 <= số cặp <= số yêu cầu đồng thời.")
     prefix = "LOAD_" + secrets.token_hex(3).upper()
-    sender, receiver = prefix + "_A", prefix + "_B"
-    key = provision(arguments.participants, arguments.origin, sender)
-    provision(arguments.participants, arguments.origin, receiver)
-    print(f"Thành viên thử tải: {sender} -> {receiver} (ngân hàng nhận không kết nối nên switching từ chối cuối, không ghi sổ ngân hàng demo)")
+    pairs = []
+    for index in range(arguments.pairs):
+        pair_prefix = prefix if arguments.pairs == 1 else f"{prefix}_{index + 1}"
+        sender, receiver = pair_prefix + "_A", pair_prefix + "_B"
+        key = provision(arguments.participants, arguments.origin, sender)
+        provision(arguments.participants, arguments.origin, receiver)
+        pairs.append((sender, receiver, key))
+        print(f"Thành viên thử tải: {sender} -> {receiver}", flush=True)
+    print(f"Thử tiếp nhận: {arguments.pairs} cặp, tối đa {arguments.concurrency} yêu cầu đồng thời, {arguments.duration} giây", flush=True)
 
     # 3. Gửi song song trong khoảng thời gian cố định; ghi mã trạng thái và độ trễ, báo cáo theo từng 10 giây.
     codes: Counter = Counter()
+    error_codes: Counter[tuple[int, str]] = Counter()
     latencies: list[float] = []
-    accepted: list[str] = []
-    lock = threading.Lock()
-    deadline = time.monotonic() + arguments.duration
+    accepted: dict[str, list[str]] = {sender: [] for sender, _, _ in pairs}
+    in_flight = peak_in_flight = 0
+    started = time.monotonic()
+    deadline = started + arguments.duration
 
-    def run() -> None:
-        with httpx.Client(base_url=arguments.gateway, timeout=15, trust_env=False) as client:
-            while time.monotonic() < deadline:
-                message_id = "LT" + uuid4().hex[:30]
-                payload = message(sender, receiver, message_id)
-                started = time.monotonic()
-                try:
-                    status = client.post("/v1/gateway/message", content=payload, headers=signed(key, sender, payload)).status_code
-                except httpx.HTTPError as error:
-                    status = type(error).__name__
-                with lock:
-                    codes[status] += 1
-                    if status == 201:
-                        accepted.append(message_id)
-                    latencies.append(time.monotonic() - started)
+    async def run(client: httpx.AsyncClient, sender: str, receiver: str, key: Ed25519PrivateKey) -> None:
+        nonlocal in_flight, peak_in_flight
+        while time.monotonic() < deadline:
+            message_id = "LT" + uuid4().hex[:30]
+            payload = message(sender, receiver, message_id)
+            request_started = time.monotonic()
+            in_flight += 1
+            peak_in_flight = max(peak_in_flight, in_flight)
+            try:
+                response = await client.post("/v1/gateway/message", content=payload, headers=signed(key, sender, payload))
+                status = response.status_code
+                if response.is_error and response.headers.get("content-type", "").startswith("application/json"):
+                    try:
+                        body = response.json()
+                    except ValueError:
+                        body = None
+                    detail = body.get("detail") if isinstance(body, dict) else None
+                    if isinstance(detail, dict) and isinstance(code := detail.get("code"), str):
+                        error_codes[status, code] += 1
+            except httpx.HTTPError as error:
+                status = type(error).__name__
+            finally:
+                in_flight -= 1
+            codes[status] += 1
+            if status == 201 and arguments.accepted_log:
+                accepted[sender].append(message_id)
+            latencies.append(time.monotonic() - request_started)
 
-    threads = [threading.Thread(target=run, daemon=True) for _ in range(arguments.concurrency)]
-    for thread in threads:
-        thread.start()
-    started, last = time.monotonic(), 0
-    while any(thread.is_alive() for thread in threads):
-        time.sleep(10)
-        with lock:
+    limits = httpx.Limits(max_connections=arguments.concurrency, max_keepalive_connections=arguments.concurrency)
+    async with httpx.AsyncClient(base_url=arguments.gateway, timeout=15, trust_env=False, limits=limits) as client:
+        workers = asyncio.gather(*(run(client, *pairs[index % len(pairs)]) for index in range(arguments.concurrency)))
+        last, last_report = 0, started
+        while not workers.done():
+            await asyncio.wait({workers}, timeout=10)
+            now = time.monotonic()
             total = sum(codes.values())
-            print(f"t={time.monotonic() - started:5.0f}s  {(total - last) / 10:7.1f} req/s  {dict(codes)}", flush=True)
-            last = total
+            print(f"t={now - started:5.0f}s  {(total - last) / (now - last_report):7.1f} req/s  in-flight={in_flight}  {dict(codes)}", flush=True)
+            last, last_report = total, now
+        await workers
+    elapsed = time.monotonic() - started
     ordered = sorted(latencies)
+    if not ordered:
+        parser.exit(1, "Không gửi được yêu cầu nào trong thời gian thử tải.\n")
+    total = len(ordered)
     print(
-        f"TỔNG {sum(codes.values())} request, {sum(codes.values()) / arguments.duration:.1f} req/s; mã {dict(codes)}; "
-        f"p50 {statistics.median(ordered) * 1000:.0f} ms, p95 {ordered[int(len(ordered) * 0.95)] * 1000:.0f} ms, "
-        f"p99 {ordered[int(len(ordered) * 0.99)] * 1000:.0f} ms",
+        f"TỔNG {total} request/{elapsed:.1f}s, {total / elapsed:.1f} req/s; in-flight cao nhất {peak_in_flight}; "
+        f"HTTP 201: {codes[201]}/{total} ({codes[201] / total:.2%}); "
+        f"mã {dict(codes)}; p50 {statistics.median(ordered) * 1000:.0f} ms, p95 {ordered[ceil(total * 0.95) - 1] * 1000:.0f} ms, "
+        f"p99 {ordered[ceil(total * 0.99) - 1] * 1000:.0f} ms",
         flush=True,
     )
+    if error_codes:
+        print(f"Mã lỗi ứng dụng: {dict(error_codes)}", flush=True)
     if arguments.accepted_log:
-        for message_id in accepted:
-            print("ACCEPTED", message_id)
-        print(f"ACCEPTED_TOTAL {len(accepted)} sender {sender}", flush=True)
+        for sender, message_ids in accepted.items():
+            for message_id in message_ids:
+                print("ACCEPTED", message_id)
+            print(f"ACCEPTED_TOTAL {len(message_ids)} sender {sender}", flush=True)
 
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
-    main()
+    asyncio.run(main())

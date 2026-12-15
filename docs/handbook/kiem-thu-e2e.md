@@ -56,6 +56,7 @@ Các script trên cụm thao tác như vận hành thật, chỉ dùng cho môi 
   (`settlement-autosettle` 0 bản, `settlement-cutoff` 2 bản). Nếu script dừng giữa chừng, kiểm tra lại các deployment này.
 - `flow4_settlement.py` chốt các lệnh còn sót và xả các kỳ CLEARED tồn đọng theo FIFO, nạp đúng phần thiếu để bắt đầu từ hàng đợi trống.
 - `resilience.py` khởi động lại ngân hàng B với `BANK_DEMO_FAULT_CREDIT_RESPONSE_DELAY=8` rồi trả về 0.
+  Các kiểm tra gắn log trung tâm với biên nhận của lệnh và bản ghi tiền đến với mã thanh toán, kể cả khi nhiều lần chạy dùng cùng số tiền.
 
 ## Giới hạn
 

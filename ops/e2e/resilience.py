@@ -1,7 +1,7 @@
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from harness import BANK_A, BANK_B, account, bank_compose, check, login, operator, send, sql, wait_bank
 
@@ -12,7 +12,6 @@ DELAY = 8
 MEMO = "E2E chịu lỗi"
 
 
-stamp = int(time.time()) % 900
 op = operator()
 
 # A. Mất phản hồi sau khi B đã ghi có.
@@ -21,12 +20,13 @@ bank_compose("b", "up", "-d", "bank", env={"BANK_DEMO_FAULT_CREDIT_RESPONSE_DELA
 wait_bank(BANK_B)
 alice, bob = login(BANK_A, "0967231469"), login(BANK_B, "0867226364")
 a0, b0 = account(alice)[0], account(bob)[0]
-amount = 6000 + stamp
+amount = 6000
 transfer = send(alice, "BANK_B", "0867226364", "NGUYEN DINH DAT", amount, MEMO)
+receipt_id = UUID(transfer["receipt_id"])
 seen_unknown, credited_while_unknown, final = False, False, None
 deadline = time.monotonic() + 180
 while time.monotonic() < deadline:
-    payment = next((p for p in op.get("/api/operator/payments").json() if p["amount"] == amount), None)
+    payment = next((p for p in op.get("/api/operator/payments").json() if p["receipt_id"] == str(receipt_id)), None)
     if payment and payment["processing_state"] == "UNKNOWN":
         seen_unknown = True
         credited_while_unknown = credited_while_unknown or account(bob)[0] == b0 + amount
@@ -44,14 +44,12 @@ check(
 )
 check("A trừ sổ đúng một lần, hết giữ chỗ", account(alice) == (a0 - amount, 0), account(alice))
 check("B ghi có đúng một lần", account(bob)[0] == b0 + amount, account(bob))
-credits = [x for x in bob.get("/api/incoming").json() if x["amount"] == amount]
+payment_id = UUID(final["payment_id"])
+credits = [x for x in bob.get("/api/incoming").json() if x["payment_id"] == str(payment_id)]
 check("B có đúng một bản ghi tiền đến cho lệnh", len(credits) == 1, len(credits))
-payment_id = next(p["id"] for p in op.get("/api/operator/payments").json() if p["amount"] == amount)
 attempts = sql(f"SELECT h.attempts, h.state FROM ingress_handoffs h WHERE h.payment_id = '{payment_id}'")
 check("Gateway giao lại lệnh ít nhất 2 lượt, cuối cùng DELIVERED", attempts and int(attempts[0][0]) >= 2 and attempts[0][1] == "DELIVERED", attempts)
-check(
-    "NAPAS có đúng một payment cho lệnh", sql(f"SELECT count(*) FROM switch_payments WHERE amount = {amount} AND source_bank = 'BANK_A'") == [["1"]]
-)
+check("NAPAS có đúng một payment cho lệnh", sql(f"SELECT count(*) FROM switch_payments WHERE receipt_id = '{receipt_id}'") == [["1"]])
 
 # 2. Trả B về cấu hình mặc định.
 bank_compose("b", "up", "-d", "bank", env={"BANK_DEMO_FAULT_CREDIT_RESPONSE_DELAY": "0"})

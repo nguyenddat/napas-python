@@ -264,6 +264,9 @@ export function TransferView({ bank, user, accounts, onSent, onDone }: Props) {
         {step === 0 && (
           <>
             <StepTitle title="Chuyển đến ngân hàng nào?" description="Chọn ngân hàng của người nhận." />
+            {!bank.counterparties.length && (
+              <p role="status" className="text-sm text-muted-foreground">Chưa có ngân hàng nhận. Danh sách sẽ tự cập nhật.</p>
+            )}
             <ul role="list" aria-label="Ngân hàng nhận" className="overflow-hidden rounded-[28px] bg-card shadow-xs ring-1 ring-border/60">
               {bank.counterparties.map((code, index) => (
                 <li key={code} className={cn(index > 0 && 'border-t border-border/70')}>
@@ -276,8 +279,8 @@ export function TransferView({ bank, user, accounts, onSent, onDone }: Props) {
                       <Landmark className="size-5" />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block font-semibold tracking-wide">{code}</span>
-                      <span className="block text-[13px] text-muted-foreground">Chuyển nhanh Napas 247</span>
+                      <span className="block break-words font-semibold">{bank.bank_names?.[code] ?? code}</span>
+                      <span className="block text-[13px] text-muted-foreground">{code} · Chuyển nhanh NAPAS 247</span>
                     </span>
                     {code === destinationBank ? (
                       <Check className="size-5 text-primary" aria-label="Đang chọn" />

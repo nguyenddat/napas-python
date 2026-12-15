@@ -1,23 +1,45 @@
-# Môi trường Docker dev: hệ thống NAPAS và hai ngân hàng thành viên tách biệt
+# Môi trường Docker dev: hệ thống NAPAS và năm ngân hàng thành viên tách biệt
 
-**Đã triển khai**, cập nhật 14/12/2026. Môi trường dev của bài tập lớn gồm **ba deployment Docker Compose độc lập**:
-hệ thống NAPAS và mỗi ngân hàng thành viên một deployment riêng. Các bên không dùng chung network, volume hay image;
+**Đã triển khai**, cập nhật 14/12/2026. Môi trường dev của bài tập lớn gồm **sáu deployment Docker Compose độc lập**:
+hệ thống NAPAS và mỗi ngân hàng thành viên một deployment riêng. Các ngân hàng dùng cùng image nhưng tách mạng và volume. Các bên
 chỉ gọi nhau qua cổng đã publish trên host, giống hai tổ chức kết nối qua mạng ngoài. Secret dev cố định nằm trong file cấu hình,
 chỉ dùng cho dữ liệu giả.
+
+Khi thêm ngân hàng nhận, khai báo tuyến và khóa adapter ở Switching, triển khai lại Switching và kích hoạt thành viên.
+Các ngân hàng đã ký tự [đồng bộ danh bạ](../services/gateway/handbook/modules/ingress/api-danh-ba-ngan-hang.md)
+mỗi 5 phút. Đối chiếu `GET /api/bank` ở cổng từng ngân hàng sau khi hoàn tất onboarding.
 
 | Deployment | File | Project / network | Cổng publish | Thành phần |
 | --- | --- | --- | --- | --- |
 | NAPAS | [deploy/napas/compose.yaml](../../deploy/napas/compose.yaml) | `napas` / `napas_core` | 38000 gateway, 38030 cổng thành viên + vận hành | postgres, migrate, participants, gateway, switching, worker, settlement, auto-cutoff (profile `auto-clearing`), auto-settle (profile `auto-settlement`), frontend, admin (tools) |
-| BANK_A | [deploy/bank/compose.yaml](../../deploy/bank/compose.yaml) + [bank-a.env](../../deploy/bank/bank-a.env) | `napas-bank-a` / `napas-bank-a_default` | 38110 | seed, bank, reconciler, onboard (tools) |
+| BANK_A | [deploy/bank/compose.yaml](../../deploy/bank/compose.yaml) + [bank-a.env](../../deploy/bank/bank-a.env) | `napas-bank-a` / `napas-bank-a_default` | 38110 | postgres, seed, bank, reconciler, onboard (tools) |
 | BANK_B | cùng compose + [bank-b.env](../../deploy/bank/bank-b.env) | `napas-bank-b` / `napas-bank-b_default` | 38120 | như BANK_A |
+| BANK_C | cùng compose + [bank-c.env](../../deploy/bank/bank-c.env) | `napas-bank-c` / `napas-bank-c_default` | 38130 | như BANK_A |
+| BANK_D | cùng compose + [bank-d.env](../../deploy/bank/bank-d.env) | `napas-bank-d` / `napas-bank-d_default` | 38140 | như BANK_A |
+| BANK_E | cùng compose + [bank-e.env](../../deploy/bank/bank-e.env) | `napas-bank-e` / `napas-bank-e_default` | 38150 | như BANK_A |
 
 Participants, switching, worker và settlement của NAPAS **không publish cổng**; ngân hàng chỉ thấy gateway và cổng thành viên.
 Database toàn cục là service `postgres` (PostgreSQL 18, volume `postgres-data`, chỉ trên network `core`, không publish cổng);
 `migrate` chờ `postgres` healthy rồi chạy Alembic tới head. Mật khẩu PostgreSQL trong compose là secret dev cố định.
 Volume `napas_central-data` của bản SQLite cũ không còn được mount; có thể xóa thủ công khi không cần đối chiếu nữa.
-Kho của từng ngân hàng demo vẫn là SQLite trong volume `bank-data` riêng của deployment ngân hàng.
+Mỗi ngân hàng có PostgreSQL 18 riêng trong volume `bank-postgres`. [Khởi tạo và kiểm tra kho ngân hàng](../../src_demo/README.md#dữ-liệu-mẫu-của-ngân-hàng).
 Image NAPAS ([deploy/napas/Dockerfile](../../deploy/napas/Dockerfile)) không chứa mã ngân hàng;
 image ngân hàng ([deploy/bank/Dockerfile](../../deploy/bank/Dockerfile)) chỉ chứa `src_demo`; giao diện React `src_demo/ui` được build trong stage Node riêng, image chạy không chứa Node.
+
+Để thao tác hai ngân hàng cùng lúc, xem [hướng dẫn trang demo cổng 38100](../../src_demo/README.md#thao-tác-hai-ngân-hàng-trên-một-trang).
+
+## Chỉ chạy năm ngân hàng bên ngoài k3s
+
+Chạy từ gốc dự án trong Ubuntu. Mỗi ứng dụng phục vụ cả giao diện và API. Chuyển tiền liên ngân hàng
+cần trung tâm NAPAS đang chạy và các thành viên đã kích hoạt.
+
+```bash
+export HOST_BRIDGE_IP=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')
+docker compose -f deploy/bank/compose.yaml --env-file deploy/bank/bank-a.env build bank
+for b in a b c d e; do
+  docker compose -f deploy/bank/compose.yaml --env-file deploy/bank/bank-$b.env up -d --no-build --wait bank reconciler
+done
+```
 
 ## Chạy và dừng
 
@@ -25,7 +47,7 @@ image ngân hàng ([deploy/bank/Dockerfile](../../deploy/bank/Dockerfile)) chỉ
 deploy/up.sh                 # dựng NAPAS, onboarding và dựng từng ngân hàng theo đúng thứ tự
 NAPAS_AUTO_CLEARING=1 NAPAS_AUTO_CUTOFF_INTERVAL=120 deploy/up.sh   # thêm chốt phiên bù trừ tự động (opt-in)
 NAPAS_AUTO_SETTLEMENT=1 NAPAS_AUTO_SETTLE_INTERVAL=30 deploy/up.sh  # thêm quyết toán tự động theo FIFO (opt-in, có thể kết hợp)
-deploy/down.sh               # dừng ba deployment, giữ dữ liệu
+deploy/down.sh               # dừng sáu deployment, giữ dữ liệu
 deploy/down.sh --volumes     # xóa toàn bộ dữ liệu dev; lần sau onboarding lại từ đầu
 ```
 
@@ -56,7 +78,7 @@ ví dụ `172.17.0.1`, trên máy dev hiện tại là `10.0.0.1`). Container c�
 | --- | --- | --- |
 | Ngân hàng → gateway `:38000` | Gửi lệnh, tra status | Chữ ký `LOCAL_ED25519` envelope V2 bằng khóa của ngân hàng; lệnh ghi kèm `Idempotency-Key` |
 | Ngân hàng (onboard) → cổng thành viên `:38030/api/member` | Nhận khóa, chứng minh sở hữu | Phiên thành viên + Origin |
-| Switching/worker → ngân hàng nhận `:38110`/`:38120` | Lệnh ghi có | `X-Switch-Key` riêng từng ngân hàng (`NAPAS_SWITCHING_BANK_KEYS`) |
+| Switching/worker → ngân hàng nhận `:38110` đến `:38150` (bước 10) | Lệnh ghi có | `X-Switch-Key` riêng từng ngân hàng (`NAPAS_SWITCHING_BANK_KEYS`) |
 | Trong NAPAS (network `napas_core`) | gateway ↔ participants ↔ switching ↔ settlement | Lookup key riêng gateway/switching/settlement, internal key, feed key, gateway key của settlement |
 
 Mạng nội bộ NAPAS dev chưa có TLS nên gateway đặt rõ `NAPAS_PARTICIPANTS_ALLOW_PRIVATE_HTTP=true`;
@@ -66,21 +88,24 @@ mặc định ngoài Docker vẫn bắt buộc HTTPS ngoài loopback ([setup gat
 
 | Thành phần | Địa chỉ | Tài khoản dev |
 | --- | --- | --- |
-| BANK_A (khách hàng) | `http://localhost:38110` | `alice` (100001), `carol` (100002), vận hành `ops`, mật khẩu `Demo@12345` |
-| BANK_B (khách hàng) | `http://localhost:38120` | `bob` (200001), `dave` (200002), vận hành `ops`, mật khẩu `Demo@12345` |
+| BANK_A | `http://localhost:38110` | `0967231469`, `0867226364`, `0392035115`, vận hành `ops`, mật khẩu `1` |
+| BANK_B | `http://localhost:38120` | `0967231469`, `0867226364`, `0392035115`, vận hành `ops`, mật khẩu `1` |
+| BANK_C | `http://localhost:38130` | `0967231469`, `0867226364`, `0392035115`, vận hành `ops`, mật khẩu `1` |
+| BANK_D | `http://localhost:38140` | `0967231469`, `0867226364`, `0392035115`, vận hành `ops`, mật khẩu `1` |
+| BANK_E | `http://localhost:38150` | `0967231469`, `0867226364`, `0392035115`, vận hành `ops`, mật khẩu `1` |
 | Cổng thành viên NAPAS | `http://localhost:38030` | `BANK_A` / `Member-A@12345`, `BANK_B` / `Member-B@12345` |
 | Vận hành NAPAS | `http://localhost:38030/operator` | `operator` / `Operator@12345` |
 | Gateway | `http://localhost:38000` | Chỉ nhận lệnh ký của thành viên ACTIVE |
 
 Mở bằng `localhost` (không dùng `127.0.0.1`) vì Origin của cổng thành viên/vận hành là `http://localhost:38030`.
-BANK_A và BANK_B khác origin nên mở cùng trình duyệt được. Khi làm việc qua SSH/VS Code Remote cần forward các cổng trên.
+Các ngân hàng có cookie phiên riêng theo mã và khác origin nên mở cùng trình duyệt được. Khi làm việc qua SSH/VS Code Remote cần forward các cổng trên.
 
 ## Kịch bản thử
 
-1. Đăng nhập `alice` tại BANK_A, chuyển 150.000 VND tới BANK_B, tài khoản `200001`, tên `Trần Bình`.
+1. Đăng nhập `0967231469` tại BANK_A, chuyển 150.000 VND tới BANK_B, tài khoản `0867226364`, tên `NGUYEN DINH DAT`.
    Lệnh hiển thị “NAPAS đã tiếp nhận”, tiền bị giữ chỗ.
 2. Worker NAPAS xử lý, gọi adapter BANK_B ghi có. Vài giây sau, reconciler BANK_A đọc status ký: lệnh “Thành công”, sổ BANK_A giảm.
-   Đăng nhập `bob` tại BANK_B thấy số dư tăng và mục “Tiền đến”.
+   Đăng nhập `0867226364` tại BANK_B thấy số dư tăng và mục “Tiền đến”.
 3. Gửi tới tài khoản `999999`: BANK_B từ chối `ACCOUNT_NOT_FOUND`, BANK_A giải phóng giữ chỗ.
 4. Đình chỉ BANK_B bằng `admin status BANK_B SUSPENDED`: gateway từ chối lệnh mới tới BANK_B (422);
    lệnh đã được gateway nhận trước đó thành `REJECTED` (`RECEIVER_NOT_ACTIVE`) tại switching, BANK_A giải phóng tiền.
@@ -88,7 +113,7 @@ BANK_A và BANK_B khác origin nên mở cùng trình duyệt được. Khi làm
 5. Dừng container `bank` của BANK_B rồi chuyển tiền: lệnh treo, tiền giữ; khởi động lại thì worker retry cùng payment và hoàn tất,
    BANK_B ghi có đúng một lần.
 6. Mở `/operator`, xem lệnh và lý do, bấm “Chốt phiên bù trừ” (luồng 3): kỳ hiển thị ngày làm việc, số phiên, nghĩa vụ từng ngân hàng
-   và phần chuyển phiên sau. Đăng nhập `ops` / `Demo@12345` tại BANK_A/BANK_B để xem báo cáo bù trừ của ngân hàng qua API ký gateway.
+   và phần chuyển phiên sau. Đăng nhập `ops` / `1` tại BANK_A/BANK_B để xem báo cáo bù trừ của ngân hàng qua API ký gateway.
 7. Nạp tiền giả và quyết toán local (luồng 4, **đã duyệt gate 15/12/2026**): khu “Hàng đợi quyết toán (FIFO)” chỉ cho quyết toán kỳ CLEARED cũ nhất;
    thiếu nguồn hiển thị số phải trả/có/thiếu của từng ngân hàng, kỳ vẫn chờ và lần thử được lưu ở “20 lần thử quyết toán gần nhất”.
    Nạp thêm rồi bấm lại (hoặc để worker `auto-settle` tự thử ở chu kỳ sau). Xem [luồng API quyết toán](../services/settlement/handbook/modules/settlement/api-quyet-toan.md).

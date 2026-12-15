@@ -6,7 +6,7 @@ from uuid import uuid4
 import httpx
 
 PARTICIPANTS = os.environ.get("NAPAS_ADMIN_PARTICIPANTS_URL", "http://participants:8001").rstrip("/")
-NAMES = {"BANK_A": "Ngân hàng mô phỏng A", "BANK_B": "Ngân hàng mô phỏng B"}
+NAMES = {f"BANK_{letter}": f"Ngân hàng mô phỏng {letter}" for letter in "ABCDE"}
 
 
 def add_idempotency_key(request: httpx.Request) -> None:

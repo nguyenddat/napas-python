@@ -541,18 +541,22 @@ name = "napas-bank-demo"
 version = "0.1.0"
 source = { virtual = "src_demo" }
 dependencies = [
+    { name = "alembic" },
     { name = "cryptography" },
     { name = "fastapi" },
     { name = "httpx" },
+    { name = "psycopg", extra = ["binary"] },
     { name = "pydantic-settings" },
     { name = "uvicorn" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "alembic", specifier = ">=1.20.1" },
     { name = "cryptography", specifier = ">=51.0.1" },
     { name = "fastapi", specifier = ">=0.166.0" },
     { name = "httpx", specifier = ">=0.29.0" },
+    { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
     { name = "pydantic-settings", specifier = ">=2.16.4" },
     { name = "uvicorn", specifier = ">=0.56.0" },
 ]

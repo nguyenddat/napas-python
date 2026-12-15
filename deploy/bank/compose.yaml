@@ -1,4 +1,4 @@
-# Deployment của MỘT ngân hàng thành viên; chạy nhiều lần với env file khác nhau (bank-a.env, bank-b.env).
+# Deployment của MỘT ngân hàng thành viên; chạy nhiều lần với env file khác nhau (bank-a.env đến bank-e.env).
 # Ngân hàng có network, kho dữ liệu và kho khóa riêng; chỉ gọi NAPAS qua cổng publish (gateway, cổng thành viên).
 # Cổng ${BANK_PORT} vừa là giao diện khách hàng vừa là adapter /internal/switch để NAPAS gửi lệnh ghi có.
 name: ${BANK_PROJECT:?Dùng --env-file deploy/bank/bank-x.env}
@@ -10,12 +10,11 @@ x-image: &image
   image: napas-bank-demo:dev
   restart: unless-stopped
   extra_hosts: ["host.docker.internal:host-gateway"]
-  volumes: [bank-data:/data, bank-keys:/keys]
+  volumes: [bank-keys:/keys]
   environment: &bank-env
     BANK_DEMO_BANK_CODE: ${BANK_DEMO_BANK_CODE}
     BANK_DEMO_BANK_NAME: ${BANK_DEMO_BANK_NAME}
-    BANK_DEMO_COUNTERPARTY_BANKS: '["BANK_A", "BANK_B"]'
-    BANK_DEMO_DATABASE_PATH: /data/bank.db
+    BANK_DEMO_DATABASE_URL: postgresql://bank:dev-bank-local@postgres:5432/bank
     BANK_DEMO_SIGNING_KEY_FILE: /keys/${BANK_DEMO_BANK_CODE}.pem
     BANK_DEMO_SWITCH_KEY: ${BANK_DEMO_SWITCH_KEY}
     BANK_DEMO_GATEWAY_URL: http://host.docker.internal:38000
@@ -25,18 +24,37 @@ x-image: &image
     BANK_DEMO_HOST: 0.0.0.0
     BANK_DEMO_PORT: "8010"
     BANK_DEMO_SECURE_COOKIE: "false"
+    BANK_DEMO_ALLOW_DUAL_VIEW: "true"
     # Chỉ để kiểm thử mất phản hồi ghi có; mặc định 0 (tắt).
     BANK_DEMO_FAULT_CREDIT_RESPONSE_DELAY: ${BANK_DEMO_FAULT_CREDIT_RESPONSE_DELAY:-0}
 
 services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: bank
+      POSTGRES_DB: bank
+      POSTGRES_PASSWORD: dev-bank-local
+    volumes: [bank-postgres:/var/lib/postgresql]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bank -d bank -h 127.0.0.1"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
   seed:
     <<: *image
+    depends_on:
+      postgres: {condition: service_healthy}
     restart: "no"
     command: ["python", "main.py", "--seed"]
 
   onboard:
     <<: *image
     profiles: ["tools"]
+    depends_on:
+      postgres: {condition: service_healthy}
     restart: "no"
     command: ["python", "onboard.py"]
 
@@ -61,5 +79,5 @@ services:
       bank: {condition: service_healthy}
 
 volumes:
-  bank-data:
+  bank-postgres:
   bank-keys:

@@ -33,11 +33,11 @@ def resume_switching_worker() -> None:
     scale("switching-worker", 1)
 
 
-alice, bob = login(BANK_A, "alice"), login(BANK_B, "bob")
+alice, bob = login(BANK_A, "0967231469"), login(BANK_B, "0867226364")
 a0, b0 = account(alice)[0], account(bob)[0]
 
 # 1. Thành công A -> B: giữ chỗ trước kết quả, trừ sổ sau ACCEPTED, B ghi có.
-t = send(alice, "BANK_B", "200001", "Trần Bình", 150000, MEMO)
+t = send(alice, "BANK_B", "0867226364", "NGUYEN DINH DAT", 150000, MEMO)
 check("A->B nhận tại gateway", t["status"] == "RECEIVED", t["status"])
 check("A giữ chỗ trước kết quả", account(alice)[1] >= 150000, account(alice))
 t = wait_final(alice, t["id"])
@@ -48,10 +48,10 @@ check(
 )
 check("B được ghi có trên sổ riêng", account(bob)[0] == b0 + 150000, account(bob))
 incoming = bob.get("/api/incoming").json()[0]
-check("B thấy tiền đến từ Nguyễn An", incoming["debtor_name"] == "Nguyễn An" and incoming["amount"] == 150000, incoming)
+check("B thấy tiền đến từ NGUYEN DINH DAT", incoming["debtor_name"] == "NGUYEN DINH DAT" and incoming["amount"] == 150000, incoming)
 
 # 2. Thành công B -> A.
-t = wait_final(bob, send(bob, "BANK_A", "100001", "Nguyễn An", 40000, MEMO)["id"])
+t = wait_final(bob, send(bob, "BANK_A", "0967231469", "NGUYEN DINH DAT", 40000, MEMO)["id"])
 check(
     "B->A ACCEPTED",
     t["payment_status"] == "ACCEPTED" and account(alice)[0] == a0 - 110000 and account(bob) == (b0 + 110000, 0),
@@ -68,7 +68,7 @@ check(
 
 # 4. B bị đình chỉ sau khi gateway đã nhận lệnh: REJECTED cuối, không gọi B.
 pause_switching_worker()
-t = send(alice, "BANK_B", "200001", "Trần Bình", 2000, MEMO)
+t = send(alice, "BANK_B", "0867226364", "NGUYEN DINH DAT", 2000, MEMO)
 set_participant_status("BANK_B", "SUSPENDED")
 resume_switching_worker()
 t = wait_final(alice, t["id"])
@@ -82,7 +82,7 @@ set_participant_status("BANK_B", "ACTIVE")
 
 # 5. Hệ thống B sập: switching UNKNOWN, worker retry cùng payment, B khởi động lại thì hoàn tất.
 bank_compose("b", "stop", "bank")
-t = send(alice, "BANK_B", "200001", "Trần Bình", 3000, MEMO)
+t = send(alice, "BANK_B", "0867226364", "NGUYEN DINH DAT", 3000, MEMO)
 time.sleep(6)
 row = transfer(alice, t["id"])
 check(
@@ -129,7 +129,7 @@ check("B không bị ghi có thêm", account(bob)[0] == b0 + 113000, account(bob
 
 # 8. Gateway không phản hồi khi A gửi: A giữ tiền UNKNOWN; bộ đối soát gửi lại cùng bytes/Idempotency-Key, NAPAS tiếp nhận đúng một lệnh.
 scale("gateway", 0)
-t = send(alice, "BANK_B", "200001", "Trần Bình", 4000, MEMO)
+t = send(alice, "BANK_B", "0867226364", "NGUYEN DINH DAT", 4000, MEMO)
 check(
     "Gateway ngừng: lệnh UNKNOWN, chưa có receipt, giữ tiền",
     t["status"] == "UNKNOWN" and t["receipt_id"] is None and account(alice)[1] == 4000,

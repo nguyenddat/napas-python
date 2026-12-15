@@ -43,9 +43,9 @@ check(
 check("Chốt phiên thiếu Idempotency-Key -> 400", op.post("/api/operator/clearing/batches").status_code == 400)
 
 # 2. Hai lệnh ACCEPTED hai chiều.
-alice, bob = login(BANK_A, "alice"), login(BANK_B, "bob")
-t1 = wait_final(alice, send(alice, "BANK_B", "200001", "Trần Bình", AMOUNT_AB, MEMO)["id"])
-t2 = wait_final(bob, send(bob, "BANK_A", "100001", "Nguyễn An", AMOUNT_BA, MEMO)["id"])
+alice, bob = login(BANK_A, "0967231469"), login(BANK_B, "0867226364")
+t1 = wait_final(alice, send(alice, "BANK_B", "0867226364", "NGUYEN DINH DAT", AMOUNT_AB, MEMO)["id"])
+t2 = wait_final(bob, send(bob, "BANK_A", "0967231469", "NGUYEN DINH DAT", AMOUNT_BA, MEMO)["id"])
 check("A->B và B->A ACCEPTED", t1["payment_status"] == t2["payment_status"] == "ACCEPTED", (t1["payment_status"], t2["payment_status"]))
 id_ab, id_ba = payment_id(op, AMOUNT_AB), payment_id(op, AMOUNT_BA)
 state = op.get(f"/api/operator/clearing/payments/{id_ab}")
@@ -57,7 +57,7 @@ check(
 
 # 3. Ngân hàng B sập: lệnh thứ ba chưa có kết quả cuối tại thời điểm chốt.
 bank_compose("b", "stop", "bank")
-t3 = send(alice, "BANK_B", "200001", "Trần Bình", AMOUNT_LATE, MEMO)
+t3 = send(alice, "BANK_B", "0867226364", "NGUYEN DINH DAT", AMOUNT_LATE, MEMO)
 time.sleep(6)
 id_late = payment_id(op, AMOUNT_LATE)
 

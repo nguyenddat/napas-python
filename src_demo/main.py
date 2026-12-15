@@ -1,27 +1,63 @@
 import argparse
+import asyncio
 import getpass
+import logging
 import secrets
-import sqlite3
 import sys
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
 from uuid import UUID
 
 import banking
 import gateway
+import httpx
 import otp
+import psycopg
 import uvicorn
 from config import BANK_CODE_PATTERN, DIRECTORY, get_settings
+from cryptography.exceptions import UnsupportedAlgorithm
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints
 from security import hash_password, token_hash, verify_password
-from store import add_customer, connect, seed
+from store import StoreMismatchError, add_customer, connect, receiver_directory, save_directory, seed
 from switching import router as switching_router
 
-app = FastAPI(title="Ngân hàng demo", docs_url=None, redoc_url=None, openapi_url=None)
+
+def sync_directory() -> bool:
+    try:
+        # 1. Lấy và kiểm tra danh bạ trước khi mở giao dịch ghi tại ngân hàng.
+        banks = gateway.fetch_directory()
+        # 2. Thay nguyên bản, kể cả danh sách rỗng khi toàn bộ bên nhận đã bị đình chỉ.
+        save_directory(banks)
+        return True
+    except (httpx.HTTPError, OSError, ValueError, TypeError, UnsupportedAlgorithm, psycopg.Error, StoreMismatchError):
+        logging.warning("Chưa đồng bộ được danh bạ NAPAS, giữ bản đã lưu.")
+        return False
+
+
+async def refresh_directory() -> None:
+    while True:
+        success = await asyncio.to_thread(sync_directory)
+        await asyncio.sleep(300 if success else 10)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    async with asyncio.TaskGroup() as tasks:
+        task = tasks.create_task(refresh_directory()) if get_settings().signing_key_file else None
+        try:
+            yield
+        finally:
+            if task:
+                task.cancel()
+
+
+app = FastAPI(title="Ngân hàng demo", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 app.include_router(switching_router)
 app.mount("/static", StaticFiles(directory=DIRECTORY / "web", check_dir=False), name="static")
 
@@ -72,12 +108,14 @@ async def protect_browser(request: Request, call_next):
     response = await call_next(request)
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["Content-Security-Policy"] = "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+    parent = "http://localhost:38100" if get_settings().allow_dual_view and request.url.path == "/" else "'none'"
+    response.headers["Content-Security-Policy"] = f"default-src 'self'; frame-ancestors {parent}; base-uri 'none'; form-action 'self'"
     return response
 
 
-@app.exception_handler(sqlite3.Error)
-async def database_failure(request: Request, error: sqlite3.Error) -> JSONResponse:
+@app.exception_handler(StoreMismatchError)
+@app.exception_handler(psycopg.Error)
+async def database_failure(request: Request, error: psycopg.Error | StoreMismatchError) -> JSONResponse:
     return JSONResponse(status_code=503, content={"detail": "Kho demo chưa sẵn sàng. Hãy kiểm tra seed hoặc tải lại lịch sử trước khi gửi lại."})
 
 
@@ -86,7 +124,7 @@ def current_user(request: Request) -> dict:
     with connect() as connection:
         row = connection.execute(
             "SELECT u.id, u.username, u.name, s.csrf, CASE WHEN st.user_id IS NULL THEN 'CUSTOMER' ELSE 'OPERATOR' END AS role "
-            "FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN staff st ON st.user_id=u.id WHERE s.token_hash=? AND s.expires_at>?",
+            "FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN staff st ON st.user_id=u.id WHERE s.token_hash=%s AND s.expires_at>%s",
             (token_hash(token), int(time.time())),
         ).fetchone()
     if row is None:
@@ -112,10 +150,13 @@ def index() -> FileResponse | JSONResponse:
 @app.get("/api/bank")
 def bank() -> dict:
     settings = get_settings()
+    with connect() as connection:
+        receivers = receiver_directory(connection)
     return {
         "code": settings.bank_code,
         "name": settings.bank_name,
-        "counterparties": [b for b in settings.counterparty_banks if b != settings.bank_code],
+        "counterparties": list(receivers),
+        "bank_names": receivers,
     }
 
 
@@ -123,16 +164,16 @@ def bank() -> dict:
 def login(data: Login, request: Request, response: Response) -> dict:
     # 1. Xác minh người dùng của chính ngân hàng này bằng mật khẩu scrypt.
     with connect(write=True) as connection:
-        row = connection.execute("SELECT * FROM users WHERE username=?", (data.username,)).fetchone()
+        row = connection.execute("SELECT * FROM users WHERE username=%s", (data.username,)).fetchone()
         if not verify_password(data.password, row["password_hash"] if row else DUMMY_PASSWORD) or row is None:
             raise HTTPException(401, "Tên đăng nhập hoặc mật khẩu không đúng.")
         # 2. Đổi phiên, lưu hash token phía server và đặt cookie HttpOnly.
         connection.execute(
-            "DELETE FROM sessions WHERE token_hash=? OR expires_at<=?", (token_hash(request.cookies.get(cookie_name(), "")), int(time.time()))
+            "DELETE FROM sessions WHERE token_hash=%s OR expires_at<=%s", (token_hash(request.cookies.get(cookie_name(), "")), int(time.time()))
         )
         token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-        connection.execute("INSERT INTO sessions VALUES (?, ?, ?, ?)", (token_hash(token), row["id"], csrf, int(time.time()) + 28800))
-        staff = connection.execute("SELECT 1 FROM staff WHERE user_id=?", (row["id"],)).fetchone()
+        connection.execute("INSERT INTO sessions VALUES (%s, %s, %s, %s)", (token_hash(token), row["id"], csrf, int(time.time()) + 28800))
+        staff = connection.execute("SELECT 1 FROM staff WHERE user_id=%s", (row["id"],)).fetchone()
     role = "OPERATOR" if staff else "CUSTOMER"
     response.set_cookie(cookie_name(), token, httponly=True, secure=get_settings().secure_cookie, samesite="strict", max_age=28800)
     return {"id": row["id"], "bank": get_settings().bank_code, "name": row["name"], "csrf": csrf, "role": role}
@@ -146,7 +187,7 @@ def session(user: User) -> dict:
 @app.post("/api/logout")
 def logout(user: User, request: Request, response: Response) -> dict:
     with connect(write=True) as connection:
-        connection.execute("DELETE FROM sessions WHERE token_hash=?", (token_hash(request.cookies.get(cookie_name(), "")),))
+        connection.execute("DELETE FROM sessions WHERE token_hash=%s", (token_hash(request.cookies.get(cookie_name(), "")),))
     response.delete_cookie(cookie_name(), secure=get_settings().secure_cookie, httponly=True, samesite="strict")
     return {"logged_out": True}
 
@@ -185,8 +226,9 @@ def recipient_lookup(data: RecipientLookup, user: User) -> dict:
     # 1. Chỉ khách hàng tra cứu người nhận ở ngân hàng khác trong danh sách kết nối của ngân hàng này.
     if user["role"] != "CUSTOMER":
         raise HTTPException(403, "Chỉ khách hàng được tra cứu người nhận.")
-    if data.destination_bank == settings.bank_code or data.destination_bank not in settings.counterparty_banks:
-        raise HTTPException(422, "Ngân hàng nhận không hợp lệ.")
+    with connect() as connection:
+        if data.destination_bank == settings.bank_code or data.destination_bank not in receiver_directory(connection):
+            raise HTTPException(422, "Ngân hàng nhận không hợp lệ.")
     # 2. Hỏi NAPAS bằng chữ ký của ngân hàng; tên do chính ngân hàng nhận trả về, không đoán phía giao diện.
     result = gateway.account_inquiry(data.destination_bank, data.account_number)
     if result is None:

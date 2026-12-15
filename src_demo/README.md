@@ -4,9 +4,9 @@
 Đây là hệ thống của **một ngân hàng thành viên** gửi/nhận lệnh qua NAPAS; **không phải** service `participants` quản lý thành viên tại trung tâm.
 Chỉ dùng tài khoản và tiền giả. Không kết nối ngân hàng thật. Không import code gateway/participants/switching; chỉ gọi NAPAS qua HTTP.
 
-**Cập nhật 13/12/2026 (luồng 2):** mỗi tiến trình là đúng một ngân hàng (`BANK_DEMO_BANK_CODE`) với kho SQLite, khóa ký,
-khóa kết nối NAPAS và cổng riêng. Chạy BANK_A và BANK_B là hai tiến trình (hoặc hai deployment Docker) độc lập.
-Kho lược đồ cũ (một kho chung hai ngân hàng) bị từ chối khi seed; dùng tệp DB mới, không tự xóa dữ liệu cũ.
+**Cập nhật 13/12/2026 (luồng 2):** mỗi tiến trình là đúng một ngân hàng (`BANK_DEMO_BANK_CODE`) với kho PostgreSQL, khóa ký,
+khóa kết nối NAPAS và cổng riêng. BANK_A đến BANK_E chạy dưới năm project Docker Compose độc lập.
+Mỗi ngân hàng có container PostgreSQL riêng. Không dùng chung DB với NAPAS.
 
 ## Vai trò trong luồng thanh toán
 
@@ -21,8 +21,83 @@ Kho lược đồ cũ (một kho chung hai ngân hàng) bị từ chối khi see
 Biểu đồ đầy đủ: [sequence thanh toán](../docs/services/switching/handbook/modules/payments/sequence-thanh-toan.puml),
 [báo cáo bù trừ](../docs/services/gateway/handbook/modules/ingress/sequence-bao-cao-bu-tru.puml).
 
-Mỗi kho seed thêm nhân viên vận hành `ops` (id 9, bảng `staff`, không có tài khoản khách hàng). Seed lặp tạo bảng `staff`
+Mỗi kho seed thêm nhân viên vận hành `ops` (bảng `staff`, không có tài khoản khách hàng). Seed lặp tạo bảng `staff`
 cho kho cũ mà không đổi dữ liệu khác. Giao diện của `ops` chỉ hiện bảng “Báo cáo bù trừ NAPAS”; khách hàng gọi `/api/clearing` bị 403.
+
+## Dữ liệu mẫu của ngân hàng
+
+Mỗi ngân hàng có ba khách hàng demo và nhân viên `ops`. Lệnh `--seed` nâng cấp lược đồ bằng
+[Alembic của ngân hàng](database/alembic.ini), rồi tạo tài khoản còn thiếu. Lịch sử `bank_alembic_version` độc lập
+với NAPAS. Revision [bank_001](database/migrations/versions/bank_001_initial.py) tạo các bảng tài khoản, phiên,
+OTP, lệnh chuyển, kết quả đối soát và ghi có. Số tiền dùng BIGINT theo VND. Không có bước nhập dữ liệu SQLite.
+Volume cũ `bank-data` được giữ nguyên, không còn được gắn vào ứng dụng.
+
+Compose dùng `postgres:18-alpine` với volume `bank-postgres` và mạng riêng theo từng project, không mở cổng DB ra host.
+Chỉ khởi tạo cơ sở dữ liệu và tài khoản, chạy từ gốc trong Ubuntu:
+
+```bash
+export HOST_BRIDGE_IP=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')
+for b in a b c d e; do
+  docker compose -f deploy/bank/compose.yaml --env-file deploy/bank/bank-$b.env run --rm --build seed
+  docker exec napas-bank-$b-postgres-1 psql -U bank -d bank -c 'SELECT number, balance FROM accounts'
+done
+```
+
+Mỗi lần ghi, tiến trình khóa dòng `bank_meta` của ngân hàng bằng `SELECT ... FOR UPDATE` đến hết giao dịch.
+Điều này giữ thứ tự kiểm tra trùng và cập nhật số dư khi có nhiều tiến trình ghi. Giới hạn của mô hình demo là
+các giao dịch ghi trong một ngân hàng phải chờ nhau. Khi mã ngân hàng không khớp, thao tác bị từ chối.
+
+```plantuml
+@startuml
+actor "Người vận hành" as Op
+participant "src_demo --seed" as Seed
+participant Alembic
+database "PostgreSQL ngân hàng" as DB
+Op -> Seed : Khởi tạo một ngân hàng từ BANK_A đến BANK_E
+Seed -> Alembic : upgrade head
+Alembic -> DB : BEGIN, kiểm tra kho, khóa migration và nâng cấp
+alt Sai kho NAPAS hoặc lỗi DDL
+  Alembic -> DB : ROLLBACK
+  Alembic --> Seed : Lỗi
+  Seed --> Op : Dừng
+else Thành công
+  Alembic -> DB : COMMIT
+  Alembic --> Seed : Đã nâng cấp
+  Seed -> DB : BEGIN, tạo mã chủ kho nếu thiếu, SELECT FOR UPDATE
+  DB --> Seed : Mã ngân hàng
+  alt Sai ngân hàng
+    Seed -> DB : ROLLBACK
+    Seed --> Op : Từ chối
+  else Đúng ngân hàng
+    Seed -> DB : Bổ sung tài khoản mẫu, cập nhật mật khẩu và thu hồi phiên khi đổi mật khẩu
+    alt Xung đột hoặc lỗi ghi
+      Seed -> DB : ROLLBACK
+      Seed --> Op : Báo lỗi
+    else Thành công
+      Seed -> DB : COMMIT
+      Seed --> Op : Hoàn tất
+    end
+  end
+end
+@enduml
+
+## Thao tác hai ngân hàng trên một trang
+
+Sau khi khởi động các ngân hàng bằng [Docker Compose](../docs/handbook/docker-local.md), chạy từ gốc dự án:
+
+```bash
+docker compose -f deploy/bank/demo.yaml up -d
+```
+
+Mở [trang demo](http://localhost:38100/) bằng đúng tên máy `localhost`. Trang hiển thị BANK_A và BANK_B ban đầu.
+Chọn hai ngân hàng khác nhau trong danh sách A–E. Mỗi khung dùng phiên của chính ngân hàng trên trình duyệt,
+kể cả khi ngân hàng đã mở ở tab khác. Đổi ngân hàng hay tải lại chỉ làm mới khung đó và có thể mất nội dung chưa gửi.
+Trên màn hình hẹp, hai khung xếp dọc. Bỏ chọn “Vừa màn hình” để dùng kích thước gốc.
+
+Nginx chỉ phục vụ trang tĩnh tại cổng 38100 trên loopback, không chuyển tiếp API. Cấu hình Docker ngân hàng bật
+`BANK_DEMO_ALLOW_DUAL_VIEW=true` để cho phép duy nhất `http://localhost:38100` nhúng trang `/`.
+Mặc định chạy ngoài Docker vẫn chặn nhúng. Nếu image cũ còn chặn, build lại ứng dụng ngân hàng và tạo lại container `bank`.
+Dừng riêng trang xem bằng `docker compose -f deploy/bank/demo.yaml down`.
 
 ## Chạy demo
 
@@ -32,7 +107,8 @@ Chạy tay từ gốc repository, Python 3.12, mỗi ngân hàng một bộ bi�
 ```powershell
 uv sync --locked --all-packages
 $env:BANK_DEMO_BANK_CODE = 'BANK_A'; $env:BANK_DEMO_PORT = '8010'
-$env:BANK_DEMO_DATABASE_PATH = "$PWD/bank-a.db"
+# PostgreSQL riêng đã tạo trước, tài khoản có quyền tạo bảng. Thay các giá trị mẫu.
+$env:BANK_DEMO_DATABASE_URL = "postgresql://user:password@127.0.0.1:5432/bank_a"
 # Build giao diện một lần (Node 22+); bản build ghi vào src_demo/web, FastAPI phục vụ tại "/" và "/static".
 npm ci --prefix src_demo/ui; npm run build --prefix src_demo/ui
 uv run --locked --directory src_demo python main.py --seed
@@ -43,13 +119,15 @@ Chưa build giao diện thì `GET /` trả 503 kèm hướng dẫn; API và adap
 
 | Ngân hàng | Người dùng | Tài khoản | Số dư sổ ban đầu |
 | --- | --- | --- | --- |
-| `BANK_A` | `alice` (Nguyễn An) | `100001` | 10.000.000 VND |
-| `BANK_A` | `carol` (Lê Chi) | `100002` | 3.000.000 VND |
-| `BANK_B` | `bob` (Trần Bình) | `200001` | 5.000.000 VND |
-| `BANK_B` | `dave` (Phạm Dũng) | `200002` | 2.000.000 VND |
+| A–E | `0967231469` (NGUYEN DINH DAT) | `0967231469` | 100.000.000 VND |
+| A–E | `0867226364` (NGUYEN DINH DAT) | `0867226364` | 100.000.000 VND |
+| A–E | `0392035115` (NGUYEN CHI MINH HIEU) | `0392035115` | 100.000.000 VND |
 
-Mật khẩu công khai **chỉ cho dữ liệu demo**: `Demo@12345`. Seed lặp lại không ghi đè số dư, mật khẩu hoặc lịch sử;
-kho ghi nhận mã ngân hàng sở hữu và từ chối seed bằng mã khác.
+Tài khoản NGUYEN CHI MINH HIEU dùng giao diện đỏ nhạt sau đăng nhập. Đăng xuất sẽ trở về màu xanh mặc định.
+
+Mật khẩu công khai **chỉ cho dữ liệu demo**: `1` cho cả ba khách hàng và `ops`.
+Seed lại đưa mật khẩu của bốn tài khoản mẫu về `1` và thu hồi phiên nếu mật khẩu thay đổi.
+Số dư, lịch sử và tài khoản thêm thủ công vẫn giữ nguyên. Mỗi kho ghi nhận mã ngân hàng sở hữu và từ chối seed bằng mã khác.
 
 Thêm khách hàng vào kho đã seed (mật khẩu đọc từ stdin, hoặc hỏi ẩn khi chạy trong terminal; không truyền trên dòng lệnh):
 
@@ -71,6 +149,11 @@ Ngân hàng phải được NAPAS phê duyệt, nhận khóa, chứng minh sở 
    `BANK_DEMO_SIGNING_KEY_FILE` (quyền 0600, lần chạy lại dùng tệp đã có), ký challenge chứng minh sở hữu.
 3. NAPAS kích hoạt ACTIVE. Từ đây gateway chấp nhận lệnh ký của ngân hàng.
 
+Khi có cấu hình tệp ký, tiến trình HTTP tự [đồng bộ danh bạ](../docs/services/gateway/handbook/modules/ingress/api-danh-ba-ngan-hang.md)
+ngay khi khởi động và mỗi 5 phút sau lần thành công. Nếu chưa nhận khóa, chưa kích hoạt hoặc lỗi mạng, thử lại sau 10 giây.
+Danh bạ lưu dưới khóa `receiver_directory` trong `bank_meta` của ngân hàng, dạng JSON ánh xạ mã sang tên.
+Không cần migration hoặc seed lại. Lần đầu chưa đồng bộ thì danh sách trống. Kiểm tra bằng `GET /api/bank`.
+
 NAPAS gọi adapter của ngân hàng bằng `X-Switch-Key` khớp `BANK_DEMO_SWITCH_KEY`; mỗi ngân hàng một khóa riêng,
 NAPAS giữ cùng giá trị trong `NAPAS_SWITCHING_BANK_KEYS[mã]` và base URL trong `NAPAS_SWITCHING_BANK_ENDPOINTS[mã]`.
 
@@ -82,8 +165,8 @@ Legacy unsigned không có status ký nên reconciler không chạy được; l�
 | Biến | Mặc định | Ý nghĩa |
 | --- | --- | --- |
 | `BANK_DEMO_BANK_CODE`, `BANK_DEMO_BANK_NAME` | `BANK_A`, `Ngân hàng mô phỏng A` | Mã thành viên và tên hiển thị của tiến trình này |
-| `BANK_DEMO_COUNTERPARTY_BANKS` | `["BANK_A","BANK_B"]` | Ngân hàng nhận được chọn (trừ chính mình) |
-| `BANK_DEMO_DATABASE_PATH` | `src_demo/demo.db` | Kho SQLite riêng của ngân hàng này, không trỏ vào DB NAPAS hoặc kho ngân hàng khác |
+| `BANK_DEMO_COUNTERPARTY_BANKS` | `[]` | Chỉ cho fixture legacy không cấu hình tệp ký. Chế độ ký luôn bỏ qua danh sách này, kể cả khi lỗi kết nối. |
+| `BANK_DEMO_DATABASE_URL` | Bắt buộc | PostgreSQL riêng của ngân hàng này, không trỏ vào DB NAPAS hoặc kho ngân hàng khác |
 | `BANK_DEMO_GATEWAY_URL` | `http://127.0.0.1:8000` | Base URL gateway; chỉ cấu hình phía server |
 | `BANK_DEMO_GATEWAY_TIMEOUT` | `5` giây, tối đa 60 | Timeout HTTP tới gateway |
 | `BANK_DEMO_SIGNING_KEY_FILE` | Không có | PEM Ed25519 phía server của ngân hàng, dùng ký lệnh và tra cứu status |
@@ -162,12 +245,12 @@ title Xác thực OTP khi chuyển tiền tại ngân hàng gửi (đã triển 
 actor "Khách hàng" as C
 participant "Giao diện\n(transfer-view)" as UI
 participant "Ngân hàng gửi\nmain.py / otp.py" as API
-database "Kho SQLite\n(otp_challenges, transfers)" as DB
+database "PostgreSQL\n(otp_challenges, transfers)" as DB
 participant "Gateway NAPAS" as G
 
 C -> UI: nhập số tiền, lời nhắn, bấm Tiếp tục
 UI -> API: POST /api/transfers/otp (phiên + CSRF, nội dung lệnh + request_id)
-API -> DB: BEGIN IMMEDIATE; kiểm tra tài khoản/ngân hàng nhận/số dư
+API -> DB: khóa dòng bank_meta bằng SELECT FOR UPDATE; kiểm tra tài khoản/ngân hàng nhận/số dư
 alt lệnh không hợp lệ
   API --> UI: 404 / 409 / 422 (rollback)
 else hợp lệ
@@ -181,7 +264,7 @@ alt request_id đã có lệnh
   API -> DB: đọc lệnh cũ
   API --> UI: 200 lệnh cũ (hoặc 409 nếu khác nội dung)
 else lệnh mới
-  API -> DB: BEGIN IMMEDIATE; đọc thử thách của chính khách hàng
+  API -> DB: khóa dòng bank_meta bằng SELECT FOR UPDATE; đọc thử thách của chính khách hàng
   alt không có / đã dùng / hết hạn / sai ≥5 lần / khác dấu vân tay
     API --> UI: 410 lấy mã mới (rollback)
   else sai mã
@@ -211,7 +294,7 @@ Mã được đánh dấu đã dùng trước khi giữ chỗ tiền. Nếu bư�
 Gửi lệnh:
 
 1. Kiểm tra phiên, CSRF và dữ liệu. Backend xác định người dùng từ phiên; không tin danh tính từ body.
-2. `BEGIN IMMEDIATE`: kiểm tra `request_id`, quyền tài khoản, ngân hàng nhận nằm trong danh sách và số dư khả dụng.
+2. `khóa dòng bank_meta bằng SELECT FOR UPDATE`: kiểm tra `request_id`, quyền tài khoản, ngân hàng nhận nằm trong danh sách và số dư khả dụng.
 3. Ghi lệnh `SUBMITTING`, giữ chỗ nguyên tử rồi commit trước khi gọi HTTP.
 4. Tạo XML `pacs.008.001.08` với UETR UUIDv4 cố định của lệnh, ký envelope V2 bằng PEM của chính ngân hàng
    kèm `Idempotency-Key` cố định của lệnh (cả hai sinh khi tạo lệnh, lưu ở `transfers.uetr`/`transfers.idempotency_key`), gửi gateway.
@@ -225,7 +308,7 @@ Gửi lệnh:
 Nhận lệnh ghi có (`POST /internal/switch/credits`):
 
 1. Chỉ nhận lệnh có `destination_bank` là ngân hàng này và ngân hàng gửi khác ngân hàng này (sai trả 422).
-2. Bắt buộc header `Idempotency-Key` (thiếu/sai 400). `BEGIN IMMEDIATE`: cùng khóa cùng nội dung trả kết quả đã ghi kèm `Idempotent-Replayed: true`,
+2. Bắt buộc header `Idempotency-Key` (thiếu/sai 400). `khóa dòng bank_meta bằng SELECT FOR UPDATE`: cùng khóa cùng nội dung trả kết quả đã ghi kèm `Idempotent-Replayed: true`,
    khác nội dung 422 `IDEMPOTENCY_KEY_REUSED`; sau đó chống trùng theo `payment_id` hoặc ngân hàng gửi/MsgId: cùng nội dung trả lại kết quả cũ, khác nội dung trả 409.
 3. Tài khoản nhận tồn tại và trong hạn mức thì ghi có; ghi `incoming_credits` cùng transaction rồi trả `ACCEPTED/REJECTED` + `reference`.
 
@@ -234,22 +317,23 @@ Chốt kết quả (reconciler): chỉ lấy lệnh `RECEIVED` có receipt chưa
 chạy đồng thời vẫn chốt đúng một lần. Trạng thái khác hoặc lỗi mạng giữ nguyên.
 
 Kho có `bank_meta`, `users`, `accounts`, `sessions`, `transfers`, `transfer_outcomes`, `incoming_credits`, `otp_challenges`; khóa ngoại bật mỗi connection.
-`--seed` cũng nâng cấp kho cũ bằng `ALTER TABLE` thêm cột `transfers.uetr`, `transfers.idempotency_key`, `incoming_credits.idempotency_key`
-(lệnh cũ giữ NULL, không được gửi lại tự động). Kho tạo trước khi có OTP cần chạy lại `--seed` (chỉ `CREATE TABLE IF NOT EXISTS`, không đổi dữ liệu) để thêm bảng `otp_challenges`; Docker tự chạy seed khi khởi động.
-Tiền lưu integer, không dùng float. Browser giữ mã ý định trong sessionStorage, tái dùng khi nội dung không đổi.
+Kiểm tra revision sau khi cấu hình URL bằng `uv run --locked --directory src_demo alembic -c database/alembic.ini current`.
+Chạy lại `--seed` giữ nguyên số dư và lịch sử.
+
+Tiền lưu nguyên theo VND. Browser giữ mã ý định trong sessionStorage, tái dùng khi nội dung không đổi.
 
 ## Auth, API và giới hạn bảo mật
 
 Mật khẩu lưu scrypt (salt ngẫu nhiên, N=16384, r=8, p=1). Token phiên ngẫu nhiên lưu hash SHA-256 trong DB,
 cookie HttpOnly/SameSite=Strict, hết hạn sau 8 giờ; đăng nhập thay phiên cũ và đăng xuất xóa phiên phía server.
 Tên cookie gắn mã ngân hàng (`bank_demo_session_bank_a`, `bank_demo_session_bank_b`): trình duyệt không tách cookie theo cổng,
-nên hai ngân hàng cùng chạy trên `localhost` phải dùng tên riêng để đăng nhập bên này không ghi đè phiên bên kia.
+nên các ngân hàng cùng chạy trên `localhost` phải dùng tên riêng để đăng nhập bên này không ghi đè phiên bên kia.
 Các thao tác sau đăng nhập cần header CSRF từ phiên; POST khác Origin bị từ chối. Không bật CORS.
 UI React hiển thị dữ liệu qua JSX (tự escape, không dùng HTML thô); CSP chỉ cho tài nguyên cùng origin.
 
 | API | Quyền / nội dung |
 | --- | --- |
-| `GET /api/bank` | Công khai: mã, tên ngân hàng và danh sách ngân hàng nhận |
+| `GET /api/bank` | Công khai trong demo, trả mã, tên ngân hàng, danh sách mã nhận `counterparties` và tên theo mã `bank_names` |
 | `POST /api/login` | `username`, `password` của ngân hàng này; trả phiên công khai và CSRF |
 | `GET /api/session`, `POST /api/logout` | Phiên (+ CSRF khi POST); `role` là `CUSTOMER` hoặc `OPERATOR` |
 | `GET /api/accounts` | Sổ/giữ chỗ/khả dụng của chính mình |
@@ -271,6 +355,9 @@ Browser không giữ private key hoặc khóa NAPAS. Không dùng ứng dụng n
 
 ## Kiểm thử và bằng chứng
 
+Đặt `NAPAS_TEST_DATABASE_URL` tới PostgreSQL thử nghiệm cho phép tạo database tạm. Mỗi kho ngân hàng
+và trung tâm có database thử riêng, tự dọn sau khi chạy.
+
 ```powershell
 uv run --locked --directory src_demo python -m unittest discover -s tests -v
 uv run --locked --directory src_demo python tests/integration_local.py
@@ -278,7 +365,7 @@ uv run --locked python -m compileall -q database services src_demo ops
 ```
 
 `test_demo.py`: auth chỉ trong ngân hàng này, hết hạn/đăng xuất, CSRF/Origin, ownership, đầu vào, retry/conflict,
-cạnh tranh số dư, giữ tiền khi crash/unknown, seed lặp, kho thuộc một ngân hàng và từ chối lược đồ cũ, hợp đồng gateway.
+cạnh tranh số dư, giữ tiền khi crash/unknown, seed lặp, kho thuộc một ngân hàng và từ chối sai ngân hàng, hợp đồng gateway.
 `test_switching.py`: adapter ghi có (khóa sai, sai ngân hàng, đúng một lần khi đồng thời, 409 khác nội dung, tài khoản sai/vượt hạn mức),
 status ký đúng envelope và gắn receipt, reconciler chốt ACCEPTED đúng một lần khi chạy đồng thời, REJECTED giải phóng,
 trạng thái chưa cuối giữ tiền, lỗi signer không gửi unsigned.

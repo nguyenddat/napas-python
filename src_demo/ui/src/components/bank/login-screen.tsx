@@ -22,7 +22,7 @@ export function LoginScreen({ bank, notice, onLogin }: { bank: Bank; notice: str
     try {
       const user = await api<User>('login', { method: 'POST', body: JSON.stringify({ username, password }) })
       setPassword('')
-      onLogin(user)
+      onLogin({ ...user, username: username.trim() })
     } catch (failure) {
       setError((failure as Error).message)
     } finally {

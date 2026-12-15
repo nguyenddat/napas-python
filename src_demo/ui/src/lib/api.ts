@@ -1,5 +1,5 @@
 export type Role = 'CUSTOMER' | 'OPERATOR'
-export type Bank = { code: string; name: string; counterparties: string[] }
+export type Bank = { code: string; name: string; counterparties: string[]; bank_names: Record<string, string> }
 export type User = { id: number; username?: string; name: string; bank: string; csrf: string; role: Role }
 export type Account = { id: number; bank: string; number: string; available: number; balance: number; held: number }
 export type Transfer = {

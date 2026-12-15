@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Dựng môi trường dev: hệ thống NAPAS và hai ngân hàng thành viên, mỗi bên là một deployment Docker Compose riêng.
+# Dựng môi trường dev: hệ thống NAPAS và năm ngân hàng thành viên, mỗi bên là một deployment Docker Compose riêng.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -17,7 +17,7 @@ bank() { local env="deploy/bank/$1.env"; shift; docker compose -f deploy/bank/co
 # 2. Hệ thống NAPAS chạy độc lập, không phụ thuộc ngân hàng nào đang sống.
 napas up -d --build --wait
 
-for code in a b; do
+for code in a b c d e; do
   upper="BANK_${code^^}"
   password="$(grep '^BANK_DEMO_MEMBER_PASSWORD=' "deploy/bank/bank-$code.env" | cut -d= -f2-)"
   # 3. NAPAS phê duyệt thành viên và cấp mật khẩu cổng thành viên (bàn giao ngoài hệ thống cho ngân hàng).
@@ -32,6 +32,10 @@ done
 cat <<INFO
 
 NAPAS:   gateway http://localhost:38000 · cổng thành viên http://localhost:38030 · vận hành http://localhost:38030/operator
-BANK_A:  http://localhost:38110 (alice, carol; vận hành ops / Demo@12345)
-BANK_B:  http://localhost:38120 (bob, dave; vận hành ops / Demo@12345)
+BANK_A:  http://localhost:38110
+BANK_B:  http://localhost:38120
+BANK_C:  http://localhost:38130
+BANK_D:  http://localhost:38140
+BANK_E:  http://localhost:38150
+Tài khoản demo: 0967231469, 0867226364, 0392035115 và ops / mật khẩu 1
 INFO

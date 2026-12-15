@@ -19,7 +19,7 @@ def resubmit_once(limit: int = 20, grace_seconds: int = 10) -> int:
     with connect() as connection:
         stuck = connection.execute(
             banking.TRANSFER_QUERY + "WHERE t.status IN ('SUBMITTING','UNKNOWN') AND t.receipt_id IS NULL AND t.idempotency_key IS NOT NULL "
-            f"AND t.created_at < ? AND {banking.UNFINALIZED} ORDER BY t.created_at LIMIT ?",
+            f"AND t.created_at < %s AND {banking.UNFINALIZED} ORDER BY t.created_at LIMIT %s",
             (cutoff, limit),
         ).fetchall()
     resolved = 0
@@ -36,7 +36,7 @@ def reconcile_once(limit: int = 20) -> int:
     with connect() as connection:
         pending = connection.execute(
             f"SELECT t.id, t.receipt_id FROM transfers t WHERE t.status='RECEIVED' AND t.receipt_id IS NOT NULL AND {banking.UNFINALIZED} "
-            "ORDER BY t.created_at LIMIT ?",
+            "ORDER BY t.created_at LIMIT %s",
             (limit,),
         ).fetchall()
     finalized = 0

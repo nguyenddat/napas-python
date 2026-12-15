@@ -84,7 +84,7 @@ docker compose -f deploy/napas/compose.yaml run --rm --entrypoint python migrate
 | settlement | `POST /v1/clearing/batches` | `settlement:cutoff` | `settlement.operator` | staged; khóa đồng thời là `request_id` |
 | settlement | `POST /v1/settlement/fundings` | `settlement:funding` | `settlement.operator` | staged; khóa đồng thời là `request_id` |
 | settlement | `POST /v1/clearing/batches/{id}/settle-local` | `settlement:settle-local` | `settlement.operator` | staged; 409 từ chối không lưu (lần thử REJECTED vẫn commit ở `settlement_attempts`), gửi lại cùng khóa sau khi nạp thêm sẽ chạy lại |
-| ngân hàng demo | `POST /internal/switch/credits` | cột `incoming_credits.idempotency_key` (SQLite riêng) | NAPAS (`X-Switch-Key`) | atomic |
+| ngân hàng demo | `POST /internal/switch/credits` | cột `incoming_credits.idempotency_key` (PostgreSQL riêng) | NAPAS (`X-Switch-Key`) | atomic |
 
 `X-Admin-Key` và phiên operator cùng là một vai trò vận hành local nên dùng chung principal; bài tập chỉ có một operator.
 Từ 15/12/2026 settlement ghi người thao tác cụ thể vào cột audit (`operator:<username>` hoặc `admin-key`), không đổi principal idempotency.
@@ -92,7 +92,7 @@ Settlement không nhận `request_id` trong body nữa: khóa header được d�
 hết hạn, chốt kỳ/nạp tiền vẫn không bị nhân đôi (khác nội dung với `request_id` cũ trả 409 `FUNDING_IDEMPOTENCY_CONFLICT`).
 
 **Miễn trừ:** đăng nhập/đăng xuất (phiên, không phải tác động nghiệp vụ); POST chỉ đọc có ký
-(`/v1/gateway/status`, `/v1/gateway/account-inquiry`, `/v1/gateway/clearing-report`, tra cứu tài khoản nội bộ);
+(`/v1/gateway/status`, `/v1/gateway/account-inquiry`, `/v1/gateway/participants`, `/v1/gateway/clearing-report`, tra cứu tài khoản nội bộ);
 `PUT /v1/member/credentials/{code}` vì PUT idempotent theo ngữ nghĩa HTTP và body chứa mật khẩu (không băm vào bản ghi).
 Lệnh của khách hàng trên ngân hàng demo (`/api/transfers`) giữ `request_id` riêng của ngân hàng, không thuộc NAPAS.
 
@@ -209,7 +209,7 @@ Crash giữa bước 2 và 3: lần gửi lại chạy lại thao tác; lớp ng
 
 Mỗi lệnh chuyển (`transfers`) có `uetr` và `idempotency_key` cố định, sinh lúc ghi `SUBMITTING`; bytes XML dựng lại xác định
 từ dữ liệu đã lưu. Bộ đối soát (`reconciler.resubmit_once`) gửi lại lệnh `SUBMITTING`/`UNKNOWN` chưa có receipt sau 10 giây,
-tối đa 20 lệnh mỗi vòng. Kho SQLite cũ được nâng cấp khi `--seed` (thêm cột, không xóa dữ liệu); lệnh cũ không có khóa vẫn đối soát tay.
+tối đa 20 lệnh mỗi vòng. Mỗi ngân hàng dùng lịch sử Alembic riêng trong `src_demo/database/`.
 
 ```plantuml
 @startuml
@@ -217,7 +217,7 @@ title Ngân hàng demo gửi lại lệnh chưa rõ kết quả với cùng Idem
 actor "Khách hàng" as C
 participant "Bank demo\n/api/transfers" as B
 participant "Bộ đối soát\nreconciler.py" as R
-database "SQLite ngân hàng" as S
+database "PostgreSQL ngân hàng" as S
 participant "Gateway NAPAS" as GW
 
 C -> B: chuyển tiền (OTP)
@@ -264,5 +264,5 @@ khóa mới cho `payment_id` hoặc ngân hàng gửi+MsgId đã có trả kết
 
 - Staged không có trạng thái "đang xử lý"; yêu cầu đồng thời cùng khóa cùng chạy và dựa vào lớp nghiệp vụ.
 - Principal của quản trị/vận hành ở mức vai trò, chưa theo từng người vận hành.
-- Bản ghi idempotency của chặng NAPAS → ngân hàng nằm trong kho SQLite của ngân hàng demo, không thuộc bảng dùng chung.
+- Bản ghi idempotency của chặng NAPAS → ngân hàng nằm trong kho PostgreSQL của ngân hàng demo, không thuộc bảng dùng chung.
 - Profile V2, UETR và cách gửi lại là quy ước local của bài tập, không phải đặc tả kết nối NAPAS thật.

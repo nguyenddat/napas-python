@@ -20,7 +20,7 @@ COPY services/settlement/pyproject.toml ./services/settlement/
 COPY src_demo ./src_demo
 COPY --from=ui /web ./src_demo/web
 RUN uv sync --locked --package napas-bank-demo --no-dev --no-install-project
-RUN useradd --create-home bank && mkdir /data /keys && chown bank /data /keys
+RUN useradd --create-home bank && mkdir /keys && chown bank /keys
 USER bank
 ENV PATH=/app/.venv/bin:$PATH
 WORKDIR /app/src_demo

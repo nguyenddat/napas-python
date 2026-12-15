@@ -1,11 +1,9 @@
 import base64
 import hashlib
 import json
-import sqlite3
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
@@ -19,17 +17,23 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from store import StoreMismatchError, add_customer, connect, seed
+from security import hash_password
+from store import StoreMismatchError, add_customer, connect, save_directory, seed
 
-from main import app
+from database.testing import temporary_database
+from main import app, sync_directory
 
 
 class DemoTests(unittest.TestCase):
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory(prefix="napas-bank-demo-test-")
         self.addCleanup(directory.cleanup)
-        settings = Settings(_env_file=None, database_path=Path(directory.name) / "demo.db")
+        self.directory = Path(directory.name)
+        settings = Settings(
+            _env_file=None, database_url=self.enterContext(temporary_database()).set(drivername="postgresql").render_as_string(hide_password=False)
+        )
         self.settings = settings
+        settings.counterparty_banks = ["BANK_B"]
         for target in ["store.get_settings", "main.get_settings", "gateway.get_settings", "banking.get_settings"]:
             mocked = patch(target, return_value=settings)
             mocked.start()
@@ -39,8 +43,8 @@ class DemoTests(unittest.TestCase):
         self.addCleanup(self.client.close)
         self.user = {"id": 1, "bank": "BANK_A"}
 
-    def login(self, username: str = "alice") -> dict:
-        response = self.client.post("/api/login", json={"username": username, "password": "Demo@12345"})
+    def login(self, username: str = "0967231469") -> dict:
+        response = self.client.post("/api/login", json={"username": username, "password": "1"})
         self.assertEqual(response.status_code, 200, response.text)
         self.client.headers["X-CSRF-Token"] = response.json()["csrf"]
         return response.json()
@@ -55,21 +59,60 @@ class DemoTests(unittest.TestCase):
             "request_id": str(uuid4()),
             "account_id": 1,
             "destination_bank": "BANK_B",
-            "destination_number": "200001",
-            "recipient_name": "Trần Bình",
+            "destination_number": "0867226364",
+            "recipient_name": "NGUYEN DINH DAT",
             "amount": 100000,
             "memo": "Kiểm thử <&>",
             **changes,
         }
 
+    def test_directory_sync_replaces_snapshot_only_on_valid_response(self) -> None:
+        self.settings.signing_key_file = self.directory / "bank.pem"
+        key = Ed25519PrivateKey.generate()
+        self.settings.signing_key_file.write_bytes(
+            key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+        )
+        self.assertEqual(self.client.get("/api/bank").json()["counterparties"], [])
+        bank = {"code": "BANK_C", "name": "Ngân hàng C", "status": "ACTIVE"}
+        reply = {"participant_id": "BANK_A", "version": "a" * 64, "participants": [bank]}
+        with patch("gateway.httpx.Client") as factory:
+            post = factory.return_value.__enter__.return_value.post
+            request = httpx.Request("POST", "http://gateway.test")
+            post.return_value = httpx.Response(200, json=reply, request=request)
+            self.assertTrue(sync_directory())
+            self.assertEqual(self.client.get("/api/bank").json()["bank_names"], {"BANK_C": "Ngân hàng C"})
+            for bad in [{**reply, "participant_id": "BANK_B"}, {**reply, "participants": [bank, bank]}, {"participants": []}]:
+                post.return_value = httpx.Response(200, json=bad, request=request)
+                self.assertFalse(sync_directory())
+            post.side_effect = httpx.ReadTimeout("timeout")
+            self.assertFalse(sync_directory())
+            self.assertEqual(self.client.get("/api/bank").json()["counterparties"], ["BANK_C"])
+            post.side_effect = None
+            post.return_value = httpx.Response(200, json={**reply, "participants": []}, request=request)
+            self.assertTrue(sync_directory())
+            self.assertEqual(self.client.get("/api/bank").json()["counterparties"], [])
+            with self.assertRaises(HTTPException) as rejected:
+                banking.create_transfer(self.user, self.payload(destination_bank="BANK_C"))
+            self.assertEqual(rejected.exception.status_code, 422)
+
+    def test_dual_view_only_allows_local_demo_parent_on_homepage(self) -> None:
+        self.assertIn("frame-ancestors 'none';", self.client.get("/").headers["content-security-policy"])
+        self.settings.allow_dual_view = True
+        self.assertIn("frame-ancestors http://localhost:38100;", self.client.get("/").headers["content-security-policy"])
+        self.assertIn("frame-ancestors 'none';", self.client.get("/api/session").headers["content-security-policy"])
+        self.assertEqual(self.client.post("/api/logout", headers={"Origin": "http://localhost:38100"}).status_code, 403)
+
     def test_login_bank_boundary_logout_and_session_expiry(self) -> None:
         self.assertEqual(self.client.get("/api/accounts").status_code, 401)
-        for username, password in [("bob", "Demo@12345"), ("alice", "wrong")]:
+        for username, password in [("unknown", "1"), ("0967231469", "wrong")]:
             self.assertEqual(self.client.post("/api/login", json={"username": username, "password": password}).status_code, 401)
-        self.assertEqual(self.client.post("/api/login", json={"bank": "BANK_B", "username": "alice", "password": "x"}).status_code, 422)
-        self.assertEqual(self.client.get("/api/bank").json(), {"code": "BANK_A", "name": "Ngân hàng mô phỏng A", "counterparties": ["BANK_B"]})
+        self.assertEqual(self.client.post("/api/login", json={"bank": "BANK_B", "username": "0967231469", "password": "x"}).status_code, 422)
+        self.assertEqual(
+            self.client.get("/api/bank").json(),
+            {"code": "BANK_A", "name": "Ngân hàng mô phỏng A", "counterparties": ["BANK_B"], "bank_names": {"BANK_B": "BANK_B"}},
+        )
         self.login()
-        self.assertEqual([account["number"] for account in self.client.get("/api/accounts").json()], ["100001"])
+        self.assertEqual([account["number"] for account in self.client.get("/api/accounts").json()], ["0967231469"])
         self.assertIn("HttpOnly", self.client.cookies.jar._cookies["testserver.local"]["/"]["bank_demo_session_bank_a"]._rest)
         self.assertEqual(self.client.post("/api/logout").status_code, 200)
         self.assertEqual(self.client.get("/api/accounts").status_code, 401)
@@ -79,19 +122,19 @@ class DemoTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/session").status_code, 401)
 
     def test_add_customer_is_idempotent_and_never_overwrites(self) -> None:
-        self.assertTrue(add_customer("0967231469", "NGUYEN DINH DAT", "0967231469", 100_000_000, "1"))
-        self.assertFalse(add_customer("0967231469", "Tên khác", "0967231469", 1, "khac"))
-        for username, number in [("0967231469", "300001"), ("khac", "0967231469"), ("alice", "300002")]:
+        self.assertTrue(add_customer("0900000999", "NGUYEN DINH DAT", "0900000999", 100_000_000, "1"))
+        self.assertFalse(add_customer("0900000999", "Tên khác", "0900000999", 1, "khac"))
+        for username, number in [("0900000999", "300001"), ("khac", "0900000999"), ("0967231469", "300002")]:
             with self.assertRaises(StoreMismatchError):
                 add_customer(username, "NGUYEN DINH DAT", number, 0, "1")
         with self.assertRaises(ValueError):
             add_customer("moi", "NGUYEN DINH DAT", "12", 0, "1")
-        response = self.client.post("/api/login", json={"username": "0967231469", "password": "1"})
+        response = self.client.post("/api/login", json={"username": "0900000999", "password": "1"})
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["name"], "NGUYEN DINH DAT")
         self.client.headers["X-CSRF-Token"] = response.json()["csrf"]
         accounts = self.client.get("/api/accounts").json()
-        self.assertEqual([(account["number"], account["balance"]) for account in accounts], [("0967231469", 100_000_000)])
+        self.assertEqual([(account["number"], account["balance"]) for account in accounts], [("0900000999", 100_000_000)])
 
     def test_csrf_and_cross_origin(self) -> None:
         self.login()
@@ -109,9 +152,9 @@ class DemoTests(unittest.TestCase):
             ({"amount": 1.1}, 422),
             ({"amount": True}, 422),
             ({"amount": "10"}, 422),
-            ({"amount": 10000001}, 409),
+            ({"amount": 100000001}, 409),
             ({"destination_bank": "BANK_A"}, 422),
-            ({"destination_bank": "BANK_C"}, 422),
+            ({"destination_bank": "BANK_Z"}, 422),
             ({"destination_bank": "bank b"}, 422),
             ({"recipient_name": ""}, 422),
             ({"status": "SUCCESS"}, 422),
@@ -132,7 +175,8 @@ class DemoTests(unittest.TestCase):
             self.assertEqual(submit.call_count, 1)
             self.assertEqual(self.client.post("/api/transfers", json={**data, "amount": 2}).status_code, 409)
         account = self.client.get("/api/accounts").json()[0]
-        self.assertEqual((account["balance"], account["held"], account["available"]), (10000000, 100000, 9900000))
+        self.assertEqual((account["balance"], account["held"], account["available"]), (100000000, 100000, 99900000))
+        add_customer("carol", "Lê Chi", "100002", 3000000, "1")
         self.login("carol")
         self.assertEqual(self.client.get("/api/transfers").json(), [])
         self.assertEqual(self.client.get("/api/accounts").json()[0]["balance"], 3000000)
@@ -143,7 +187,7 @@ class DemoTests(unittest.TestCase):
         issued = self.client.post("/api/transfers/otp", json=data).json()
         self.assertRegex(issued["demo_code"], r"^[0-9]{6}$")
         with connect() as connection:
-            stored = connection.execute("SELECT * FROM otp_challenges WHERE id=?", (issued["challenge_id"],)).fetchone()
+            stored = connection.execute("SELECT * FROM otp_challenges WHERE id=%s", (issued["challenge_id"],)).fetchone()
         self.assertNotIn(issued["demo_code"], dict(stored).values())
         wrong = str((int(issued["demo_code"]) + 1) % 1_000_000).zfill(6)
         with patch("gateway.submit", return_value=("RECEIVED", str(uuid4()), "Chờ xử lý")) as submit:
@@ -194,7 +238,7 @@ class DemoTests(unittest.TestCase):
     def test_concurrent_distinct_requests_cannot_overspend(self) -> None:
         def send(_):
             try:
-                return banking.create_transfer(self.user, self.payload(amount=7000000))["status"]
+                return banking.create_transfer(self.user, self.payload(amount=70000000))["status"]
             except HTTPException as error:
                 return error.status_code
 
@@ -202,7 +246,7 @@ class DemoTests(unittest.TestCase):
             results = list(pool.map(send, range(4)))
         self.assertEqual(results.count("RECEIVED"), 1)
         self.assertEqual(results.count(409), 3)
-        self.assertEqual(banking.accounts(1)[0]["available"], 3000000)
+        self.assertEqual(banking.accounts(1)[0]["available"], 30000000)
 
     def test_concurrent_same_request_calls_gateway_once(self) -> None:
         data = self.payload()
@@ -215,22 +259,27 @@ class DemoTests(unittest.TestCase):
     def test_seed_is_repeatable_and_password_is_hashed(self) -> None:
         with patch("gateway.submit", return_value=("UNKNOWN", None, "unknown")):
             banking.create_transfer(self.user, self.payload())
+        with connect(write=True) as connection:
+            connection.execute("UPDATE users SET password_hash=%s WHERE username='0867226364'", (hash_password("old"),))
         seed()
+        self.assertEqual(self.login("0392035115")["name"], "NGUYEN CHI MINH HIEU")
+        account = self.client.get("/api/accounts").json()[0]
+        self.assertEqual((account["number"], account["balance"]), ("0392035115", 100_000_000))
+        self.login("0867226364")
+        self.assertEqual(self.client.get("/api/accounts").json()[0]["number"], "0867226364")
         self.assertEqual(banking.accounts(1)[0]["held"], 100000)
         with connect() as connection:
-            self.assertEqual(connection.execute("SELECT COUNT(*) FROM users").fetchone()[0], 3)
-            self.assertEqual([tuple(row) for row in connection.execute("SELECT user_id FROM staff")], [(9,)])
-            self.assertTrue(connection.execute("SELECT password_hash FROM users WHERE id=1").fetchone()[0].startswith("scrypt$"))
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM users").fetchone()["count"], 4)
+            self.assertEqual([tuple(row.values()) for row in connection.execute("SELECT username FROM staff JOIN users ON id=user_id")], [("ops",)])
+            self.assertTrue(connection.execute("SELECT password_hash FROM users WHERE id=1").fetchone()["password_hash"].startswith("scrypt$"))
 
-    def test_store_belongs_to_one_bank_and_rejects_legacy_layout(self) -> None:
+    def test_store_belongs_to_one_bank(self) -> None:
         other = self.settings.model_copy(update={"bank_code": "BANK_B"})
         with patch("store.get_settings", return_value=other), self.assertRaises(StoreMismatchError):
             seed()
-        legacy = self.settings.model_copy(update={"database_path": self.settings.database_path.with_name("legacy.db")})
-        with closing(sqlite3.connect(legacy.database_path)) as connection:
-            connection.execute("CREATE TABLE transfers (id TEXT PRIMARY KEY, destination_id INTEGER)")
-        with patch("store.get_settings", return_value=legacy), self.assertRaises(StoreMismatchError):
-            seed()
+
+        with patch("store.get_settings", return_value=other), self.assertRaises(StoreMismatchError):
+            banking.accounts(1)
 
     def test_gateway_http_contract_timeout_error_and_xml_escaping(self) -> None:
         with patch("gateway.submit", return_value=("SUBMITTING", None, "test")):
@@ -287,7 +336,7 @@ class DemoTests(unittest.TestCase):
             self.assertEqual(self.client.get("/api/clearing").status_code, 503)
             factory.assert_not_called()
         key = Ed25519PrivateKey.generate()
-        path = self.settings.database_path.parent / "bank.pem"
+        path = self.directory / "bank.pem"
         path.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
         self.settings.signing_key_file = path
         batch_id = str(uuid4())
@@ -318,7 +367,7 @@ class DemoTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/clearing", params={"batch_id": "bad"}).status_code, 422)
 
     def test_recipient_lookup_is_signed_and_maps_gateway_outcomes(self) -> None:
-        body = {"destination_bank": "BANK_B", "account_number": "200001"}
+        body = {"destination_bank": "BANK_B", "account_number": "0867226364"}
         # 1. Chỉ khách hàng đã đăng nhập, có CSRF, tra cứu ngân hàng khác trong danh sách kết nối.
         self.assertEqual(self.client.post("/api/recipient-lookup", json=body).status_code, 401)
         self.login()
@@ -329,10 +378,11 @@ class DemoTests(unittest.TestCase):
             self.assertEqual(self.client.post("/api/recipient-lookup", json=body).status_code, 503)
             factory.assert_not_called()
         key = Ed25519PrivateKey.generate()
-        path = self.settings.database_path.parent / "bank.pem"
+        path = self.directory / "bank.pem"
         path.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
         self.settings.signing_key_file = path
-        found = {"participant_id": "BANK_A", **body, "inquiry_id": str(uuid4()), "status": "FOUND", "account_name": "TRAN BINH"}
+        save_directory({"BANK_B": "Ngân hàng B"})
+        found = {"participant_id": "BANK_A", **body, "inquiry_id": str(uuid4()), "status": "FOUND", "account_name": "NGUYEN DINH DAT"}
         for status, reply, expected in [
             (200, found, 200),
             (200, {**found, "status": "NOT_FOUND", "account_name": None}, 404),
@@ -349,7 +399,7 @@ class DemoTests(unittest.TestCase):
                 response = self.client.post("/api/recipient-lookup", json=body)
             self.assertEqual(response.status_code, expected, response.text)
             if expected == 200:
-                self.assertEqual(response.json(), {**body, "account_name": "TRAN BINH"})
+                self.assertEqual(response.json(), {**body, "account_name": "NGUYEN DINH DAT"})
             # 3. Chữ ký phủ đúng path tra cứu và body; không gửi tên ngân hàng gửi trong body.
             url, kwargs = client.post.call_args.args[0], client.post.call_args.kwargs
             self.assertTrue(url.endswith("/v1/gateway/account-inquiry"))

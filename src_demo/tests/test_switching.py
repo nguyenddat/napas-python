@@ -18,8 +18,9 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi import HTTPException, Response
 from fastapi.testclient import TestClient
-from store import connect, seed
+from store import connect, save_directory, seed
 
+from database.testing import temporary_database
 from main import app
 
 
@@ -34,7 +35,7 @@ class BankStoreCase(unittest.TestCase):
             _env_file=None,
             bank_code=self.bank_code,
             bank_name="Ngân hàng thử",
-            database_path=self.directory / "bank.db",
+            database_url=self.enterContext(temporary_database()).set(drivername="postgresql").render_as_string(hide_password=False),
             switch_key="x" * 32,
         )
         for target in ["store.get_settings", "switching.get_settings", "banking.get_settings", "gateway.get_settings", "main.get_settings"]:
@@ -52,13 +53,13 @@ class IncomingCreditTests(BankStoreCase):
             "payment_id": uuid4(),
             "message_id": "D" + uuid4().hex,
             "source_bank": "BANK_A",
-            "source_number": "100001",
+            "source_number": "0967231469",
             "destination_bank": "BANK_B",
-            "destination_number": "200001",
+            "destination_number": "0867226364",
             "amount": 100000,
             "currency": "VND",
             "memo": "Tiền đến",
-            "debtor_name": "Nguyễn An",
+            "debtor_name": "NGUYEN DINH DAT",
         }
         return switching.Credit(**{**data, **changes})
 
@@ -67,7 +68,7 @@ class IncomingCreditTests(BankStoreCase):
 
     def balance(self, number: str) -> int:
         with connect() as connection:
-            return connection.execute("SELECT balance FROM accounts WHERE number=?", (number,)).fetchone()[0]
+            return connection.execute("SELECT balance FROM accounts WHERE number=%s", (number,)).fetchone()["balance"]
 
     def test_auth_and_wrong_bank_are_refused_before_money_moves(self) -> None:
         data = self.credit()
@@ -81,7 +82,7 @@ class IncomingCreditTests(BankStoreCase):
             with self.assertRaises(HTTPException) as caught:
                 self.post(self.credit(**changes))
             self.assertEqual(caught.exception.status_code, 422)
-        self.assertEqual(self.balance("200001"), 5000000)
+        self.assertEqual(self.balance("0867226364"), 100000000)
 
     def test_credit_exactly_once_under_concurrency_and_conflict(self) -> None:
         data, key = self.credit(), str(uuid4())
@@ -89,12 +90,12 @@ class IncomingCreditTests(BankStoreCase):
             results = list(pool.map(lambda _: self.post(data, key), range(5)))
         self.assertEqual({result["status"] for result in results}, {"ACCEPTED"})
         self.assertEqual(len({result["reference"] for result in results}), 1)
-        self.assertEqual(self.balance("200001"), 5100000)
+        self.assertEqual(self.balance("0867226364"), 100100000)
         for changes in [{"amount": 1}, {"payment_id": uuid4()}]:
             with self.assertRaises(HTTPException) as caught:
                 self.post(data.model_copy(update=changes))
             self.assertEqual(caught.exception.status_code, 409)
-        self.assertEqual(self.balance("200001"), 5100000)
+        self.assertEqual(self.balance("0867226364"), 100100000)
         # Cùng Idempotency-Key nhưng nội dung khác: 422, không ghi có thêm.
         with self.assertRaises(HTTPException) as caught:
             self.post(data.model_copy(update={"amount": 1}), key)
@@ -105,30 +106,32 @@ class IncomingCreditTests(BankStoreCase):
             self.assertEqual((missing.status_code, missing.json()["detail"]["code"]), (400, "IDEMPOTENCY_KEY_REQUIRED"))
             replay = client.post("/internal/switch/credits", json=body, headers={**ok, "Idempotency-Key": key})
             self.assertEqual((replay.json()["reference"], replay.headers["Idempotent-Replayed"]), (results[0]["reference"], "true"))
-        self.assertEqual(self.balance("200001"), 5100000)
-        incoming = banking.incoming(1)
-        self.assertEqual((incoming[0]["amount"], incoming[0]["debtor_name"], incoming[0]["status"]), (100000, "Nguyễn An", "ACCEPTED"))
+        self.assertEqual(self.balance("0867226364"), 100100000)
+        with connect() as connection:
+            receiver = connection.execute("SELECT user_id FROM accounts WHERE number='0867226364'").fetchone()
+        incoming = banking.incoming(receiver["user_id"])
+        self.assertEqual((incoming[0]["amount"], incoming[0]["debtor_name"], incoming[0]["status"]), (100000, "NGUYEN DINH DAT", "ACCEPTED"))
 
     def test_fault_delay_answers_after_commit_and_retry_replays_without_second_credit(self) -> None:
         # Giả lập mất phản hồi: khi switching hết thời gian chờ, ghi có đã commit; gửi lại cùng khóa chỉ phát lại kết quả.
         self.settings.fault_credit_response_delay = 9
-        data, key, before = self.credit(), str(uuid4()), self.balance("200001")
+        data, key, before = self.credit(), str(uuid4()), self.balance("0867226364")
         committed: list[int] = []
-        with patch("switching.time.sleep", side_effect=lambda _: committed.append(self.balance("200001"))) as sleep:
+        with patch("switching.time.sleep", side_effect=lambda _: committed.append(self.balance("0867226364"))) as sleep:
             first = self.post(data, key)
             replay = self.post(data, key)
         self.assertEqual((committed, sleep.call_count), ([before + 100000], 1))
-        self.assertEqual((replay, self.balance("200001")), (first, before + 100000))
+        self.assertEqual((replay, self.balance("0867226364")), (first, before + 100000))
 
     def test_account_inquiry_returns_only_display_name_of_own_account(self) -> None:
-        inquiry = {"inquiry_id": str(uuid4()), "source_bank": "BANK_A", "destination_bank": "BANK_B", "account_number": "200001"}
+        inquiry = {"inquiry_id": str(uuid4()), "source_bank": "BANK_A", "destination_bank": "BANK_B", "account_number": "0867226364"}
         with TestClient(app) as client:
             # 1. Chỉ NAPAS có khóa kết nối được tra cứu.
             self.assertEqual(client.post("/internal/switch/accounts/inquiry", json=inquiry).status_code, 401)
             ok = {"X-Switch-Key": "x" * 32}
             response = client.post("/internal/switch/accounts/inquiry", json=inquiry, headers=ok)
             # 2. Tên in hoa không dấu, không kèm số dư hay thông tin khác.
-            self.assertEqual(response.json(), {"inquiry_id": inquiry["inquiry_id"], "status": "FOUND", "account_name": "TRAN BINH"})
+            self.assertEqual(response.json(), {"inquiry_id": inquiry["inquiry_id"], "status": "FOUND", "account_name": "NGUYEN DINH DAT"})
             missing = client.post("/internal/switch/accounts/inquiry", json={**inquiry, "account_number": "999999"}, headers=ok).json()
             self.assertEqual((missing["status"], missing["account_name"]), ("NOT_FOUND", None))
             # 3. Tra cứu không thuộc ngân hàng này hoặc từ chính ngân hàng này bị từ chối; trường lạ bị từ chối.
@@ -141,9 +144,9 @@ class IncomingCreditTests(BankStoreCase):
         self.assertEqual(self.post(missing)["reason"], "ACCOUNT_NOT_FOUND")
         self.assertEqual(self.post(missing)["status"], "REJECTED")
         with connect(write=True) as connection:
-            connection.execute("UPDATE accounts SET balance=9000000000000000 WHERE number='200001'")
+            connection.execute("UPDATE accounts SET balance=9000000000000000 WHERE number='0867226364'")
         self.assertEqual(self.post(self.credit())["reason"], "ACCOUNT_LIMIT_EXCEEDED")
-        self.assertEqual(self.balance("200001"), 9000000000000000)
+        self.assertEqual(self.balance("0867226364"), 9000000000000000)
 
 
 class SenderFinalizationTests(BankStoreCase):
@@ -154,6 +157,7 @@ class SenderFinalizationTests(BankStoreCase):
         path = self.directory / "BANK_A.pem"
         path.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
         self.settings.signing_key_file = path
+        save_directory({"BANK_B": "Ngân hàng B"})
         self.receipt_id = str(uuid4())
         with patch("gateway.submit", return_value=("RECEIVED", self.receipt_id, "Tiếp nhận")):
             self.transfer = banking.create_transfer(
@@ -162,8 +166,8 @@ class SenderFinalizationTests(BankStoreCase):
                     "request_id": str(uuid4()),
                     "account_id": 1,
                     "destination_bank": "BANK_B",
-                    "destination_number": "200001",
-                    "recipient_name": "Trần Bình",
+                    "destination_number": "0867226364",
+                    "recipient_name": "NGUYEN DINH DAT",
                     "amount": 100000,
                     "memo": "Kiểm thử chốt",
                 },
@@ -206,7 +210,7 @@ class SenderFinalizationTests(BankStoreCase):
             factory.assert_not_called()
 
     def test_accepted_debits_once_and_releases_hold(self) -> None:
-        self.assertEqual((self.account()["balance"], self.account()["held"]), (10000000, 100000))
+        self.assertEqual((self.account()["balance"], self.account()["held"]), (100000000, 100000))
         payment_id = str(uuid4())
         status = {"receipt_id": self.receipt_id, "processing_state": "ACCEPTED", "payment_id": payment_id}
         with patch("gateway.query_status", return_value=status) as query:
@@ -215,7 +219,7 @@ class SenderFinalizationTests(BankStoreCase):
             self.assertEqual(sum(counts), 1)
             self.assertEqual(reconciler.reconcile_once(), 0)
         self.assertGreaterEqual(query.call_count, 1)
-        self.assertEqual((self.account()["balance"], self.account()["held"], self.account()["available"]), (9900000, 0, 9900000))
+        self.assertEqual((self.account()["balance"], self.account()["held"], self.account()["available"]), (99900000, 0, 99900000))
         transfer = banking.transfers(1)[0]
         self.assertEqual((transfer["payment_status"], transfer["payment_id"]), ("ACCEPTED", payment_id))
 
@@ -227,7 +231,7 @@ class SenderFinalizationTests(BankStoreCase):
         rejected = {"receipt_id": self.receipt_id, "processing_state": "REJECTED", "payment_id": str(uuid4())}
         with patch("gateway.query_status", return_value=rejected):
             self.assertEqual(reconciler.reconcile_once(), 1)
-        self.assertEqual((self.account()["balance"], self.account()["held"]), (10000000, 0))
+        self.assertEqual((self.account()["balance"], self.account()["held"]), (100000000, 0))
         self.assertEqual(banking.transfers(1)[0]["payment_status"], "REJECTED")
 
     def test_unknown_submission_is_resent_with_same_key_and_bytes_until_napas_answers(self) -> None:
@@ -236,8 +240,8 @@ class SenderFinalizationTests(BankStoreCase):
             "request_id": str(uuid4()),
             "account_id": 1,
             "destination_bank": "BANK_B",
-            "destination_number": "200001",
-            "recipient_name": "Trần Bình",
+            "destination_number": "0867226364",
+            "recipient_name": "NGUYEN DINH DAT",
             "amount": 50000,
             "memo": "Gửi lại",
         }
@@ -280,7 +284,7 @@ class SenderFinalizationTests(BankStoreCase):
         )
         self.public_key.verify(base64.b64decode(headers["X-Signature"]), envelope.encode("ascii"))
         with connect() as connection:
-            row = connection.execute("SELECT * FROM transfers WHERE id=?", (transfer["id"],)).fetchone()
+            row = connection.execute("SELECT * FROM transfers WHERE id=%s", (transfer["id"],)).fetchone()
         self.assertEqual((row["status"], row["receipt_id"], row["idempotency_key"]), ("RECEIVED", receipt, headers["Idempotency-Key"]))
         self.assertIn(f"<UETR>{row['uetr']}</UETR>".encode(), second["content"])
         self.assertEqual(self.account()["held"], 150000)

@@ -1,0 +1,9 @@
+name: napas-bank-view
+services:
+  demo:
+    image: nginx:alpine
+    restart: unless-stopped
+    ports: ["127.0.0.1:38100:80"]
+    volumes:
+      - ../../src_demo/dual/index.html:/usr/share/nginx/html/index.html:ro
+      - ../../src_demo/ui/public/favicon.svg:/usr/share/nginx/html/favicon.svg:ro

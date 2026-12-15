@@ -5,6 +5,10 @@ Service switching cổng `8002`; settlement (bù trừ/quyết toán) `8003`; pa
 mỗi ngân hàng demo một tiến trình riêng (mặc định `8010`).
 Không có xác nhận kết nối NAPAS, ngân hàng thật hoặc NHNN/RTGS.
 
+Giao diện ngân hàng đọc `GET /api/bank` từ backend của chính mình. `counterparties` giữ danh sách mã,
+`bank_names` ánh xạ mã sang tên pháp lý. Tải lại sau 60 giây hoặc 10 giây khi chưa có lựa chọn hay lỗi mạng.
+Xem [luồng đồng bộ danh bạ](../services/gateway/handbook/modules/ingress/api-danh-ba-ngan-hang.md).
+
 ## Quyền và cách gọi
 
 Endpoint nghiệp vụ switching nhận `X-Admin-Key` đối chiếu `NAPAS_SWITCHING_ADMIN_KEY`, **hoặc phiên operator riêng** bên dưới.
@@ -64,7 +68,7 @@ Login lỗi không tiết lộ username có tồn tại; logout lặp hợp lệ
    Switching đọc hồ sơ gateway qua HTTP, kiểm tra profile local và hai thành viên qua lookup chỉ đọc của participants.
    Một bên không ACTIVE hoặc ngân hàng nhận chưa kết nối: payment `REJECTED` cuối, không gọi ngân hàng.
 3. Switching lưu `PROCESSING`, gọi adapter **của ngân hàng nhận**. Ngân hàng nhận kiểm tra tài khoản trong sổ riêng,
-   ghi có và lưu bằng chứng chống trùng trong cùng transaction trên kho SQLite riêng của ngân hàng đó.
+   ghi có và lưu bằng chứng chống trùng trong cùng transaction trên kho PostgreSQL riêng của ngân hàng đó.
 4. Switching nhận bằng chứng `ACCEPTED` hoặc `REJECTED`. Mất phản hồi là `UNKNOWN`; không tự giải phóng tiền.
    Ngân hàng gửi tra status có chữ ký qua gateway: ACCEPTED trừ sổ đúng số đã giữ chỗ, REJECTED giải phóng giữ chỗ.
 5. Operator (hoặc `cutoff_worker.py` opt-in) chốt phiên ở settlement: settlement kéo feed ACCEPTED của switching tới điểm chốt,

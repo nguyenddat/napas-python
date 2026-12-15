@@ -95,7 +95,7 @@ Cấu hình: [nginx.conf](../../deploy/k8s/base/nginx/nginx.conf).
 - **Chia tải theo pod:** upstream trỏ headless Service (`gateway-pods`, `frontend-pods`); tham số `resolve` (nginx ≥ 1.27.3)
   phân giải lại DNS mỗi 5 giây. Pod mới do autoscale và pod mất readiness được cập nhật mà không reload.
   `least_conn` hợp với request có thời gian xử lý khác nhau (gọi participants, ghi DB).
-- **Chặn endpoint nội bộ:** chỉ mở `POST /v1/gateway/message|status|clearing-report|account-inquiry` và `/health`;
+- **Chặn endpoint nội bộ:** chỉ mở `POST /v1/gateway/message|status|clearing-report|account-inquiry|participants` và `/health`;
   `receipts`, `handoffs`, `/ready*` trả 404 từ ngoài (chỉ gọi được qua ClusterIP).
 - **Không gửi trùng lệnh tiền:** `proxy_next_upstream error timeout http_502 http_503` chỉ thử pod khác khi request
   chưa gửi được; POST đã gửi thì không thử lại (mặc định không có `non_idempotent`). Ngân hàng tự retry cùng nonce/MsgId,
@@ -301,14 +301,14 @@ chmod 600 ~/.kube/k3s-napas.yaml
 Traefik tắt vì đã có nginx tự cấu hình. Gỡ k3s: `sudo /usr/local/bin/k3s-uninstall.sh`. Sau đó không cần sudo:
 
 ```bash
-deploy/k8s/up.sh            # registry local, KEDA + CloudNativePG, build/đẩy image, overlay k3s, migrate, onboarding hai ngân hàng
+deploy/k8s/up.sh            # registry local, KEDA + CloudNativePG, build/đẩy image, overlay k3s, migrate, onboarding năm ngân hàng Docker
 KUBECONFIG=~/.kube/k3s-napas.yaml kubectl -n napas get pods,hpa,scaledobject,cluster
 deploy/k8s/down.sh          # xóa namespace napas (gồm 3 instance PostgreSQL); quay lại Docker bằng deploy/up.sh
 ```
 
 `NAPAS_RESTORE_DUMP=<file.dump> deploy/k8s/up.sh` khôi phục dữ liệu từ bản `pg_dump` trước bước onboarding
 (đã dùng để chuyển dữ liệu kind → k3s). Với database mới, script xóa volume khóa giả `bank-keys` của ngân hàng chưa đăng ký
-để ngân hàng nhận khóa mới (sổ tài khoản `bank-data` giữ nguyên); ngân hàng đã ACTIVE giữ nguyên khóa.
+để ngân hàng nhận khóa mới (sổ tài khoản `bank-postgres` giữ nguyên); ngân hàng đã ACTIVE giữ nguyên khóa.
 Phiên bản đặt qua `KEDA_VERSION` (mặc định 2.21.1), `CNPG_VERSION` (mặc định 1.30.3).
 
 ## Kiểm chứng

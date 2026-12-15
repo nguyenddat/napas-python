@@ -19,10 +19,10 @@ op = operator()
 # 1. B khởi động lại với độ trễ phản hồi 8 giây (timeout switching 5 giây); ghi có vẫn commit trước khi trả lời.
 bank_compose("b", "up", "-d", "bank", env={"BANK_DEMO_FAULT_CREDIT_RESPONSE_DELAY": str(DELAY)})
 wait_bank(BANK_B)
-alice, bob = login(BANK_A, "alice"), login(BANK_B, "bob")
+alice, bob = login(BANK_A, "0967231469"), login(BANK_B, "0867226364")
 a0, b0 = account(alice)[0], account(bob)[0]
 amount = 6000 + stamp
-transfer = send(alice, "BANK_B", "200001", "Trần Bình", amount, MEMO)
+transfer = send(alice, "BANK_B", "0867226364", "NGUYEN DINH DAT", amount, MEMO)
 seen_unknown, credited_while_unknown, final = False, False, None
 deadline = time.monotonic() + 180
 while time.monotonic() < deadline:
@@ -72,7 +72,7 @@ URL = get_settings().gateway_url.rstrip("/") + "/v1/gateway/message"
 
 def transfer():
     return {"message_id": "C" + uuid4().hex[:30], "created_at": datetime.now(UTC).isoformat(timespec="seconds"), "uetr": str(uuid4()),
-            "amount": 1000, "sender_name": "Nguyễn An", "source_number": "100001", "source_bank": "BANK_A",
+            "amount": 1000, "sender_name": "NGUYEN DINH DAT", "source_number": "0967231469", "source_bank": "BANK_A",
             "destination_bank": "BANK_B", "recipient_name": "Không tồn tại", "destination_number": "999999", "memo": "concurrency"}
 
 def post(payload, key):

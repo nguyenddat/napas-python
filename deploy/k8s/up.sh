@@ -47,7 +47,7 @@ done
 # 5. Danh bạ adapter ngân hàng theo IP bridge của host (pod k3s gọi cổng ngân hàng publish trên host).
 k apply -f deploy/k8s/base/namespace.yaml
 k -n napas create configmap napas-bank-directory --dry-run=client -o yaml \
-  --from-literal=NAPAS_SWITCHING_BANK_ENDPOINTS="{\"BANK_A\": \"http://$HOST_BRIDGE_IP:38110\", \"BANK_B\": \"http://$HOST_BRIDGE_IP:38120\"}" | k apply -f -
+  --from-literal=NAPAS_SWITCHING_BANK_ENDPOINTS="{\"BANK_A\": \"http://$HOST_BRIDGE_IP:38110\", \"BANK_B\": \"http://$HOST_BRIDGE_IP:38120\", \"BANK_C\": \"http://$HOST_BRIDGE_IP:38130\", \"BANK_D\": \"http://$HOST_BRIDGE_IP:38140\", \"BANK_E\": \"http://$HOST_BRIDGE_IP:38150\"}" | k apply -f -
 
 # 6. Job migration là bất biến: xóa bản cũ rồi áp dụng overlay k3s; chờ cụm DB (primary + 2 standby), migration và từng Deployment.
 k -n napas delete job migrate --ignore-not-found
@@ -64,7 +64,7 @@ for name in participants gateway switching switching-worker settlement settlemen
   k -n napas rollout status "deployment/$name" --timeout=300s
 done
 
-for code in a b; do
+for code in a b c d e; do
   upper="BANK_${code^^}"
   password="$(grep '^BANK_DEMO_MEMBER_PASSWORD=' "deploy/bank/bank-$code.env" | cut -d= -f2-)"
   status="$(admin show "$upper")"
@@ -75,7 +75,7 @@ for code in a b; do
     continue
   fi
   # 8. Database mới: khóa cũ trong volume không còn khớp, phải nhận khóa mới. Chỉ xóa volume khóa giả của ngân hàng dev;
-  #    sổ tài khoản (bank-data) giữ nguyên.
+  #    sổ tài khoản (bank-postgres) giữ nguyên.
   if grep -q "chưa đăng ký" <<<"$status"; then
     bank "bank-$code" down
     docker volume rm "napas-bank-${code}_bank-keys" >/dev/null 2>&1 || true

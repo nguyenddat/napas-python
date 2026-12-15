@@ -30,8 +30,8 @@ x-switching-env: &switching-env
   # Khóa riêng cho settlement kéo feed giao dịch ACCEPTED.
   NAPAS_SWITCHING_SETTLEMENT_KEY: dev-settlement-feed-key-00000000000000000000
   # Danh bạ kết nối ngân hàng thành viên: địa chỉ adapter do từng ngân hàng publish và khóa riêng thỏa thuận với từng ngân hàng.
-  NAPAS_SWITCHING_BANK_ENDPOINTS: '{"BANK_A": "http://host.docker.internal:38110", "BANK_B": "http://host.docker.internal:38120"}'
-  NAPAS_SWITCHING_BANK_KEYS: '{"BANK_A": "dev-bank-a-switch-key-00000000000000000000", "BANK_B": "dev-bank-b-switch-key-00000000000000000000"}'
+  NAPAS_SWITCHING_BANK_ENDPOINTS: '{"BANK_A": "http://host.docker.internal:38110", "BANK_B": "http://host.docker.internal:38120", "BANK_C": "http://host.docker.internal:38130", "BANK_D": "http://host.docker.internal:38140", "BANK_E": "http://host.docker.internal:38150"}'
+  NAPAS_SWITCHING_BANK_KEYS: '{"BANK_A": "dev-bank-a-switch-key-00000000000000000000", "BANK_B": "dev-bank-b-switch-key-00000000000000000000", "BANK_C": "dev-bank-c-switch-local-only-0000000000000000", "BANK_D": "dev-bank-d-switch-local-only-0000000000000000", "BANK_E": "dev-bank-e-switch-local-only-0000000000000000"}'
   NAPAS_SWITCHING_OPERATOR_USERNAME: operator
   # Mật khẩu dev: Operator@12345 (scrypt n=32768, r=8, p=3).
   NAPAS_SWITCHING_OPERATOR_PASSWORD_HASH: 1c30f13a9807144ca0c125843882460f:1d7522dfb343485a30fd6b2b37994987da4adf39c9988152557978cb60fd8fd033581defc44269c97e9e035a324026d0f43823db0e1ccfcb7494db2c6f7d75da

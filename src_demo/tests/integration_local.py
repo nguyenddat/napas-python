@@ -60,7 +60,7 @@ def wait_for_server(url: str, process: subprocess.Popen) -> None:
 def run(*, serve: bool = False) -> None:
     with tempfile.TemporaryDirectory(prefix="napas-bank-http-") as temporary, ExitStack() as stack:
         directory = Path(temporary)
-        # Database NAPAS là PostgreSQL tạm cho lần chạy; kho ngân hàng demo vẫn là SQLite riêng.
+        # Database NAPAS là PostgreSQL tạm cho lần chạy; ngân hàng dùng PostgreSQL tạm khác.
         database_url = stack.enter_context(temporary_database())
         central = create_database_engine(database_url)
         stack.callback(central.dispose)
@@ -85,7 +85,8 @@ def run(*, serve: bool = False) -> None:
             "NAPAS_PARTICIPANTS_HOST": "127.0.0.1",
             "NAPAS_PARTICIPANTS_PORT": str(participants_port),
             "BANK_DEMO_BANK_CODE": "BANK_A",
-            "BANK_DEMO_DATABASE_PATH": str(directory / "bank.db"),
+            "BANK_DEMO_COUNTERPARTY_BANKS": '["BANK_B"]',
+            "BANK_DEMO_DATABASE_URL": stack.enter_context(temporary_database()).set(drivername="postgresql").render_as_string(hide_password=False),
             "BANK_DEMO_GATEWAY_URL": f"http://127.0.0.1:{gateway_port}",
             "BANK_DEMO_GATEWAY_TIMEOUT": "3",
             "BANK_DEMO_HOST": "127.0.0.1",
@@ -153,15 +154,15 @@ def run(*, serve: bool = False) -> None:
 
             # 3. Đăng nhập và chuyển tiền qua HTTP thật tới gateway thật.
             with httpx.Client(base_url=base_url, timeout=10, trust_env=False) as client:
-                login = client.post("/api/login", json={"username": "alice", "password": "Demo@12345"})
+                login = client.post("/api/login", json={"username": "0967231469", "password": "1"})
                 assert login.status_code == 200, login.text
                 client.headers["X-CSRF-Token"] = login.json()["csrf"]
                 data = {
                     "request_id": str(uuid4()),
                     "account_id": 1,
                     "destination_bank": "BANK_B",
-                    "destination_number": "200001",
-                    "recipient_name": "Trần Bình",
+                    "destination_number": "0867226364",
+                    "recipient_name": "NGUYEN DINH DAT",
                     "amount": 250000,
                     "memo": "Chuyển thử qua gateway thật",
                 }
@@ -174,7 +175,7 @@ def run(*, serve: bool = False) -> None:
                 retry = client.post("/api/transfers", json=data).json()
                 assert retry["id"] == result["id"]
                 account = client.get("/api/accounts").json()[0]
-                assert account["balance"] == 10000000 and account["held"] == 250000 and account["available"] == 9750000
+                assert account["balance"] == 100000000 and account["held"] == 250000 and account["available"] == 99750000
                 with central.connect() as database:
                     rows = database.execute(
                         sql("SELECT message_id, claimed_participant_id, verification_status, payload FROM ingress_receipts")

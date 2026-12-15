@@ -2,14 +2,16 @@ import base64
 import json
 from datetime import UTC, datetime
 from hashlib import sha256
+from typing import Literal
 from uuid import UUID, uuid4
 from xml.etree.ElementTree import Element, SubElement, tostring
 
 import httpx
-from config import get_settings
+from config import BANK_CODE_PATTERN, get_settings
 from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from pydantic import BaseModel, ConfigDict, Field
 
 NAMESPACE = "urn:iso:std:iso:20022:tech:xsd:pacs.008.001.08"
 
@@ -149,6 +151,38 @@ def query_status(receipt_id: str) -> dict | None:
         return result
     except (OSError, ValueError, TypeError, UnsupportedAlgorithm, httpx.HTTPError):
         return None
+
+
+class Receiver(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    code: str = Field(pattern=BANK_CODE_PATTERN)
+    name: str = Field(min_length=1, max_length=255, pattern=r"\S")
+    status: Literal["ACTIVE"]
+
+
+class Directory(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    participant_id: str
+    version: str = Field(pattern=r"^[0-9a-f]{64}$")
+    participants: list[Receiver]
+
+
+def fetch_directory() -> dict[str, str]:
+    # 1. Chỉ dùng khóa ký của chính ngân hàng để lấy danh bạ đầy đủ.
+    settings = get_settings()
+    path = "/v1/gateway/participants"
+    headers = signed_headers(path, b"{}", "application/json")
+    if "X-Signature" not in headers:
+        raise ValueError("Chưa có khóa ký danh bạ.")
+    with httpx.Client(timeout=settings.gateway_timeout, follow_redirects=False, trust_env=False) as client:
+        response = client.post(settings.gateway_url.rstrip("/") + path, content=b"{}", headers=headers)
+    response.raise_for_status()
+    # 2. Từ chối toàn bộ bản cập nhật nếu sai bên gọi, lặp mã hoặc chứa chính mình.
+    result = Directory.model_validate_json(response.content)
+    banks = {bank.code: bank.name for bank in result.participants}
+    if result.participant_id != settings.bank_code or settings.bank_code in banks or len(banks) != len(result.participants):
+        raise ValueError("Danh bạ không hợp lệ.")
+    return banks
 
 
 def account_inquiry(destination_bank: str, account_number: str) -> dict | None:

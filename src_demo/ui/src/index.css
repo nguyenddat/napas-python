@@ -152,6 +152,29 @@
     --warning-foreground: oklch(0.47 0.09 70);
 }
 
+/* Áp dụng cả cho các hộp thoại được dựng bên ngoài khung ứng dụng. */
+:root:has([data-theme="coral"]) {
+    --background: #fff2f1;
+    --foreground: #482128;
+    --card-foreground: var(--foreground);
+    --popover-foreground: var(--foreground);
+    --primary: #b73847;
+    --primary-foreground: #fff;
+    --secondary: #ffe2e1;
+    --secondary-foreground: #842d39;
+    --muted: #f8e7e6;
+    --muted-foreground: #80575a;
+    --accent: #ffdcda;
+    --accent-foreground: #742331;
+    --border: #f2cecc;
+    --input: #e8bdbb;
+    --ring: #cf5261;
+    --highlight: #ffaaa9;
+    --highlight-foreground: #681727;
+    --tile-out: #ffded9;
+    --tile-out-foreground: #962e3c;
+}
+
 .dark {
     --background: oklch(0.145 0 0);
     --foreground: oklch(0.985 0 0);

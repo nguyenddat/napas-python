@@ -17,7 +17,7 @@ FRONTEND = os.environ.get("NAPAS_E2E_FRONTEND_URL", "http://localhost:38030")
 KUBECONFIG = os.path.expanduser(os.environ.get("NAPAS_E2E_KUBECONFIG", "~/.kube/k3s-napas.yaml"))
 KUBECTL = ["kubectl", "--kubeconfig", KUBECONFIG, "-n", os.environ.get("NAPAS_E2E_NAMESPACE", "napas")]
 # Mật khẩu dữ liệu giả của ngân hàng demo (src_demo/README.md) và operator dev (deploy/k8s/base/secrets.dev.yaml).
-CUSTOMER_PASSWORD = os.environ.get("NAPAS_E2E_CUSTOMER_PASSWORD", "Demo@12345")
+CUSTOMER_PASSWORD = os.environ.get("NAPAS_E2E_CUSTOMER_PASSWORD", "1")
 OPERATOR_PASSWORD = os.environ.get("NAPAS_E2E_OPERATOR_PASSWORD", "Operator@12345")
 
 
@@ -104,7 +104,7 @@ def send(client: httpx.Client, bank: str, number: str, name: str, amount: int, m
     # Ngân hàng gửi cấp OTP rồi mới ký và gửi pacs.008 tới gateway.
     draft = {
         "request_id": str(uuid4()),
-        "account_id": 1,
+        "account_id": client.get("/api/accounts").json()[0]["id"],
         "destination_bank": bank,
         "destination_number": number,
         "recipient_name": name,

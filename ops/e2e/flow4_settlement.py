@@ -65,15 +65,15 @@ check("Hàng đợi quyết toán trống trước kịch bản", queue()["size"
 check("Sổ cân bằng trước kịch bản", op.get("/api/operator/settlement/reconciliation").json()["balanced"])
 
 # 1. Luồng 1–2: TX1 An → Bình, TX2 Bình → An; số dư khách hàng đổi theo từng giao dịch.
-alice, bob = login(BANK_A, "alice"), login(BANK_B, "bob")
+alice, bob = login(BANK_A, "0967231469"), login(BANK_B, "0867226364")
 start = balances()
 paid_a = start.get("BANK_A", 0)
 TX1, TX2 = paid_a + 100000 + stamp, 70000 + stamp
 NET = TX1 - TX2
 a0, b0 = account(alice)[0], account(bob)[0]
 check("An đủ tiền cho TX1", a0 >= TX1, (a0, TX1))
-t1 = wait_final(alice, send(alice, "BANK_B", "200001", "Trần Bình", TX1, MEMO)["id"])
-t2 = wait_final(bob, send(bob, "BANK_A", "100001", "Nguyễn An", TX2, MEMO)["id"])
+t1 = wait_final(alice, send(alice, "BANK_B", "0867226364", "NGUYEN DINH DAT", TX1, MEMO)["id"])
+t2 = wait_final(bob, send(bob, "BANK_A", "0967231469", "NGUYEN DINH DAT", TX2, MEMO)["id"])
 check("TX1, TX2 ACCEPTED", t1["payment_status"] == t2["payment_status"] == "ACCEPTED", (t1["payment_status"], t2["payment_status"]))
 a1, b1 = account(alice)[0], account(bob)[0]
 check("Số dư khách hàng ghi nhận từng giao dịch", (a1, b1) == (a0 - TX1 + TX2, b0 + TX1 - TX2), ((a0, a1), (b0, b1)))
@@ -128,7 +128,7 @@ check("Ngân hàng A thấy kỳ chưa quyết toán", report["state"] == "CLEAR
 
 # 5. FIFO: kỳ sau không vượt kỳ đang thiếu nguồn.
 TX3 = 5000 + stamp
-t3 = wait_final(bob, send(bob, "BANK_A", "100001", "Nguyễn An", TX3, MEMO)["id"])
+t3 = wait_final(bob, send(bob, "BANK_A", "0967231469", "NGUYEN DINH DAT", TX3, MEMO)["id"])
 check("TX3 Bình → An ACCEPTED", t3["payment_status"] == "ACCEPTED")
 r = cutoff()
 check("Chốt kỳ thứ hai", r.status_code == 200, r.text[:200])
@@ -174,7 +174,7 @@ check("Quyết toán không đổi số dư khách hàng", (account(alice)[0], a
 
 # 8. Worker tự động (opt-in, 2 bản): quyết toán kỳ hai; kỳ ba thiếu nguồn chỉ ghi một lần thử dù nhiều chu kỳ.
 TX4 = 200000 + stamp
-t4 = wait_final(alice, send(alice, "BANK_B", "200001", "Trần Bình", TX4, MEMO)["id"])
+t4 = wait_final(alice, send(alice, "BANK_B", "0867226364", "NGUYEN DINH DAT", TX4, MEMO)["id"])
 check("TX4 An → Bình ACCEPTED", t4["payment_status"] == "ACCEPTED")
 r = cutoff()
 check("Chốt kỳ thứ ba", r.status_code == 200, r.text[:200])

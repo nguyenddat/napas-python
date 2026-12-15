@@ -87,7 +87,7 @@ def credit(data: Credit, response: Response, key: Annotated[str, Depends(idempot
     fingerprint = sha256(json.dumps(data.model_dump(mode="json"), sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     with connect(write=True) as connection:
         # 2. Lớp HTTP: cùng Idempotency-Key và cùng nội dung phát lại kết quả đã ghi; khác nội dung trả 422.
-        keyed = connection.execute("SELECT * FROM incoming_credits WHERE idempotency_key=?", (key,)).fetchone()
+        keyed = connection.execute("SELECT * FROM incoming_credits WHERE idempotency_key=%s", (key,)).fetchone()
         if keyed:
             if keyed["fingerprint"] != fingerprint:
                 raise HTTPException(422, {"code": "IDEMPOTENCY_KEY_REUSED", "message": "Idempotency-Key đã dùng cho lệnh ghi có khác."})
@@ -95,7 +95,7 @@ def credit(data: Credit, response: Response, key: Annotated[str, Depends(idempot
             return outcome(keyed)
         # 2.1. Lớp nghiệp vụ: cùng payment_id hoặc cùng ngân hàng gửi/MsgId trả lại kết quả cũ, khác nội dung trả 409.
         existing = connection.execute(
-            "SELECT * FROM incoming_credits WHERE payment_id=? OR (source_bank=? AND message_id=?)",
+            "SELECT * FROM incoming_credits WHERE payment_id=%s OR (source_bank=%s AND message_id=%s)",
             (str(data.payment_id), data.source_bank, data.message_id),
         ).fetchall()
         if existing:
@@ -104,18 +104,19 @@ def credit(data: Credit, response: Response, key: Annotated[str, Depends(idempot
             return outcome(existing[0])
 
         # 3. Kiểm tra tài khoản nhận trong sổ của chính ngân hàng rồi ghi có cùng transaction với bằng chứng.
-        account = connection.execute("SELECT id, balance FROM accounts WHERE number=?", (data.destination_number,)).fetchone()
+        account = connection.execute("SELECT id, balance FROM accounts WHERE number=%s", (data.destination_number,)).fetchone()
         if account is None:
             status, reason = "REJECTED", "ACCOUNT_NOT_FOUND"
         elif account["balance"] + data.amount > MAX_BALANCE:
             status, reason = "REJECTED", "ACCOUNT_LIMIT_EXCEEDED"
         else:
             status, reason = "ACCEPTED", "CREDITED_LOCAL"
-            connection.execute("UPDATE accounts SET balance=balance+? WHERE id=?", (data.amount, account["id"]))
+            connection.execute("UPDATE accounts SET balance=balance+%s WHERE id=%s", (data.amount, account["id"]))
         reference = "CR" + uuid4().hex
         connection.execute(
             "INSERT INTO incoming_credits (payment_id, reference, source_bank, message_id, fingerprint, account_id, source_number, debtor_name, "
-            "destination_number, amount, memo, status, reason, created_at, idempotency_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "destination_number, amount, memo, status, reason, created_at, idempotency_key) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (
                 str(data.payment_id),
                 reference,
@@ -150,7 +151,7 @@ def account_inquiry(data: AccountInquiry) -> dict:
         raise HTTPException(422, "Yêu cầu tra cứu không thuộc ngân hàng nhận này.")
     # 2. Tra sổ của chính ngân hàng; chỉ trả tên hiển thị, không trả số dư hay thông tin khác của khách hàng.
     with connect() as connection:
-        row = connection.execute("SELECT u.name FROM accounts a JOIN users u ON u.id=a.user_id WHERE a.number=?", (data.account_number,)).fetchone()
+        row = connection.execute("SELECT u.name FROM accounts a JOIN users u ON u.id=a.user_id WHERE a.number=%s", (data.account_number,)).fetchone()
     if row is None:
         return {"inquiry_id": str(data.inquiry_id), "status": "NOT_FOUND", "account_name": None}
     return {"inquiry_id": str(data.inquiry_id), "status": "FOUND", "account_name": display_name(row["name"])}

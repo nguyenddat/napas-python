@@ -1,5 +1,7 @@
 # Kiểm thử đầu-cuối (E2E) theo bốn luồng nghiệp vụ
 
+**Lưu ý khi chạy trên cụm demo.** Các kịch bản chuyển tiền dùng hai tài khoản NGUYEN DINH DAT của BANK_A và BANK_B. Số dư và lịch sử sẽ thay đổi sau khi chạy.
+
 **Đã triển khai.** Các kịch bản E2E dùng làm bằng chứng nghiệm thu từng luồng nằm tại [`ops/e2e/`](../../ops/e2e/).
 Chúng bổ sung cho unit test của từng service: unit test kiểm tra một service trên database PostgreSQL tạm,
 còn E2E đi qua giao diện ngân hàng, proxy operator của frontend, nginx, các service NAPAS trên k3s và PostgreSQL HA thật.

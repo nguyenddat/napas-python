@@ -32,7 +32,7 @@ Cuối cùng, mô hình chuyển tiền cho phép nhóm kiểm chứng các quy�
 
 Mỗi ngân hàng quản lý sổ tài khoản khách hàng riêng. Trung tâm xử lý bốn luồng nghiệp vụ gồm xác thực ngân hàng gửi, chuyển mạch từng lệnh, bù trừ theo kỳ và quyết toán nghĩa vụ ròng giữa các ngân hàng.
 
-Ngoài giao dịch thành công, nhóm khảo sát trường hợp lệnh bị từ chối, mất phản hồi sau khi ghi có, gửi lại lệnh và thiếu nguồn quyết toán. Nhóm đối chiếu kết quả tại trung tâm với sổ của hai ngân hàng.
+Báo cáo tổ chức thiết kế và thực nghiệm theo bốn kịch bản. Kịch bản thứ nhất theo dõi khoản chuyển 500.000 đồng từ Đạt đến Hiếu. Kịch bản thứ hai làm gián đoạn phản hồi của ngân hàng nhận. Kịch bản thứ ba đánh giá thông lượng, độ trễ và khả năng phục hồi khi tăng tải hoặc mất một bản sao xử lý. Kịch bản thứ tư thử các quy tắc phát hiện giao dịch vượt hạn mức hoặc gửi liên tiếp. Các bước bù trừ và quyết toán thuộc mô hình nghiệp vụ chung của hệ thống.
 
 Thử nghiệm sử dụng dữ liệu giả và sổ quyết toán mô phỏng, không xét phí hay ngoại tệ. Hệ thống không chuyển tiền thật và không kết nối với NAPAS hay Ngân hàng Nhà nước.
 

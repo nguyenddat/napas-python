@@ -1,0 +1,17 @@
+EVIDENCE {"event": "BEFORE", "scenario": "KB-01", "amount": 500000, "BANK_A": {"account": "******1469", "balance": 1200000, "incoming_count": 0, "outcome_count": 0}, "BANK_B": {"account": "******5115", "balance": 400000, "incoming_count": 0, "outcome_count": 0}}
+
+HELD [{"id": 1, "user_id": 1, "number": "******1469", "balance": 1200000, "bank": "BANK_A", "held": 500000, "available": 700000}]
+
+EVIDENCE {"event": "AFTER_ACCEPTED", "scenario": "KB-01", "amount": 500000, "BANK_A": {"account": "******1469", "balance": 700000, "incoming_count": 0, "outcome_count": 1}, "BANK_B": {"account": "******5115", "balance": 900000, "incoming_count": 1, "outcome_count": 0}}
+
+HISTORY_A {"id": "6b166366111449d29c8dd833e9db4feb", "receipt_id": "b6052621-cfb6-4851-b19d-857497d0651c", "payment_id": "c6125b37-bc96-4176-a51b-19ec1a1fb88c", "destination_bank": "BANK_B", "recipient_name": "NGUYEN CHI MINH HIEU", "amount": 500000, "payment_status": "ACCEPTED"}
+
+CREDIT_B [["c6125b37-bc96-4176-a51b-19ec1a1fb88c", "BANK_A", "******5115", 500000, "ACCEPTED", "CREDITED_LOCAL"]]
+
+PAYMENT {"id": "c6125b37-bc96-4176-a51b-19ec1a1fb88c", "receipt_id": "b6052621-cfb6-4851-b19d-857497d0651c", "destination_bank": "BANK_B", "amount": 500000, "processing_state": "ACCEPTED", "reason": "CREDITED_LOCAL"}
+
+PASS: stage2-only payment/UNKNOWN and logout; no clearing/funding/settlement.
+
+SIGNATURE_PROFILE=LOCAL_ED25519_V2
+
+AUTO_HANDOFF=PASS; POST_COMMIT_RESPONSE_LOSS_RESTART=not_requested

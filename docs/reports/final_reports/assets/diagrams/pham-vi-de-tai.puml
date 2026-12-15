@@ -1,5 +1,5 @@
 @startuml pham-vi-de-tai
-' Hình 1.2 — Phạm vi đề tài: các thành phần đã triển khai và bốn luồng nghiệp vụ đi qua chúng (mức tổng quan, không vẽ mọi lời gọi nội bộ).
+' Hình 4.1. Các thành phần và bốn luồng nghiệp vụ chính.
 skinparam defaultFontName "Segoe UI"
 skinparam shadowing false
 skinparam roundCorner 10
@@ -12,13 +12,13 @@ skinparam database {
   BorderColor #555555
 }
 
-rectangle "Ngân hàng mô phỏng A\n(deployment Docker riêng,\nkho SQLite và khóa riêng)" as BankA #E8F1FC
-rectangle "Ngân hàng mô phỏng B\n(deployment Docker riêng,\nkho SQLite và khóa riêng)" as BankB #E8F1FC
+rectangle "Ngân hàng mô phỏng A\n(PostgreSQL và khóa riêng)" as BankA #E8F1FC
+rectangle "Ngân hàng mô phỏng B\n(PostgreSQL và khóa riêng)" as BankB #E8F1FC
 
 rectangle "Trung tâm mô phỏng NAPAS — cụm Kubernetes k3s, nginx L7, tự co giãn HPA/KEDA" as Napas #FFF8F0 {
-  rectangle "Gateway\n(cửa vào duy nhất,\nxác minh chữ ký Ed25519)" as Gateway #FFFFFF
+  rectangle "Cổng vào\n(xác minh chữ ký Ed25519)" as Gateway #FFFFFF
   rectangle "Participants\n(hồ sơ, thành viên,\nkhóa công khai)" as Participants #FFFFFF
-  rectangle "Switching\n(xử lý payment,\ngọi ngân hàng nhận)" as Switching #FFFFFF
+  rectangle "Chuyển mạch\n(định tuyến,\ngọi ngân hàng nhận)" as Switching #FFFFFF
   rectangle "Settlement\n(chốt phiên bù trừ,\nsổ quyết toán mô phỏng)" as Settlement #FFFFFF
   rectangle "Frontend Next.js\n(cổng thành viên,\nmàn hình vận hành)" as Frontend #FFFFFF
   database "PostgreSQL HA\n(CloudNativePG:\n1 primary + 2 standby)" as Db #EAF7EF
@@ -29,9 +29,9 @@ rectangle "Ngoài phạm vi:\nNHNN/IBPS, RTGS thật,\nPKI/HSM, tra soát, phí"
 BankA --> Gateway : <color:#1f5fae>**L1**</color> lệnh pacs.008 có ký\n<color:#1f5fae>**L3**</color> báo cáo bù trừ có ký
 Gateway --> Participants : <color:#1f5fae>**L1**</color> tra cứu trạng thái\nvà khóa công khai
 Frontend --> Participants : <color:#1f5fae>**L1**</color> đăng ký, nhận khóa,\nchứng minh sở hữu khóa
-Gateway --> Switching : <color:#b4531a>**L2**</color> bàn giao lệnh\n(outbox, thử lại)
+Gateway --> Switching : <color:#b4531a>**L2**</color> bàn giao qua hàng đợi\n(có thử lại)
 Switching --> BankB : <color:#b4531a>**L2**</color> ghi có\n(cùng khóa khi gửi lại)
-Switching --> Settlement : <color:#1d7a46>**L3**</color> feed giao dịch\nACCEPTED
+Settlement --> Switching : <color:#1d7a46>**L3**</color> đọc giao dịch\nđã chấp nhận
 Frontend --> Settlement : <color:#1d7a46>**L3**</color> chốt phiên\n<color:#6a4ce2>**L4**</color> quyết toán FIFO
 Gateway --> Settlement : <color:#1d7a46>**L3**</color> báo cáo theo\nthành viên
 Gateway --> Db

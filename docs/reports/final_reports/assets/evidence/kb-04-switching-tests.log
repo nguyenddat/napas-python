@@ -1,0 +1,59 @@
+test_account_inquiry_goes_through_receiver_adapter_after_membership_checks
+(test_clients.ClientTests.test_account_inquiry_goes_through_receiver_adapter_after_membership_checks) ... ok
+test_bank_directory_requires_own_key_per_bank (test_clients.ClientTests.test_bank_directory_requires_own_key_per_bank)
+... ok
+test_credit_goes_to_receiver_endpoint_and_invalid_result_remains_unknown
+(test_clients.ClientTests.test_credit_goes_to_receiver_endpoint_and_invalid_result_remains_unknown) ... ok
+test_directory_only_includes_connected_active_banks
+(test_clients.ClientTests.test_directory_only_includes_connected_active_banks) ... ok
+test_participant_status_uses_switching_lookup_credential
+(test_clients.ClientTests.test_participant_status_uses_switching_lookup_credential) ... ok
+test_receipt_hash_identity_profile_money_and_required_signature
+(test_clients.ClientTests.test_receipt_hash_identity_profile_money_and_required_signature) ... ok
+test_fail_closed_member_isolation_lockout_and_csrf
+(test_operator.OperatorTests.test_fail_closed_member_isolation_lockout_and_csrf) ... ok
+test_session_auth_origin_rotation_expiry_logout_and_credential_change
+(test_operator.OperatorTests.test_session_auth_origin_rotation_expiry_logout_and_credential_change) ... ok
+test_aml_amount_limit_boundary_disabled_and_final_rejection
+(test_payments.PaymentTests.test_aml_amount_limit_boundary_disabled_and_final_rejection) ... ok
+test_aml_applies_to_operator_and_automatic_worker
+(test_payments.PaymentTests.test_aml_applies_to_operator_and_automatic_worker) ... ok
+test_aml_velocity_concurrent_distinct_receipts_admit_only_limit
+(test_payments.PaymentTests.test_aml_velocity_concurrent_distinct_receipts_admit_only_limit) ... ok
+test_aml_velocity_counts_unknown_and_bank_rejection_but_not_local_denial
+(test_payments.PaymentTests.test_aml_velocity_counts_unknown_and_bank_rejection_but_not_local_denial) ... ok
+test_aml_velocity_retries_scope_and_expiry (test_payments.PaymentTests.test_aml_velocity_retries_scope_and_expiry) ...
+ok
+test_auth_disabled_validation_and_not_found (test_payments.PaymentTests.test_auth_disabled_validation_and_not_found)
+... ok
+test_clearing_feed_orders_accepted_payments_and_reports_unresolved
+(test_payments.PaymentTests.test_clearing_feed_orders_accepted_payments_and_reports_unresolved) ... ok
+test_concurrent_payment_keeps_one_clearing_sequence
+(test_payments.PaymentTests.test_concurrent_payment_keeps_one_clearing_sequence) ... ok
+test_concurrent_payment_only_keeps_one_intent_and_bank_call
+(test_payments.PaymentTests.test_concurrent_payment_only_keeps_one_intent_and_bank_call) ... ok
+test_crash_after_intent_and_unknown_can_be_reconciled
+(test_payments.PaymentTests.test_crash_after_intent_and_unknown_can_be_reconciled) ... ok
+test_default_unsigned_receipt_cannot_create_intent_or_call_bank
+(test_payments.PaymentTests.test_default_unsigned_receipt_cannot_create_intent_or_call_bank) ... ok
+test_inactive_or_unconnected_member_becomes_final_rejection_without_bank_call
+(test_payments.PaymentTests.test_inactive_or_unconnected_member_becomes_final_rejection_without_bank_call) ... ok
+test_operator_retry_with_same_key_replays_first_result_without_second_bank_call
+(test_payments.PaymentTests.test_operator_retry_with_same_key_replays_first_result_without_second_bank_call) ... ok
+test_parallel_distinct_payments_get_gapless_unique_clearing_sequences
+(test_payments.PaymentTests.test_parallel_distinct_payments_get_gapless_unique_clearing_sequences) ... ok
+test_payment_retry_and_conflicting_business_identifier
+(test_payments.PaymentTests.test_payment_retry_and_conflicting_business_identifier) ... ok
+test_ready_checks_all_tables_configuration_and_authenticated_dependencies
+(test_payments.PaymentTests.test_ready_checks_all_tables_configuration_and_authenticated_dependencies) ... ok
+test_worker_ack_loss_restart_reuses_committed_payment
+(test_payments.PaymentTests.test_worker_ack_loss_restart_reuses_committed_payment) ... ok
+test_worker_delivers_final_rejection_for_suspended_receiver
+(test_payments.PaymentTests.test_worker_delivers_final_rejection_for_suspended_receiver) ... ok
+test_worker_unknown_is_retried_with_same_payment_identifier
+(test_payments.PaymentTests.test_worker_unknown_is_retried_with_same_payment_identifier) ... ok
+
+----------------------------------------------------------------------
+Ran 27 tests in 239.727s
+
+OK

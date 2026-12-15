@@ -1,0 +1,23 @@
+EVIDENCE {"event": "BEFORE", "scenario": "KB-02", "amount": 500000, "BANK_A": {"account": "******1469", "balance": 1200000, "incoming_count": 0, "outcome_count": 0}, "BANK_B": {"account": "******5115", "balance": 400000, "incoming_count": 0, "outcome_count": 0}}
+
+HELD [{"id": 1, "user_id": 1, "number": "******1469", "balance": 1200000, "bank": "BANK_A", "held": 500000, "available": 700000}]
+
+EVIDENCE {"event": "POST_CREDIT_RESPONSE_LOST_UNKNOWN", "scenario": "KB-02", "amount": 500000, "BANK_A": {"account": "******1469", "balance": 1200000, "incoming_count": 0, "outcome_count": 0}, "BANK_B": {"account": "******5115", "balance": 900000, "incoming_count": 1, "outcome_count": 0}}
+
+PAYMENT_UNKNOWN {"id": "892a96f3-b9ad-47e0-8fcb-96b0c561ef8c", "receipt_id": "d6c8aeff-7c8f-4b26-ae43-d8830af31f78", "destination_bank": "BANK_B", "amount": 500000, "processing_state": "UNKNOWN", "reason": "BANK_RESULT_UNKNOWN"}
+
+HELD_UNKNOWN [{"id": 1, "user_id": 1, "number": "******1469", "balance": 1200000, "bank": "BANK_A", "held": 500000, "available": 700000}]
+
+EVIDENCE {"event": "AFTER_ACCEPTED", "scenario": "KB-02", "amount": 500000, "BANK_A": {"account": "******1469", "balance": 700000, "incoming_count": 0, "outcome_count": 1}, "BANK_B": {"account": "******5115", "balance": 900000, "incoming_count": 1, "outcome_count": 0}}
+
+HISTORY_A {"id": "d1e9f72bd3904a069aa9cd2d13784bc4", "receipt_id": "d6c8aeff-7c8f-4b26-ae43-d8830af31f78", "payment_id": "892a96f3-b9ad-47e0-8fcb-96b0c561ef8c", "destination_bank": "BANK_B", "recipient_name": "NGUYEN CHI MINH HIEU", "amount": 500000, "payment_status": "ACCEPTED"}
+
+CREDIT_B [["892a96f3-b9ad-47e0-8fcb-96b0c561ef8c", "BANK_A", "******5115", 500000, "ACCEPTED", "CREDITED_LOCAL"]]
+
+PAYMENT {"id": "892a96f3-b9ad-47e0-8fcb-96b0c561ef8c", "receipt_id": "d6c8aeff-7c8f-4b26-ae43-d8830af31f78", "destination_bank": "BANK_B", "amount": 500000, "processing_state": "ACCEPTED", "reason": "CREDITED_LOCAL"}
+
+PASS: stage2-only payment/UNKNOWN and logout; no clearing/funding/settlement.
+
+SIGNATURE_PROFILE=LOCAL_ED25519_V2
+
+AUTO_HANDOFF=PASS; POST_COMMIT_RESPONSE_LOSS_RESTART=PASS

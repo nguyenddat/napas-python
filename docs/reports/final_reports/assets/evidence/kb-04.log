@@ -1,0 +1,23 @@
+EVIDENCE {"event": "BEFORE", "scenario": "KB-04", "amount": 500000, "BANK_A": {"account": "******1469", "balance": 1200000, "incoming_count": 0, "outcome_count": 0}, "BANK_B": {"account": "******5115", "balance": 400000, "incoming_count": 0, "outcome_count": 0}}
+
+HELD [{"id": 1, "user_id": 1, "number": "******1469", "balance": 1200000, "bank": "BANK_A", "held": 500000, "available": 700000}]
+
+EVIDENCE {"event": "AFTER_ACCEPTED", "scenario": "KB-04", "amount": 500000, "BANK_A": {"account": "******1469", "balance": 700000, "incoming_count": 0, "outcome_count": 1}, "BANK_B": {"account": "******5115", "balance": 900000, "incoming_count": 1, "outcome_count": 0}}
+
+AML_CONFIG amount=500000 velocity=1 window_seconds=60
+
+AML_SUBMITTED {"amount": 100000, "receipt": "6e2ecc30-202a-4b81-9286-a56d23cab920", "account": {"id": 1, "user_id": 1, "number": "******1469", "balance": 700000, "bank": "BANK_A", "held": 100000, "available": 600000}}
+
+AML_RESULT {"amount": 100000, "state": "REJECTED", "reason": "AML_VELOCITY_LIMIT", "receipt": "6e2ecc30-202a-4b81-9286-a56d23cab920", "payment": "aaa5b157-0d05-4107-afde-657adf486c27", "source_balance": 700000, "source_held": 0, "receiver_balance": 900000, "receiver_credit_count": 1, "retry_same_payment": true}
+
+AML_SUBMITTED {"amount": 500001, "receipt": "5e8d943e-9116-4dc2-8fdf-b3ae87b28144", "account": {"id": 1, "user_id": 1, "number": "******1469", "balance": 700000, "bank": "BANK_A", "held": 500001, "available": 199999}}
+
+AML_RESULT {"amount": 500001, "state": "REJECTED", "reason": "AML_AMOUNT_LIMIT", "receipt": "5e8d943e-9116-4dc2-8fdf-b3ae87b28144", "payment": "529efd02-54f2-4681-8f1a-4e41a350629e", "source_balance": 700000, "source_held": 0, "receiver_balance": 900000, "receiver_credit_count": 1, "retry_same_payment": true}
+
+AML_SOURCE_OUTCOMES [["ACCEPTED", 1], ["REJECTED", 2]]
+
+KB04_REAL_BANK_HTTP_E2E=PASS
+
+SIGNATURE_PROFILE=LOCAL_ED25519_V2
+
+AUTO_HANDOFF=PASS; POST_COMMIT_RESPONSE_LOSS_RESTART=not_requested

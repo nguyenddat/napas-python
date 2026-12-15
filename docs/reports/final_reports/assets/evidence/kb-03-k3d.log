@@ -1,0 +1,76 @@
+﻿Thành viên thử tải: LOAD_CC8EF5_1_A -> LOAD_CC8EF5_1_B
+Thành viên thử tải: LOAD_CC8EF5_2_A -> LOAD_CC8EF5_2_B
+Thành viên thử tải: LOAD_CC8EF5_3_A -> LOAD_CC8EF5_3_B
+Thành viên thử tải: LOAD_CC8EF5_4_A -> LOAD_CC8EF5_4_B
+Thử tiếp nhận: 4 cặp, tối đa 96 yêu cầu đồng thời, 180 giây
+t=   10s      7.8 req/s  in-flight=96  {503: 67, 201: 13}
+t=   20s     12.8 req/s  in-flight=96  {503: 88, 201: 120}
+t=   30s     21.9 req/s  in-flight=96  {503: 162, 201: 265}
+t=   40s     19.4 req/s  in-flight=96  {503: 177, 201: 444}
+t=   50s     21.7 req/s  in-flight=96  {503: 182, 201: 657}
+t=   60s     18.7 req/s  in-flight=96  {503: 182, 201: 848}
+t=   71s     15.2 req/s  in-flight=96  {503: 182, 201: 1004}
+t=   81s     12.3 req/s  in-flight=96  {503: 222, 201: 1089}
+t=   91s      3.1 req/s  in-flight=96  {503: 225, 201: 1117}
+t=  101s     12.3 req/s  in-flight=96  {503: 336, 201: 1130, 504: 1}
+t=  111s      5.3 req/s  in-flight=96  {503: 370, 201: 1150, 504: 1}
+t=  122s     11.7 req/s  in-flight=96  {503: 490, 201: 1156, 504: 1}
+t=  132s      3.4 req/s  in-flight=96  {503: 523, 201: 1157, 504: 1}
+t=  143s     11.2 req/s  in-flight=96  {503: 639, 201: 1159, 504: 2}
+t=  153s      4.1 req/s  in-flight=96  {503: 662, 201: 1178, 504: 2}
+t=  163s     10.2 req/s  in-flight=96  {503: 762, 201: 1183, 504: 2}
+t=  174s      9.7 req/s  in-flight=96  {503: 865, 201: 1183, 504: 2}
+t=  184s      7.5 req/s  in-flight=80  {503: 941, 201: 1183, 504: 2}
+t=  192s     10.5 req/s  in-flight=0  {503: 1021, 201: 1183, 504: 2}
+TỔNG 2206 request/191.6s, 11.5 req/s; in-flight cao nhất 96; HTTP 201: 1183/2206 (53.63%); mã {503: 1021, 201: 1183, 504: 2}; p50 6366 ms, p95 19090 ms, p99 22917 ms
+2026-12-15T19:09:52.4704327+07:00 FORCE_DELETE_API switching-6887d6c7d9-2cdmm
+SNAPSHOT before
+Deployment gateway desired=7 ready=7 current= active=
+Deployment nginx desired=2 ready=2 current= active=
+Deployment participants desired=6 ready=6 current= active=
+Deployment settlement desired=3 ready=3 current= active=
+Deployment settlement-autosettle desired=0 ready= current= active=
+Deployment settlement-cutoff desired=2 ready=2 current= active=
+Deployment switching desired=6 ready=6 current= active=
+Deployment switching-worker desired=1 ready=1 current= active=
+HorizontalPodAutoscaler gateway desired= ready= current=7 active=
+HorizontalPodAutoscaler keda-hpa-switching-worker desired= ready= current=1 active=
+HorizontalPodAutoscaler nginx desired= ready= current=2 active=
+HorizontalPodAutoscaler participants desired= ready= current=6 active=
+HorizontalPodAutoscaler settlement desired= ready= current=3 active=
+HorizontalPodAutoscaler switching desired= ready= current=6 active=
+ScaledObject switching-worker desired= ready= current= active=False
+SNAPSHOT snapshot-20261215T120909Z
+Deployment gateway desired=10 ready=7 current= active=
+Deployment nginx desired=3 ready=2 current= active=
+Deployment participants desired=6 ready=6 current= active=
+Deployment settlement desired=3 ready=3 current= active=
+Deployment settlement-autosettle desired=0 ready= current= active=
+Deployment settlement-cutoff desired=2 ready=2 current= active=
+Deployment switching desired=6 ready=6 current= active=
+Deployment switching-worker desired=10 ready=3 current= active=
+HorizontalPodAutoscaler gateway desired= ready= current=10 active=
+HorizontalPodAutoscaler keda-hpa-switching-worker desired= ready= current=10 active=
+HorizontalPodAutoscaler nginx desired= ready= current=3 active=
+HorizontalPodAutoscaler participants desired= ready= current=6 active=
+HorizontalPodAutoscaler settlement desired= ready= current=3 active=
+HorizontalPodAutoscaler switching desired= ready= current=6 active=
+ScaledObject switching-worker desired= ready= current= active=True
+SNAPSHOT after96
+Deployment gateway desired=10 ready=9 current= active=
+Deployment nginx desired=3 ready=3 current= active=
+Deployment participants desired=6 ready=1 current= active=
+Deployment settlement desired=2 ready=2 current= active=
+Deployment settlement-autosettle desired=0 ready= current= active=
+Deployment settlement-cutoff desired=2 ready=2 current= active=
+Deployment switching desired=3 ready=3 current= active=
+Deployment switching-worker desired=10 ready=10 current= active=
+HorizontalPodAutoscaler gateway desired= ready= current=10 active=
+HorizontalPodAutoscaler keda-hpa-switching-worker desired= ready= current=10 active=
+HorizontalPodAutoscaler nginx desired= ready= current=3 active=
+HorizontalPodAutoscaler participants desired= ready= current=6 active=
+HorizontalPodAutoscaler settlement desired= ready= current=2 active=
+HorizontalPodAutoscaler switching desired= ready= current=3 active=
+ScaledObject switching-worker desired= ready= current= active=True
+
+Đối chiếu sau phục hồi (số dòng | số mã duy nhất): 1183|1183

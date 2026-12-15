@@ -87,7 +87,7 @@ Tài khoản của Đạt và Hiếu không phát sinh thêm bút toán ở bư�
 Như vậy, ba bước sử dụng ba đơn vị xử lý khác nhau. Chuyển mạch theo dõi một lệnh, bù trừ tập hợp nhiều lệnh
 thành một kỳ, còn quyết toán thực hiện các nghĩa vụ của cả kỳ. Để phân tích quyền gửi lệnh trước khi xem xét
 tác động lên tài khoản, nhóm tách khâu xác thực thành viên thành một luồng riêng. Bốn luồng được trình bày
-lần lượt ở các chương 5 đến 8.
+trong Chương 4 và các kịch bản ở Chương 5.
 
 ## 2.3. Hai giao dịch ngược chiều trong cùng kỳ
 
@@ -153,7 +153,7 @@ khoản giữ tại A, kết quả ghi có tại B, kỳ chứa giao dịch và 
 
 ## 2.5. Các vấn đề đặc thù và cách xử lý mong đợi
 
-Khi có sự cố, quyết định quan trọng nhất của A là tiếp tục giữ tiền, giải phóng khoản giữ hay ghi nợ. Quyết định này phụ thuộc vào bằng chứng mà A có được về lệnh gốc. Các bảng dưới đây nêu yêu cầu nghiệp vụ để đối chiếu khi kiểm thử. Kết quả thực nghiệm được trình bày riêng ở Chương 10.
+Khi có sự cố, quyết định quan trọng nhất của A là tiếp tục giữ tiền, giải phóng khoản giữ hay ghi nợ. Quyết định này phụ thuộc vào bằng chứng mà A có được về lệnh gốc. Các bảng dưới đây nêu yêu cầu nghiệp vụ để đối chiếu khi kiểm thử. Kết quả thực nghiệm được trình bày riêng ở Chương 6.
 
 ### 2.5.1. Sai thông tin, thay đổi quyền và thiếu số dư
 

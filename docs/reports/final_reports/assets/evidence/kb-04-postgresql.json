@@ -1,0 +1,64 @@
+{
+  "environment": "PostgreSQL temporary database; external HTTP mocked; no live-bank E2E",
+  "amount_limit": 100,
+  "amount_boundary": {
+    "amount": 100,
+    "state": "ACCEPTED"
+  },
+  "amount_over_limit": {
+    "amount": 101,
+    "state": "REJECTED",
+    "reason": "AML_AMOUNT_LIMIT"
+  },
+  "concurrent_distinct_receipts": 8,
+  "velocity_limit": 1,
+  "window_seconds": 60,
+  "counts": {
+    "ACCEPTED": 1,
+    "REJECTED": 7
+  },
+  "adapter_calls": 1,
+  "retry_same_payment": true,
+  "rows": [
+    {
+      "payment": "898a73fa-761a-4a43-83be-0f539ae27a59",
+      "state": "ACCEPTED",
+      "reason": "POSTED_LOCAL"
+    },
+    {
+      "payment": "87bf01b3-50f5-449e-bd95-a4fa363c16cc",
+      "state": "REJECTED",
+      "reason": "AML_VELOCITY_LIMIT"
+    },
+    {
+      "payment": "4c51c7fc-5686-41b5-b4b3-77029274b5d1",
+      "state": "REJECTED",
+      "reason": "AML_VELOCITY_LIMIT"
+    },
+    {
+      "payment": "6027846d-3db5-45d7-b331-93cd93dc90ab",
+      "state": "REJECTED",
+      "reason": "AML_VELOCITY_LIMIT"
+    },
+    {
+      "payment": "ec15ea4f-6bf0-459e-858d-8d0439201100",
+      "state": "REJECTED",
+      "reason": "AML_VELOCITY_LIMIT"
+    },
+    {
+      "payment": "4e9acff5-f633-404d-b12e-27fde49b7f33",
+      "state": "REJECTED",
+      "reason": "AML_VELOCITY_LIMIT"
+    },
+    {
+      "payment": "5c11e973-c096-483a-bd4d-a04b4997c549",
+      "state": "REJECTED",
+      "reason": "AML_VELOCITY_LIMIT"
+    },
+    {
+      "payment": "9e5f350a-14e6-47f4-82c8-d4ff19f61f0e",
+      "state": "REJECTED",
+      "reason": "AML_VELOCITY_LIMIT"
+    }
+  ]
+}

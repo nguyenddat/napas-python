@@ -24,6 +24,16 @@ h1, h2, h3, h4 { font-size: 13pt; break-after: avoid; margin: 1em 0 .5em; }
 h1 { margin-top: 0; text-align: center; }
 h3 { font-style: italic; }
 p { margin: 0 0 .4em; text-align: justify; text-indent: 1.27cm; orphans: 2; widows: 2; }
+pre {
+    margin: .35em 0 .55em;
+    padding: 5pt 7pt;
+    border: 1px solid #ccc;
+    background: #f0f0f0;
+    font: 12pt/1.1 Consolas, monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+pre code { font: inherit; }
 p:has(img), p:has(img) + p:has(> em), p:has(> em):has(+ table) { text-indent: 0; text-align: center; break-inside: avoid; }
 p:has(img), p:has(+ table) { break-after: avoid; }
 img { display: block; margin: auto; max-width: 100%; max-height: 113mm; }
@@ -87,7 +97,7 @@ def export_pdf() -> None:
     files = sorted(CONTENTS.glob("*.md"), key=lambda path: re.sub(r"\d+", lambda m: m[0].zfill(8), path.name))
     files.remove(FRONT)
     files.remove(REFERENCES)
-    sections = [markdown.markdown(path.read_text(encoding="utf-8-sig"), extensions=["tables"]) for path in [FRONT, *files, REFERENCES]]
+    sections = [markdown.markdown(path.read_text(encoding="utf-8-sig"), extensions=["tables", "fenced_code"]) for path in [FRONT, *files, REFERENCES]]
     html = "".join(f"<section>{section}</section>" for section in sections)
 
     # 2. Kiểm tra hình trước khi thay bản PDF hiện có.

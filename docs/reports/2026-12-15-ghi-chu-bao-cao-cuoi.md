@@ -4,6 +4,9 @@ Tài liệu cho người soạn báo cáo tại [final_reports](final_reports/ma
 nên **không** đưa vào báo cáo đường dẫn file, liên kết tới mã nguồn/tài liệu trong repository hay định danh code;
 các liên kết nội bộ dưới đây chỉ để người soạn tra cứu tư liệu.
 
+Đề cương hiện hành nằm trong [mục lục làm việc](final_reports/main_reports.md). Bốn kịch bản được trình bày ở Chương 5 và Chương 6.
+Các bảng dự kiến độ dài, tư liệu theo chương và tiêu chí kiểm thử ở dưới giữ cách đánh số của đề cương 11 chương trước đó để tra cứu.
+
 ## Nguồn nội dung và xuất PDF
 
 - Soạn và sửa trực tiếp trong [contents/](final_reports/contents/). Các tệp Markdown tại đây là nguồn nội dung duy nhất của báo cáo.
@@ -19,6 +22,7 @@ các liên kết nội bộ dưới đây chỉ để người soạn tra cứu 
 ## Định dạng báo cáo
 
 - Dùng Times New Roman cỡ 13 pt cho văn bản, tiêu đề, chú thích, bảng và số trang.
+- Dùng Consolas cỡ 12 pt, khoảng cách dòng 1,1 và nền xám nhạt cho khối mã, lệnh và trích nhật ký trong PDF.
 - Căn đều hai lề (Justify) cho toàn bộ đoạn văn, kể cả đoạn có chữ in nghiêng. Thụt đầu dòng 1,27 cm và căn trái dòng cuối.
   Tiêu đề, chú thích, ô bảng và danh mục tham khảo có cách căn riêng.
 - Đánh số tiêu đề theo cấp như `1.`, `2.`, `2.1.`, `2.2.`, `2.2.1.` ngay trong Markdown.
@@ -72,7 +76,7 @@ các liên kết nội bộ dưới đây chỉ để người soạn tra cứu 
 | 3 | [Phân tích toàn cục mục 4, 9–11](../business/global-interbank-payment-analysis.md) |
 | 4 | [Kiến trúc](../handbook/kien-truc.md), [dữ liệu và migration](../handbook/du-lieu-va-migration.md), [Idempotency-Key](../handbook/idempotency.md), [tích hợp backend–frontend](../handbook/backend-frontend-integration.md), [profile ký](../services/gateway/handbook/modules/ingress/profile-local-ed25519.md) |
 | 5 | [Handbook luồng 1](../handbook/luong-1-xac-thuc-thanh-vien.md); sơ đồ [quản lý thành viên](../services/participants/handbook/modules/membership/sequence-quan-ly-thanh-vien.puml), [đăng ký khóa](../services/participants/handbook/modules/membership/sequence-dang-ky-khoa.puml), [tiếp nhận lệnh](../services/gateway/handbook/modules/ingress/sequence-ingress-local.puml) |
-| 6 | [Bàn giao tự động](../services/gateway/handbook/modules/ingress/api-ban-giao-tu-dong.md), [ngân hàng demo](../../src_demo/README.md); sơ đồ [thanh toán](../services/switching/handbook/modules/payments/sequence-thanh-toan.puml), [outbox worker](../services/gateway/handbook/modules/ingress/sequence-outbox-worker.puml), [phục hồi worker](../services/gateway/handbook/modules/ingress/sequence-phuc-hoi-worker.puml) |
+| 6 | [Bàn giao tự động](../services/gateway/handbook/modules/ingress/api-ban-giao-tu-dong.md), [ngân hàng demo](../../demo/src_bank/README.md); sơ đồ [thanh toán](../services/switching/handbook/modules/payments/sequence-thanh-toan.puml), [outbox worker](../services/gateway/handbook/modules/ingress/sequence-outbox-worker.puml), [phục hồi worker](../services/gateway/handbook/modules/ingress/sequence-phuc-hoi-worker.puml) |
 | 7 | [API chốt phiên](../services/settlement/handbook/modules/clearing/api-chot-phien-bu-tru.md); sơ đồ [chốt phiên](../services/settlement/handbook/modules/clearing/sequence-chot-phien.puml), [báo cáo bù trừ](../services/gateway/handbook/modules/ingress/sequence-bao-cao-bu-tru.puml) |
 | 8 | [API quyết toán](../services/settlement/handbook/modules/settlement/api-quyet-toan.md); sơ đồ [quyết toán](../services/settlement/handbook/modules/settlement/sequence-quyet-toan.puml) |
 | 9 | [Docker local](../handbook/docker-local.md), [Kubernetes/nginx](../handbook/kubernetes-nginx.md), [PostgreSQL HA](../handbook/postgresql-ha.md) |

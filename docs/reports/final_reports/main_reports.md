@@ -1,6 +1,6 @@
 # Báo cáo kết thúc học phần — Hệ thống chuyển mạch, bù trừ và quyết toán liên ngân hàng mô phỏng NAPAS
 
-> **Trạng thái** — Đã viết đủ bảy phần theo bố cục của báo cáo mẫu. Còn chờ kết quả phần mở rộng KB-02 (giao diện), KB-03/S1, KB-03/S2 và bảng phân công. [Đọc bản PDF](bao-cao.pdf).
+> **Trạng thái** — Đã viết đủ bảy phần theo bố cục của báo cáo mẫu. Đã có kết quả phần mở rộng KB-02 (giao diện), KB-03/S1 và KB-03/S2 (chạy ngày 16/12/2026) và bảng phân công. Còn điền mã nguồn nộp kèm và ngày nộp. [Đọc bản PDF](INT1405-20261-02_BaoCaoBTL_CacHeThongPhanTan_NAPAS.pdf).
 > Các tệp Markdown trong `contents/` là nguồn nội dung chính thức. Sau mỗi lần viết xong một chương, sửa hoặc xóa nội dung,
 > xuất lại toàn bộ PDF theo thứ tự chương từ các tệp còn lại. Dàn ý này không đưa vào PDF.
 
@@ -47,20 +47,20 @@
 4.4. Các luồng xử lý: tiếp nhận, chuyển mạch (có kiểm soát hạn mức và tần suất), chốt kỳ, quyết toán, mất phản hồi, chuyển đổi dự phòng, tải đồng thời (Hình 4.3–4.8, Bảng 4.10–4.13).
 4.5. Bảo mật liên site (Bảng 4.14–4.16); 4.6. Triển khai vật lý (Hình 4.9, Bảng 4.17).
 
-## [5. Thực nghiệm và đánh giá](contents/chuong_5.md) — đã viết, còn chỗ trống phần mở rộng
+## [5. Thực nghiệm và đánh giá](contents/chuong_5.md) — đã viết
 
 5.1. Môi trường và cách đối chiếu (Bảng 5.1, 5.2).
 5.2. KB-01 chuyển 500.000 đồng (Bảng 5.3, 5.4, Hình 5.1).
-5.3. KB-02 B hết thời gian chờ (Bảng 5.5, Hình 5.2); 5.3.3 minh họa giao diện — chờ kết quả, giữ chỗ Hình 5.3–5.6.
-5.4. KB-03 tải và dừng pod chuyển mạch (Bảng 5.6, Hình 5.7); 5.4.3 S1 — giữ chỗ Bảng 5.7, Hình 5.8–5.9; 5.4.4 S2 — giữ chỗ Bảng 5.8, Hình 5.10; 5.4.5 các lần đo trước (Bảng 5.9).
-5.5. KB-04 vượt hạn mức và tần suất (Bảng 5.10).
-5.6. Đánh giá tổng hợp theo TĐ1–TĐ8 (Bảng 5.11) và YC1–YC12 (Bảng 5.12), giới hạn.
+5.3. KB-02 B hết thời gian chờ (Bảng 5.5, Hình 5.2); 5.3.3 minh họa giao diện (Hình 5.3–5.6, Bảng 5.6).
+5.4. KB-03 tải và dừng pod chuyển mạch (Bảng 5.7, Hình 5.7); 5.4.3 chẩn đoán 503 (Bảng 5.8); 5.4.4 S1 500 khách hàng (Bảng 5.9, Hình 5.8–5.9); 5.4.5 S2 tắt bản chính PostgreSQL (Bảng 5.10, Hình 5.10); 5.4.6 các lần đo trước (Bảng 5.11).
+5.5. KB-04 vượt hạn mức và tần suất (Bảng 5.12).
+5.6. Đánh giá tổng hợp theo TĐ1–TĐ8 (Bảng 5.13) và YC1–YC12 (Bảng 5.14), giới hạn.
 
 ## [6. Kết luận](contents/chuong_6.md) — đã viết
 
-6.1. Kết quả đạt được theo tiêu chí hệ phân tán: trong suốt, mở rộng, sẵn sàng và chịu lỗi, nhất quán, đồng thời, bảo mật, tính mở và không đồng nhất (Bảng 6.1), đối chiếu mục tiêu học tập ở mục 1.2; 6.2. Hạn chế; 6.3. Hướng phát triển. Còn chỗ trống số liệu S1, S2 và giao diện KB-02.
+6.1. Kết quả đạt được theo tiêu chí hệ phân tán: trong suốt, mở rộng, sẵn sàng và chịu lỗi, nhất quán, đồng thời, bảo mật, tính mở và không đồng nhất (Bảng 6.1), đối chiếu mục tiêu học tập ở mục 1.2; 6.2. Hạn chế; 6.3. Hướng phát triển. Đã cập nhật số liệu S1, S2 và giao diện KB-02.
 
-## [7. Phụ lục](contents/chuong_7.md) — còn trống phân công
+## [7. Phụ lục](contents/chuong_7.md) — đã viết
 
 7.1. Lệnh quan sát và tạo sự cố trên cụm thực nghiệm; 7.2. Phân công công việc (Bảng 7.1).
 

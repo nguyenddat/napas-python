@@ -1,0 +1,34 @@
+$ kubectl -n napas get cluster napas-db   # 00:26:28
+NAME       AGE   INSTANCES   READY   STATUS                     PRIMARY
+napas-db   42m   3           3       Cluster in healthy state   napas-db-1
+
+$ kubectl -n napas get pods -l cnpg.io/cluster=napas-db -L cnpg.io/instanceRole   # 00:26:29
+NAME         READY   STATUS    RESTARTS   AGE   INSTANCEROLE
+napas-db-1   1/1     Running   0          40m   primary
+napas-db-2   1/1     Running   0          40m   replica
+napas-db-3   1/1     Running   0          39m   replica
+
+$ kubectl -n napas delete pod napas-db-1 --force --grace-period=0   # 00:26:30
+pod "napas-db-1" force deleted from napas namespace
+Warning: Immediate deletion does not wait for confirmation that the running resource has been terminated. The resource may continue to run on the cluster indefinitely.
+
+$ kubectl -n napas get pods -l cnpg.io/cluster=napas-db -L cnpg.io/instanceRole   # 00:26:54
+NAME         READY   STATUS     RESTARTS   AGE   INSTANCEROLE
+napas-db-1   0/1     Init:0/1   0          2s    
+napas-db-2   1/1     Running    0          40m   primary
+napas-db-3   1/1     Running    0          40m   replica
+
+$ kubectl -n napas get cluster napas-db   # 00:29:05
+NAME       AGE   INSTANCES   READY   STATUS                     PRIMARY
+napas-db   44m   3           3       Cluster in healthy state   napas-db-2
+
+$ kubectl -n napas get pods -l cnpg.io/cluster=napas-db -L cnpg.io/instanceRole   # 00:29:05
+NAME         READY   STATUS    RESTARTS   AGE     INSTANCEROLE
+napas-db-1   1/1     Running   0          2m13s   replica
+napas-db-2   1/1     Running   0          42m     primary
+napas-db-3   1/1     Running   0          42m     replica
+
+$ kubectl -n napas exec napas-db-2 -c postgres -- psql -Atc select application_name, state, sync_state from pg_stat_replication order by 1   # 00:29:06
+napas-db-1|streaming|quorum
+napas-db-3|streaming|quorum
+

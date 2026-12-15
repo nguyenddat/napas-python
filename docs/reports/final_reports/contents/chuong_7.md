@@ -13,7 +13,21 @@ kubectl -n napas get deployments,pods
 kubectl -n napas delete pod <pod> --force --grace-period=0
 ```
 
-<!-- KB-03/S2: bổ sung lệnh xác định pod bản chính PostgreSQL, lệnh tắt pod bản chính và lệnh xem bản nào lên làm primary đã dùng trong thực nghiệm -->
+Các lệnh dưới đây được dùng trong S2 để xác định bản chính PostgreSQL, cưỡng bức tắt bản chính khi đang tải và xem bản nào được nâng lên làm bản chính.
+
+```text
+# Xác định bản chính hiện tại và vai trò của từng bản
+kubectl -n napas get cluster napas-db
+kubectl -n napas get pods -l cnpg.io/cluster=napas-db -L cnpg.io/instanceRole
+
+# Cưỡng bức tắt pod đang là bản chính (S2 dùng napas-db-1)
+kubectl -n napas delete pod napas-db-1 --force --grace-period=0
+
+# Xem bản chính mới và trạng thái nhân bản đồng bộ trên bản chính mới (S2: napas-db-2)
+kubectl -n napas get pods -l cnpg.io/cluster=napas-db -L cnpg.io/instanceRole
+kubectl -n napas exec napas-db-2 -c postgres -- psql -Atc \
+  "select application_name, state, sync_state from pg_stat_replication order by 1"
+```
 
 ## 7.2. Phân công công việc
 

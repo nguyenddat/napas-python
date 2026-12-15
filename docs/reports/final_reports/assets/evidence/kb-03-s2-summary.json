@@ -1,0 +1,173 @@
+{
+  "tag": "TN-S2-12160024",
+  "started": "2026-12-16T00:24:42+07:00",
+  "customers": 150,
+  "old_primary": "napas-db-1",
+  "new_primary": "napas-db-2",
+  "killed_at": "2026-12-16T00:26:29.545+07:00",
+  "promoted_after_s": 23.8,
+  "rejoined_after_s": 64.7,
+  "first_error": "2026-12-15T17:26:30+00:00",
+  "last_error": "2026-12-15T17:29:01+00:00",
+  "first_success_after_errors": "2026-12-15T17:29:02+00:00",
+  "write_outage_s": 152.0,
+  "message_status_after_kill": {
+    "499": 187,
+    "201": 1175,
+    "503": 260
+  },
+  "napas_status_all": {
+    "200": 2179,
+    "201": 1534,
+    "499": 1598,
+    "503": 1308
+  },
+  "napas_status_by_uri_errors": {
+    "/v1/gateway/message 503": 299,
+    "/v1/gateway/account-inquiry 503": 975,
+    "/v1/gateway/status 503": 33,
+    "/v1/gateway/participants 503": 1
+  },
+  "created": 1935,
+  "submit_status": {
+    "RECEIVED": 1429,
+    "UNKNOWN": 506
+  },
+  "unknown_first": "2026-12-16T00:25:45.239+07:00",
+  "unknown_last": "2026-12-16T00:29:02.313+07:00",
+  "bank_status": {
+    "login": {
+      "200": 150
+    },
+    "lookup": {
+      "200": 1935,
+      "503": 2336
+    },
+    "otp": {
+      "200": 1935
+    },
+    "confirm": {
+      "200": 1935
+    }
+  },
+  "accepted": 1935,
+  "unfinished_after_wait": 0,
+  "replication": [
+    "napas-db-1|streaming|quorum",
+    "napas-db-3|streaming|quorum"
+  ],
+  "batches": [
+    [
+      "2026-12-16",
+      7,
+      "AUTO",
+      76
+    ],
+    [
+      "2026-12-16",
+      8,
+      "AUTO",
+      556
+    ],
+    [
+      "2026-12-16",
+      9,
+      "AUTO",
+      1000
+    ],
+    [
+      "2026-12-16",
+      10,
+      "AUTO",
+      303
+    ]
+  ],
+  "final_p50_s": 144.885504,
+  "final_p95_s": 205.653166,
+  "final_max_s": 214.759873,
+  "final_mean_s": 146.68,
+  "final_count": 1935,
+  "checks": [
+    {
+      "check": "Mọi lệnh đã có kết quả cuối (không còn SUBMITTING/UNKNOWN/RECEIVED treo)",
+      "pass": true,
+      "detail": "0 lệnh treo"
+    },
+    {
+      "check": "Mọi biên nhận ngân hàng giữ đều có trong database NAPAS",
+      "pass": true,
+      "detail": "1935/1935"
+    },
+    {
+      "check": "Mỗi lệnh có biên nhận ứng với đúng một payment NAPAS",
+      "pass": true,
+      "detail": "1935 payment / 1935 lệnh có biên nhận"
+    },
+    {
+      "check": "Kết quả tại ngân hàng gửi khớp trạng thái NAPAS",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "check": "Mỗi payment ACCEPTED được ghi có đúng một lần",
+      "pass": true,
+      "detail": "1935 bản ghi ghi có"
+    },
+    {
+      "check": "Số lệnh: ghi nợ = ghi có = ACCEPTED tại NAPAS",
+      "pass": true,
+      "detail": "1935 / 1935 / 1935"
+    },
+    {
+      "check": "Tổng tiền: ghi nợ = ghi có = ACCEPTED tại NAPAS",
+      "pass": true,
+      "detail": "107,396,000 VND"
+    },
+    {
+      "check": "Không tài khoản nào âm số dư sổ hoặc số dư khả dụng",
+      "pass": true,
+      "detail": "518 tài khoản"
+    },
+    {
+      "check": "Biến động số dư từng tài khoản = tiền nhận − tiền gửi ACCEPTED",
+      "pass": true,
+      "detail": "tổng biến động 0 VND"
+    },
+    {
+      "check": "Mỗi payment ACCEPTED nằm trong đúng một kỳ bù trừ",
+      "pass": true,
+      "detail": "4 kỳ, 1935 lệnh"
+    },
+    {
+      "check": "Tổng vị thế ròng của mỗi kỳ bằng 0",
+      "pass": true,
+      "detail": "4 kỳ"
+    },
+    {
+      "check": "Failover tự động: có primary mới khác pod bị dừng",
+      "pass": true,
+      "detail": "napas-db-1 -> napas-db-2"
+    },
+    {
+      "check": "Pod primary cũ quay lại làm standby",
+      "pass": true,
+      "detail": "sau 65s"
+    },
+    {
+      "check": "Lỗi trong lúc chuyển đổi là từ chối rõ ràng (5xx), không có biên nhận nửa vời",
+      "pass": true,
+      "detail": "1935 biên nhận trong cửa sổ, 0 không khớp lệnh/payment"
+    },
+    {
+      "check": "Lệnh UNKNOWN được ngân hàng gửi lại cùng khóa và có đúng một kết quả",
+      "pass": true,
+      "detail": "506/506"
+    },
+    {
+      "check": "Cụm CloudNativePG khỏe lại đủ 3 instance",
+      "pass": true,
+      "detail": "Cluster in healthy state, 3/3"
+    }
+  ],
+  "finished": "2026-12-16T00:32:12+07:00"
+}

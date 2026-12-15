@@ -129,7 +129,7 @@ Phân biệt đăng nhập cổng thành viên, xác thực ngân hàng gửi t�
   `docs/reports/` dành cho báo cáo theo yêu cầu, không bắt buộc tạo báo cáo cho mỗi thay đổi.
 - Khi soạn báo cáo cuối kỳ, đọc [quy ước báo cáo](docs/reports/2026-12-15-ghi-chu-bao-cao-cuoi.md).
   Dùng `docs/reports/final_reports/contents/*.md` làm nguồn nội dung duy nhất. Sau mỗi chương hoặc mỗi lần sửa, xóa
-  nội dung báo cáo, xuất lại và kiểm tra `docs/reports/final_reports/bao-cao.pdf`.
+  nội dung báo cáo, xuất lại và kiểm tra `docs/reports/final_reports/INT1405-20261-02_BaoCaoBTL_CacHeThongPhanTan_NAPAS.pdf`.
 
 ## Quy ước viết mã và kiểm tra
 

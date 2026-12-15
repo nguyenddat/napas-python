@@ -15,7 +15,7 @@ Các bảng dự kiến độ dài, tư liệu theo chương và tiêu chí ki�
   Khi xuất PDF, công cụ tạo mục lục từ tiêu đề, danh mục hình và bảng từ chú thích in nghiêng dạng `*Hình 1.1. …*`, `*Bảng 2.1. …*`.
   Số trang và liên kết được cập nhật theo bản in.
 - [main_reports.md](final_reports/main_reports.md) quản lý đề cương và tiến độ. Không đưa đề cương hay ghi chú nội bộ vào PDF.
-- Ngay sau khi hoàn thành từng chương hoặc mỗi lần sửa, xóa nội dung báo cáo, xuất lại [toàn bộ PDF](final_reports/bao-cao.pdf)
+- Ngay sau khi hoàn thành từng chương hoặc mỗi lần sửa, xóa nội dung báo cáo, xuất lại [toàn bộ PDF](final_reports/INT1405-20261-02_BaoCaoBTL_CacHeThongPhanTan_NAPAS.pdf)
   từ các tệp Markdown còn lại theo thứ tự số chương. Kiểm tra dấu tiếng Việt, ngắt trang, hình, bảng và liên kết trước khi gửi bản mới.
 
 - Từ gốc repository, chạy `uv run --no-project docs/reports/final_reports/xuat_pdf.py` trên máy có Microsoft Edge và phông Times New Roman.

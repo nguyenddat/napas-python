@@ -18,8 +18,9 @@ Các phép đo trên môi trường phát triển phụ thuộc số ngân hàng
 | KB-02 | Như KB-01 | Proxy lỗi đóng kết nối sau khi B đã cam kết ghi có; khởi động lại tiến trình chuyển mạch trên cùng kho dữ liệu | Sau thử lại và đối chiếu hai sổ khách hàng |
 | KB-03 | Cụm k3s một nút chạy bằng k3d trên Docker Desktop; bốn cặp ngân hàng thử tải | Bộ phát tải ký từng lệnh, tối đa 96 yêu cầu chờ phản hồi trong 180 giây; cưỡng bức dừng một pod API chuyển mạch khi còn tải | Tiếp nhận và bàn giao; ngân hàng nhận của các cặp thử tải không có bộ kết nối ghi có |
 | KB-04 | (a) PostgreSQL thật, thay phản hồi của ngân hàng nhận; (b) hai ngân hàng mô phỏng qua HTTP | (a) Gửi đồng thời tám lệnh khác mã của cùng một tài khoản; (b) gửi lệnh vượt tần suất, vượt hạn mức và gửi lại lệnh bị chặn | (a) Số lần gọi ghi có; (b) khoản giữ, số dư và số bản ghi tiền đến |
+| KB-03/S1 | Cụm k3s một nút chạy bằng k3d trên Docker Desktop, máy 16 CPU; năm ngân hàng mô phỏng, mỗi ngân hàng một kho PostgreSQL riêng | 500 khách hàng giả thao tác như trên giao diện, tăng qua 5 bậc rồi gửi đồng loạt và giữ tải 180 giây; một nhóm cùng chuyển vào một tài khoản quỹ; một khách hàng gửi dồn dập khi thiếu số dư | Hoàn tất đầu-cuối, kỳ bù trừ và số bản sao trở về mức tối thiểu |
+| KB-03/S2 | Như S1, chạy ngay sau S1 | 150 khách hàng gửi lệnh liên tục; sau 60 giây cưỡng bức xóa pod bản chính PostgreSQL, tải tiếp 150 giây | Hoàn tất đầu-cuối, kỳ bù trừ và cụm cơ sở dữ liệu khỏe lại đủ ba bản |
 
-<!-- KB-03/S1, KB-03/S2: thêm dòng môi trường và cách tạo sự cố của S1, S2 vào Bảng 5.1 khi có kết quả thực nghiệm -->
 
 Bảng 5.2 nêu điều phải kiểm tra trong từng kịch bản. Tiêu chí chi tiết được trình bày trong mục của kịch bản tương ứng.
 
@@ -138,38 +139,38 @@ BANK_DEMO_FAULT_CREDIT_RESPONSE_DELAY=0 BANK_DEMO_FAULT_DELAY_REPLAYS=false \
 
 ![Màn hình của Đạt khóa ở trạng thái chờ xác nhận, Hiếu đã nhận tiền](../assets/figures/thuc-nghiem/kb02-demo-03-dat-khoa-hieu-nhan-tien.png)
 
-*Hình 5.D1. Màn hình của Đạt khóa ở “Đang chờ xác nhận”, chỉ còn nút Thoát; Hiếu đã nhận tiền và tin nhắn biến động số dư*
+*Hình 5.3. Màn hình của Đạt khóa ở “Đang chờ xác nhận”, chỉ còn nút Thoát; Hiếu đã nhận tiền và tin nhắn biến động số dư*
 
 Đạt thoát rồi đăng nhập lại. Lệnh vẫn ở “Đang xử lý”. Số dư sổ chưa đổi, còn số dư khả dụng giảm 500.000 đồng do khoản giữ. Đạt vẫn có thể tạo lệnh mới, nhưng không có cách gửi lại lệnh cũ.
 
 ![Đạt đăng nhập lại, giao dịch vẫn đang xử lý](../assets/figures/thuc-nghiem/kb02-demo-06-dat-vao-lai.png)
 
-*Hình 5.D2. Sau khi thoát và đăng nhập lại, số dư khả dụng của Đạt đã trừ khoản giữ 500.000 đồng, giao dịch vẫn “Đang xử lý”*
+*Hình 5.4. Sau khi thoát và đăng nhập lại, số dư khả dụng của Đạt đã trừ khoản giữ 500.000 đồng, giao dịch vẫn “Đang xử lý”*
 
 Trên trang vận hành của trung tâm, lệnh ở trạng thái “Chưa rõ kết quả”. Trong khoảng một phút giữ lỗi, trung tâm gửi lại lượt 2, 3, 4 và 5 với cùng mã lệnh và cùng khóa chống trùng. B nhận ra lệnh đã ghi có nên không cộng tiền lần nữa. Tuy nhiên B vẫn trả lời chậm, nên lệnh tiếp tục ở trạng thái chưa rõ. Hệ thống không tự coi lệnh là thất bại và không hoàn tiền cho Đạt.
 
 ![Trang vận hành thấy lệnh chưa rõ kết quả](../assets/figures/thuc-nghiem/kb02-demo-04-van-hanh-chua-ro.png)
 
-*Hình 5.D3. Trang vận hành của trung tâm: lệnh 500.000 đồng từ A sang B ở trạng thái “Chưa rõ kết quả”*
+*Hình 5.5. Trang vận hành của trung tâm: lệnh 500.000 đồng từ A sang B ở trạng thái “Chưa rõ kết quả”*
 
 Sau khi B được khôi phục, lần gửi lại thứ 6 nhận ngay kết quả cũ của B. Trung tâm chuyển lệnh sang “chấp nhận”. Tiến trình đối soát của A đọc kết quả qua yêu cầu tra cứu có chữ ký, trừ sổ và mở khóa màn hình. Từ lúc tắt lỗi đến lúc Đạt thấy kết quả là 11 giây; tổng thời gian từ lúc gửi là 90 giây.
 
 ![Đạt nhận kết quả thành công](../assets/figures/thuc-nghiem/kb02-demo-09-dat-thanh-cong.png)
 
-*Hình 5.D4. Đạt nhận tin nhắn trừ 500.000 đồng, số dư sổ bằng số dư khả dụng; Hiếu chỉ có một lần cộng tiền cho lệnh này*
+*Hình 5.6. Đạt nhận tin nhắn trừ 500.000 đồng, số dư sổ bằng số dư khả dụng; Hiếu chỉ có một lần cộng tiền cho lệnh này*
 
-*Bảng 5.DT. Kết quả KB-02 trên giao diện (lần chạy chính)*
+*Bảng 5.6. Kết quả KB-02 trên giao diện (lần chạy chính)*
 
 | Phép kiểm tra | Kết quả | Bằng chứng |
 | --- | --- | --- |
-| Hiếu nhận tiền ngay khi B ghi có | Đạt; tiền vào 5 giây sau OTP, có tin nhắn biến động | Hình 5.D1; bản ghi tiền đến của B |
-| Màn hình Đạt khóa khi chưa có kết quả | Đạt; chỉ còn nút “Thoát”, không nhập lại OTP, không gửi lại | Hình 5.D1 |
-| Thoát rồi vào lại vẫn đang xử lý, tiền vẫn giữ | Đạt; số dư sổ 99.000.000, giữ 500.000, khả dụng 98.500.000 | Hình 5.D2; sổ của A |
+| Hiếu nhận tiền ngay khi B ghi có | Đạt; tiền vào 5 giây sau OTP, có tin nhắn biến động | Hình 5.3; bản ghi tiền đến của B |
+| Màn hình Đạt khóa khi chưa có kết quả | Đạt; chỉ còn nút “Thoát”, không nhập lại OTP, không gửi lại | Hình 5.3 |
+| Thoát rồi vào lại vẫn đang xử lý, tiền vẫn giữ | Đạt; số dư sổ 99.000.000, giữ 500.000, khả dụng 98.500.000 | Hình 5.4; sổ của A |
 | Không hoàn nhầm khi chưa rõ | Đạt; trong 90 giây chưa rõ, khoản giữ không bị giải phóng | Nhật ký thực nghiệm |
-| Vận hành thấy lệnh chưa rõ kết quả | Đạt; trạng thái “Chưa rõ kết quả” | Hình 5.D3 |
+| Vận hành thấy lệnh chưa rõ kết quả | Đạt; trạng thái “Chưa rõ kết quả” | Hình 5.5 |
 | Trung tâm tự gửi lại cùng lệnh | Đạt; 6 lượt bàn giao cho cùng mã lệnh, lượt 6 thành công | Lịch sử bàn giao tại trung tâm |
 | Hiếu chỉ được cộng một lần | Đạt; 1 bản ghi tiền đến, số dư Hiếu tăng đúng 500.000 | Sổ của B theo mã lệnh |
-| A trừ sổ đúng một lần, không còn khoản giữ | Đạt; số dư 98.500.000, khoản giữ 0 | Hình 5.D4; sổ của A |
+| A trừ sổ đúng một lần, không còn khoản giữ | Đạt; số dư 98.500.000, khoản giữ 0 | Hình 5.6; sổ của A |
 
 Kịch bản được chạy ba lần. Cả ba lệnh đều kết thúc “chấp nhận”, mỗi lệnh có đúng một lần ghi có tại B, đúng một lần trừ sổ tại A và 6 lượt bàn giao tại trung tâm.
 
@@ -197,7 +198,7 @@ KB-02 đạt tiêu chí với tình huống mất phản hồi sau khi B đã gh
 
 Ngày 15/12/2026, nhóm dựng cụm k3s một nút bằng k3d trên Docker Desktop và dùng bốn cặp ngân hàng thử tải. Ngân hàng nhận của các cặp thử tải không có bộ kết nối ghi có, nên phép thử đo đến mốc tiếp nhận và bàn giao.
 
-*Bảng 5.6. Kết quả phép thử tải và dừng pod chuyển mạch trên k3d*
+*Bảng 5.7. Kết quả phép thử tải và dừng pod chuyển mạch trên k3d*
 
 | Chỉ số | Giá trị quan sát |
 | --- | --- |
@@ -217,7 +218,7 @@ Sau sự cố, cụm bầu được bản chính mới và cả ba bản Postgre
 
 ### 5.4.3. Chẩn đoán lỗi 503 và sửa điểm kiểm tra sức khỏe
 
-Lần đo ở mục 5.4.2 có gần một nửa yêu cầu bị từ chối và lỗi 503 xuất hiện trước khi dừng pod chuyển mạch. Ảnh chụp trạng thái sau đợt tải cho thấy dịch vụ tra cứu thành viên chỉ còn 1/6 bản sẵn sàng. Các lần đo trước đó trên cụm k3s đạt 170–206 yêu cầu/giây (Bảng 5.9). Vì vậy nhóm tái hiện cùng mức tải trên cụm k3s của máy phát triển để tìm nguyên nhân trước khi chạy S1.
+Lần đo ở mục 5.4.2 có gần một nửa yêu cầu bị từ chối và lỗi 503 xuất hiện trước khi dừng pod chuyển mạch. Ảnh chụp trạng thái sau đợt tải cho thấy dịch vụ tra cứu thành viên chỉ còn 1/6 bản sẵn sàng. Các lần đo trước đó trên cụm k3s đạt 170–206 yêu cầu/giây (Bảng 5.11). Vì vậy nhóm tái hiện cùng mức tải trên cụm k3s của máy phát triển để tìm nguyên nhân trước khi chạy S1.
 
 ```bash
 # Phát tải trong cụm: 4 cặp ngân hàng thử tải, tối đa 96 yêu cầu chờ phản hồi, 180 giây
@@ -246,7 +247,7 @@ kubectl -n napas patch deploy participants --type=json \
   -p '[{"op":"remove","path":"/spec/template/spec/containers/0/resources/limits/cpu"}]'
 ```
 
-*Bảng 5.CT. So sánh trước và sau khi sửa điểm kiểm tra sức khỏe, tải 96 yêu cầu đồng thời*
+*Bảng 5.8. So sánh trước và sau khi sửa điểm kiểm tra sức khỏe, tải 96 yêu cầu đồng thời*
 
 | Lần đo | Số yêu cầu | Yêu cầu/giây | HTTP 201 | Lỗi | P95 | Sự kiện kiểm tra sức khỏe thất bại |
 | --- | ---: | ---: | ---: | --- | ---: | --- |
@@ -262,21 +263,86 @@ Việc bản chính PostgreSQL tự chuyển sau đợt tải trên k3d không t
 
 ### 5.4.4. S1 – 500 khách hàng gửi lệnh gần như cùng lúc
 
-Phép thử S1 mở rộng KB-03 theo hướng tải từ phía khách hàng: 500 khách hàng gửi lệnh gần như cùng lúc. Mục tiêu là quan sát số bản sao của các dịch vụ trung tâm tăng theo tải rồi giảm sau đỉnh tải, bằng ảnh chụp từ Headlamp, và đối chiếu sổ sau khi chạy.
+Phép thử S1 mở rộng KB-03 theo hướng tải từ phía khách hàng: 500 khách hàng gửi lệnh gần như cùng lúc. Mục tiêu là quan sát số bản sao của các dịch vụ trung tâm tăng theo tải rồi giảm sau đỉnh tải, và đối chiếu sổ sau khi chạy.
 
-<!-- KB-03/S1: chờ kết quả thực nghiệm. Đã giữ chỗ Bảng 5.7 (kết quả S1: số khách hàng, số yêu cầu, thông lượng, P95, tỷ lệ thành công, số bản sao trước/đỉnh/sau, kết quả đối soát) và Hình 5.8–5.9 (ảnh Headlamp lúc tăng và lúc giảm số bản sao). Ghi rõ điểm dừng của phép đo (tiếp nhận hay hoàn tất đầu-cuối). -->
+**Cách thực hiện.** Ngày 16/12/2026, nhóm dựng lại cụm k3s một nút bằng k3d trên Docker Desktop của một máy 16 CPU, 16 GB bộ nhớ. Năm ngân hàng mô phỏng chạy thành năm bản triển khai Docker riêng, mỗi ngân hàng một kho PostgreSQL. Mỗi ngân hàng có 100 khách hàng giả. Mỗi khách hàng thao tác như trên giao diện: đăng nhập, tra cứu tên người nhận, nhận OTP rồi xác nhận lệnh, nghỉ 0,5–1,5 giây giữa hai lệnh. Số khách hàng hoạt động tăng qua 5 bậc, mỗi bậc 60 giây. Hết bậc cuối, mọi khách hàng chờ tới cùng một thời điểm rồi gửi đồng loạt, sau đó giữ tải thêm 180 giây. Trong đợt đồng loạt, một nhóm khách hàng cùng chuyển vào một tài khoản quỹ. Một khách hàng khác chỉ có 350.000 đồng nhưng bấm gửi liên tiếp 20 lệnh 100.000 đồng. Số bản sao được lấy mẫu mỗi 10 giây suốt quá trình. Phép đo dừng ở mốc **hoàn tất đầu-cuối**: ngân hàng gửi đã đọc trạng thái có chữ ký của trung tâm và chốt sổ, các lệnh được chấp nhận đã vào kỳ bù trừ. Sau đó công cụ chờ số bản sao trở về mức tối thiểu.
+
+*Bảng 5.9. Kết quả phép thử S1 với 500 khách hàng*
+
+| Chỉ số | Giá trị quan sát |
+| --- | --- |
+| Thời gian phát tải | 00:06:32–00:15:12, khoảng 8 phút 40 giây |
+| Khách hàng và lệnh | 501 khách hàng (500 khách hàng thường và 1 khách hàng gửi dồn dập); 3.349 lệnh được tạo, 3.349 lệnh được chấp nhận, 0 lệnh treo |
+| Thông lượng lệnh hoàn tất | Trung bình 6,4 lệnh/giây; cao nhất 12,2 lệnh/giây trong cửa sổ 60 giây |
+| Yêu cầu tới trung tâm qua nginx | 19.349 yêu cầu, cao nhất 72 yêu cầu/giây |
+| Gửi thông điệp pacs.008 tới trung tâm | 2.182 phản hồi 201; 1.196 phản hồi 503; 357 yêu cầu bị bên gửi đóng do hết thời gian chờ. Ngân hàng gửi ghi 1.948 lệnh đã tiếp nhận và 1.401 lệnh chưa rõ kết quả ở lần gửi đầu; tiến trình đối soát gửi lại đúng nội dung và khóa chống trùng cho tới khi có biên nhận |
+| Tra cứu tên người nhận | 3.348 thành công; 11.721 lần bị từ chối 503, khách hàng tra cứu lại |
+| Độ trễ khi khách hàng bấm xác nhận | P50 9,8 giây; P95 15,8 giây |
+| Độ trễ tới kết quả cuối tại ngân hàng gửi | P50 345 giây; P95 486 giây; lớn nhất 506 giây |
+| Số bản sao trước – đỉnh – sau | Cổng vào 3 – 10 – 3; tra cứu thành viên 2 – 6 – 2; API chuyển mạch 2 – 5 – 2; tiến trình bàn giao 1 – 10 – 1; nginx 2 – 2 – 2 |
+| Đối soát sau khi chạy | Đạt cả 14 phép kiểm tra: 3.349 biên nhận, 3.349 lệnh tại trung tâm, 3.349 lần ghi nợ và 3.349 lần ghi có, tổng 189.315.000 đồng ở cả ba phía; 518 tài khoản không âm; 6 kỳ bù trừ tự động, vị thế ròng mỗi kỳ bằng 0 |
+| Tài khoản quỹ và gửi dồn dập | 35 lệnh vào tài khoản quỹ, 35 lần ghi có; khách hàng gửi dồn dập có 3 lệnh được giữ tiền, 17 lần bị từ chối vì không đủ số dư khả dụng, số dư cuối 50.000 đồng |
+
+Hình 5.8 cho thấy số bản sao theo thời gian. Khoảng 45 giây sau khi bắt đầu tải, cổng vào, tra cứu thành viên và chuyển mạch cùng tăng. Tra cứu thành viên lên 6 bản, bằng mức trần, ngay từ bậc đầu; cổng vào lên 9 bản ở bậc thứ hai và 10 bản, cũng là mức trần, sau đợt đồng loạt. Tiến trình bàn giao co giãn theo số lệnh chờ: lên 7 bản ở bậc đầu và 9 bản ở bậc thứ hai, giảm còn 3 khi hàng đợi vơi, rồi lên 10 bản trong đợt đồng loạt. Sau khi ngừng tải, số bản sao giảm dần theo chính sách giảm chậm: tiến trình bàn giao về 1 bản lúc 00:17, chuyển mạch về 2 bản lúc 00:21, cổng vào và tra cứu thành viên về mức tối thiểu lúc 00:23–00:24. Nginx giữ 2 bản suốt phép thử.
+
+![Số bản sao của các dịch vụ trung tâm theo thời gian trong S1](../assets/figures/kb-03-s1-ban-sao.png)
+
+*Hình 5.8. Số bản sao của các dịch vụ trung tâm trong S1, dựng từ mẫu HPA và KEDA lấy mỗi 10 giây; vùng nhạt là 5 bậc tăng tải, vùng đậm là đợt gửi đồng loạt và giữ tải*
+
+Hình 5.9 cho thấy thông điệp gửi tới trung tâm theo mã phản hồi và số lệnh khách hàng xác nhận thành công. Phản hồi 503 xuất hiện từ bậc thứ hai và tăng trong đợt đồng loạt. Ở lần đo này, dịch vụ tra cứu thành viên đã ở mức trần 6 bản với mức dùng CPU tới khoảng 370% mức yêu cầu, còn cổng vào chạm mức trần 10 bản. Vì toàn bộ cụm nằm trong một máy ảo Docker Desktop, thêm bản sao không thêm CPU vật lý.
+
+![Thông điệp tới trung tâm theo mã phản hồi và số lệnh xác nhận trong S1](../assets/figures/kb-03-s1-tai.png)
+
+*Hình 5.9. Thông điệp pacs.008 tới trung tâm theo mã phản hồi và số lệnh khách hàng xác nhận thành công trong S1, trung bình mỗi 10 giây*
 
 ### 5.4.5. S2 – Tắt bản chính cơ sở dữ liệu khi đang tải
 
 Phép thử S2 tắt pod đang giữ vai trò bản chính PostgreSQL trong khi bộ phát tải vẫn gửi lệnh. Mục tiêu là xác định bản dự phòng nào được nâng lên làm bản chính, thời gian gián đoạn ghi, số yêu cầu lỗi và kiểm tra mọi lệnh đã nhận biên nhận vẫn còn sau chuyển đổi.
 
-<!-- KB-03/S2: chờ kết quả thực nghiệm. Đã giữ chỗ Bảng 5.8 (diễn biến S2: thời điểm tắt, bản chính cũ/mới, thời gian gián đoạn ghi, số lỗi, số mã đã nhận HTTP 201 còn tồn tại) và Hình 5.10 (nhật ký hoặc ảnh trạng thái cụm trước/sau chuyển đổi). Đưa lệnh tắt pod vào khối lệnh, ví dụ kubectl delete pod ... --force --grace-period=0, và nêu bản nào lên làm primary. -->
+**Cách thực hiện.** S2 chạy ngay sau S1 trên cùng cụm, ngày 16/12/2026. Mỗi ngân hàng có 30 khách hàng hoạt động, thao tác như ở S1. Sau 60 giây tải, công cụ đọc bản chính hiện tại rồi cưỡng bức xóa pod đó, không cho thời gian dừng êm. Tải tiếp tục thêm 150 giây. Công cụ lấy mẫu vai trò từng bản mỗi giây, sau đó chờ mọi lệnh có kết quả cuối, vào kỳ bù trừ rồi đối soát như S1. Trước khi tắt, cụm báo trạng thái khỏe với 3/3 bản sẵn sàng; napas-db-1 là bản chính, napas-db-2 và napas-db-3 là bản dự phòng.
+
+```text
+$ kubectl -n napas get pods -l cnpg.io/cluster=napas-db -L cnpg.io/instanceRole   # 00:26:29
+napas-db-1   1/1   Running   primary
+napas-db-2   1/1   Running   replica
+napas-db-3   1/1   Running   replica
+$ kubectl -n napas delete pod napas-db-1 --force --grace-period=0                 # 00:26:30
+$ kubectl -n napas get pods -l cnpg.io/cluster=napas-db -L cnpg.io/instanceRole   # 00:26:54
+napas-db-1   0/1   Init:0/1  (đang tạo lại)
+napas-db-2   1/1   Running   primary
+napas-db-3   1/1   Running   replica
+$ kubectl -n napas exec napas-db-2 -c postgres -- psql -Atc \
+    "select application_name, state, sync_state from pg_stat_replication"           # 00:29:06
+napas-db-1|streaming|quorum
+napas-db-3|streaming|quorum
+```
+
+*Bảng 5.10. Diễn biến và kết quả phép thử S2*
+
+| Chỉ số | Giá trị quan sát |
+| --- | --- |
+| Thời điểm tắt bản chính | 00:26:29,5; pod napas-db-1 bị xóa cưỡng bức |
+| Bản chính mới | napas-db-2, được nâng lên sau 23,8 giây |
+| Bản chính cũ | napas-db-1 được tạo lại và trở thành bản dự phòng sau 64,7 giây; cụm khỏe lại đủ 3/3 bản, hai bản dự phòng nhân bản đồng bộ theo số đông |
+| Khoảng không ghi được | Không thông điệp nào nhận HTTP 201 từ 00:26:32 tới 00:26:59, khoảng 27 giây theo nhật ký nginx có độ phân giải 1 giây |
+| Phản hồi thông điệp trong 30 giây đầu sau khi tắt | 11 phản hồi 201, 54 phản hồi 503, 23 yêu cầu bị bên gửi đóng do hết thời gian chờ |
+| Phản hồi thông điệp cả đợt | 1.534 phản hồi 201, 299 phản hồi 503, 248 yêu cầu bị bên gửi đóng; 503 cũng xuất hiện rải rác trước khi tắt (39 phản hồi trong 60 giây trước đó) do quá tải như ở S1 |
+| Lệnh | 150 khách hàng tạo 1.935 lệnh, 1.935 lệnh được chấp nhận. 506 lệnh chưa rõ kết quả ở lần gửi đầu; cả 506 được ngân hàng gửi lại cùng khóa chống trùng và có đúng một kết quả |
+| Biên nhận và lệnh tại trung tâm | 1.935/1.935 biên nhận mà ngân hàng giữ đều có trong cơ sở dữ liệu trung tâm sau chuyển đổi; 0 biên nhận không khớp lệnh hoặc thiếu lệnh chuyển mạch |
+| Độ trễ tới kết quả cuối | P50 145 giây; P95 206 giây; lớn nhất 215 giây |
+| Đối soát sau khi chạy | Đạt cả 16 phép kiểm tra: 1.935 lần ghi nợ, 1.935 lần ghi có, tổng 107.396.000 đồng ở cả ba phía; 518 tài khoản không âm; 4 kỳ bù trừ tự động, vị thế ròng mỗi kỳ bằng 0 |
+
+Hình 5.10 cho thấy thông điệp tới trung tâm theo mã phản hồi quanh lúc tắt bản chính. Trong khoảng chờ bầu bản chính mới, cổng vào không ghi được biên nhận nên trả 503 hoặc để bên gửi hết thời gian chờ. Không có biên nhận nào được ghi dở. Khi napas-db-2 lên làm bản chính, số phản hồi 201 tăng ngay. Ứng dụng không phải khởi động lại vì kết nối ghi luôn trỏ tới bản chính hiện tại. Các lệnh chưa rõ kết quả trong lúc gián đoạn được ngân hàng gửi lại với cùng nội dung, nên không lệnh nào bị nhân đôi.
+
+![Thông điệp tới trung tâm theo mã phản hồi quanh lúc tắt bản chính PostgreSQL trong S2](../assets/figures/kb-03-s2-chuyen-ban-chinh.png)
+
+*Hình 5.10. Thông điệp pacs.008 tới trung tâm theo mã phản hồi quanh lúc tắt bản chính PostgreSQL trong S2, trung bình mỗi 5 giây; vùng tô là khoảng từ lúc tắt napas-db-1 tới lúc napas-db-2 lên bản chính*
 
 ### 5.4.6. Đối chiếu với các lần đo trước
 
 Để đối chiếu, nhóm dùng các lần đo đã lưu trên cụm kind bốn nút dùng chung một máy 24 CPU và phép thử chuyển bản chính PostgreSQL trên k3s. Phép tải kind dùng 48 luồng trong 240 giây, một cặp thành viên thử nghiệm và tuyến qua nginx.
 
-*Bảng 5.9. Các phép đo tải và chịu lỗi đã ghi nhận trước đợt k3d*
+*Bảng 5.11. Các phép đo tải và chịu lỗi đã ghi nhận trước đợt k3d*
 
 | Phép thử | Kết quả |
 | --- | --- |
@@ -296,7 +362,7 @@ Node ứng dụng bị dừng trên kind chứa bốn tiến trình nền chuy�
 
 Mục tiêu hàng nghìn giao dịch đồng thời từ nhiều ngân hàng và cưỡng bức dừng riêng một bản sao chuyển mạch cần phép thử riêng. Tổng hàng chục nghìn yêu cầu trong một đợt không chứng minh mức đồng thời ấy. Dừng tiến trình nền cũng khác dừng dịch vụ API chuyển mạch. Các phép thử trên chạy trên một máy phát triển. Tải từ bốn cặp thành viên và dừng pod đã được thực hiện. Mức hàng nghìn yêu cầu đồng thời, sự cố mất máy vật lý và TPS chuyển tiền hoàn tất đầu-cuối vẫn cần kiểm chứng riêng.
 
-<!-- KB-03/S1, S2: bổ sung nhận xét về tự co giãn (S1) và chuyển đổi bản chính khi đang tải (S2) khi có kết quả -->
+Hai phép thử mở rộng củng cố nhận xét trên. Ở S1, số bản sao tăng theo tải và giảm về mức tối thiểu sau tải; cả 3.349 lệnh của 501 khách hàng được chấp nhận đúng một lần và khớp sổ ở ngân hàng gửi, trung tâm, ngân hàng nhận và kỳ bù trừ. Năng lực tiếp nhận bị giới hạn bởi CPU của một máy: tra cứu thành viên và cổng vào chạm mức trần số bản sao, phần tải vượt bị từ chối 503 trước khi ghi, ngân hàng gửi lại cùng nội dung và chờ lâu hơn. Độ trễ tới kết quả cuối vì vậy lên tới vài phút. Ở S2, tắt bản chính PostgreSQL khi đang tải gây khoảng 27 giây không ghi được; napas-db-2 được nâng lên sau 23,8 giây và bản cũ trở lại làm dự phòng sau 64,7 giây. Không mất biên nhận nào và không lệnh nào bị ghi tiền hai lần. Kết quả khớp lần đo trước (khoảng 23 giây gián đoạn ghi, Bảng 5.11). Cả hai phép thử vẫn chạy trên một máy, nên chưa đánh giá được mất máy vật lý hay phân vùng mạng.
 
 ## 5.5. KB-04 – Vượt ngưỡng hạn mức và tần suất
 
@@ -314,9 +380,9 @@ Mục tiêu hàng nghìn giao dịch đồng thời từ nhiều ngân hàng và
 
 ### 5.5.2. Kết quả
 
-KB-04 được kiểm tra ngày 15/12/2026 theo hai cách nêu trên. Bảng 5.10 tóm tắt kết quả.
+KB-04 được kiểm tra ngày 15/12/2026 theo hai cách nêu trên. Bảng 5.12 tóm tắt kết quả.
 
-*Bảng 5.10. Kết quả kịch bản KB-04*
+*Bảng 5.12. Kết quả kịch bản KB-04*
 
 | Phép thử | Diễn biến | Kết quả | Đánh giá |
 | --- | --- | --- | --- |
@@ -350,9 +416,9 @@ Phép thử đồng thời xác nhận tác dụng của khóa trên cơ sở d�
 
 ### 5.6.1. Theo tiêu chí đánh giá giải pháp
 
-Bảng 5.11 đối chiếu kết quả với các tiêu chí TĐ1–TĐ8 dùng để chọn giải pháp ở Phần 3.
+Bảng 5.13 đối chiếu kết quả với các tiêu chí TĐ1–TĐ8 dùng để chọn giải pháp ở Phần 3.
 
-*Bảng 5.11. Đối chiếu kết quả với tiêu chí đánh giá giải pháp*
+*Bảng 5.13. Đối chiếu kết quả với tiêu chí đánh giá giải pháp*
 
 | Tiêu chí | Bằng chứng | Đánh giá |
 | --- | --- | --- |
@@ -360,16 +426,14 @@ Bảng 5.11 đối chiếu kết quả với các tiêu chí TĐ1–TĐ8 dùng �
 | TĐ2 Đúng tiền khi gửi lại, mất phản hồi | KB-02: một lần ghi có sau mất phản hồi và thử lại; KB-04: gửi lại lệnh bị chặn trả cùng kết quả, không giải phóng hay trừ sổ thêm | Đạt với các tình huống đã thử |
 | TĐ3 Không bị chặn bởi bên đang ngừng | KB-02 và các phép thử đã lưu: khi B ngừng, A giữ tiền và tiếp tục hoạt động, lệnh hoàn tất khi B phục hồi | Đạt một phần: chưa đo ảnh hưởng tới lệnh gửi các ngân hàng khác trong lúc B ngừng |
 | TĐ4 Đúng vai trò các bên | Thiết kế ở Phần 3, Phần 4; không cần phép đo | Đạt theo thiết kế |
-| TĐ5 Nghĩa vụ đúng kỳ, truy vết được | KB-01, KB-02 nối được biên nhận, kết quả chuyển mạch và sổ hai ngân hàng | Chưa đo phần bù trừ, quyết toán trong Phần 5 |
+| TĐ5 Nghĩa vụ đúng kỳ, truy vết được | KB-01, KB-02 nối được biên nhận, kết quả chuyển mạch và sổ hai ngân hàng; S1, S2: mọi lệnh được chấp nhận nằm trong đúng một kỳ bù trừ tự động, vị thế ròng mỗi kỳ bằng 0 | Một phần: đã đo bù trừ, chưa đo quyết toán trong Phần 5 |
 | TĐ6 Xác thực và phạm vi quyền | KB-01, KB-02, KB-03 và phép thử đầu-cuối của KB-04 dùng lệnh ký Ed25519 của thành viên đang hoạt động | Một phần: chưa đo các nhánh từ chối trong Phần 5 |
-| TĐ7 Sẵn sàng và mở rộng tại trung tâm | KB-03: số bản sao tăng theo tải, không mất mã lệnh đã nhận sau khi dừng pod và chuyển bản chính; tỷ lệ HTTP 201 chỉ 53,63% ở 96 yêu cầu đồng thời. KB-04: khóa giữ đúng ngưỡng khi xử lý đồng thời | Một phần: đúng dữ liệu nhưng chưa ổn định về tiếp nhận ở mức tải đã thử |
+| TĐ7 Sẵn sàng và mở rộng tại trung tâm | KB-03: số bản sao tăng theo tải, không mất mã lệnh đã nhận sau khi dừng pod và chuyển bản chính; tỷ lệ HTTP 201 chỉ 53,63% ở 96 yêu cầu đồng thời. S1: số bản sao tăng tới mức trần rồi về mức tối thiểu, 3.349/3.349 lệnh đúng; 1.196 thông điệp và 11.721 tra cứu bị từ chối 503. S2: bản chính mới sau 23,8 giây, khoảng 27 giây không ghi được, 1.935/1.935 biên nhận còn nguyên. KB-04: khóa giữ đúng ngưỡng khi xử lý đồng thời | Một phần: co giãn và chuyển bản chính đúng dữ liệu; tiếp nhận chưa ổn định khi vượt CPU của một máy |
 | TĐ8 Độ phức tạp, chi phí | Toàn hệ thống chạy trên một máy: k3s một nút và năm bản triển khai Docker | Chấp nhận được cho thực nghiệm |
-
-<!-- KB-03/S1, S2: cập nhật dòng TĐ7 khi có kết quả S1 (tự co giãn) và S2 (tắt bản chính khi đang tải) -->
 
 ### 5.6.2. Theo yêu cầu đối với phần phân tán
 
-*Bảng 5.12. Đối chiếu kết quả với yêu cầu YC1–YC12*
+*Bảng 5.14. Đối chiếu kết quả với yêu cầu YC1–YC12*
 
 | Mã | Yêu cầu | Bằng chứng | Đánh giá |
 | --- | --- | --- | --- |
@@ -378,18 +442,16 @@ Bảng 5.11 đối chiếu kết quả với các tiêu chí TĐ1–TĐ8 dùng �
 | YC3 | Gửi lại không tạo tác động thứ hai | KB-02: gửi lại cùng mã thanh toán, B có một bản ghi tiền đến; KB-04: gửi lại không tạo lượt mới | Đạt với các tình huống đã thử |
 | YC4 | Mất phản hồi không dẫn tới kết luận sai | KB-02: trung tâm ghi chưa rõ, A giữ tiền, sau thử lại chỉ một lần ghi có | Đạt |
 | YC5 | Lệnh đã nhận không bị mất | KB-02: khởi động lại tiến trình chuyển mạch, lệnh hoàn tất ở lượt thứ hai; KB-03: 1.183 mã đã nhận HTTP 201 đều tồn tại đúng một lần | Đạt với các sự cố đã thử |
-| YC6 | Mỗi giao dịch thuộc đúng một kỳ | Không có kịch bản riêng | Chưa đo trong Phần 5 |
+| YC6 | Mỗi giao dịch thuộc đúng một kỳ | S1: 3.349 lệnh trong 6 kỳ; S2: 1.935 lệnh trong 4 kỳ, kể cả khi chuyển bản chính cơ sở dữ liệu; mỗi lệnh đúng một kỳ, vị thế ròng mỗi kỳ bằng 0 | Đạt với chốt kỳ tự động trong các phép thử đã chạy |
 | YC7 | Quyết toán đúng thứ tự, đủ nguồn, đúng một lần | Không có kịch bản riêng | Chưa đo trong Phần 5 |
 | YC8 | Phân tách quyền và phạm vi dữ liệu | Không có kịch bản riêng | Chưa đo trong Phần 5 |
-| YC9 | Chịu lỗi cơ sở dữ liệu trung tâm | KB-03: chuyển bản chính sau đợt tải, cả ba bản trở lại sẵn sàng, không mất mã đã nhận; lần đo trước: gián đoạn ghi khoảng 23 giây, không mất lệnh nào trong 32.910 lệnh đã nhận HTTP 201 | Đạt với lỗi một pod cơ sở dữ liệu trên một nút |
-| YC10 | Mở rộng ngang mà không xử lý trùng | KB-03: cổng vào 7 lên 10 bản, tiến trình bàn giao 1 lên 10 bản, mỗi mã lệnh tồn tại một lần | Một phần: chưa duy trì được tiếp nhận ổn định ở 96 yêu cầu đồng thời |
+| YC9 | Chịu lỗi cơ sở dữ liệu trung tâm | KB-03: chuyển bản chính sau đợt tải, cả ba bản trở lại sẵn sàng, không mất mã đã nhận. S2: tắt bản chính khi đang tải, napas-db-2 lên bản chính sau 23,8 giây, khoảng 27 giây không ghi được, 1.935/1.935 biên nhận còn nguyên, 506 lệnh chưa rõ được gửi lại và có đúng một kết quả; lần đo trước: gián đoạn khoảng 23 giây, không mất lệnh nào trong 32.910 lệnh | Đạt với lỗi một pod cơ sở dữ liệu trên một nút |
+| YC10 | Mở rộng ngang mà không xử lý trùng | KB-03: cổng vào 7 lên 10 bản, tiến trình bàn giao 1 lên 10 bản, mỗi mã lệnh tồn tại một lần. S1: cổng vào 3–10–3, tra cứu thành viên 2–6–2, chuyển mạch 2–5–2, tiến trình bàn giao 1–10–1; 3.349 lệnh, mỗi lệnh một lần ghi nợ và một lần ghi có | Một phần: không xử lý trùng; tiếp nhận chưa ổn định khi chạm mức trần số bản sao và CPU của một máy |
 | YC11 | Truy vết và đối soát | KB-01, KB-02: một mã giao dịch nối bản ghi ở A, trung tâm và B | Một phần: chưa truy tới kỳ bù trừ và bút toán quyết toán |
 | YC12 | Kiểm soát hạn mức và tần suất nhất quán giữa các bản sao | KB-04: tám lệnh đồng thời chỉ một lệnh qua, một lần gọi ghi có; lệnh vượt bị chặn trước khi gọi B | Đạt trên cơ sở dữ liệu dùng chung; chưa đo nhiều bản sao dưới tải |
 
-<!-- KB-03/S1, S2: cập nhật dòng YC9 (S2) và YC10 (S1) khi có kết quả -->
-
-Trong các kịch bản đã chạy, ràng buộc 1, 2 và 4 ở mục 1.4.2 được giữ: số dư khả dụng không âm, chỉ ngân hàng quản lý tài khoản thay đổi số dư; mỗi lệnh có tối đa một lần ghi có và một lần ghi nợ; A chỉ ghi nợ khi lệnh được chấp nhận và chỉ giải phóng khoản giữ khi lệnh bị từ chối. Ràng buộc 3 được kiểm tra gián tiếp qua đối chiếu mã lệnh sau sự cố ở KB-03. Ràng buộc 5 và 6 thuộc bù trừ và quyết toán, chưa được kiểm chứng trong Phần 5.
+Trong các kịch bản đã chạy, ràng buộc 1, 2 và 4 ở mục 1.4.2 được giữ: số dư khả dụng không âm, chỉ ngân hàng quản lý tài khoản thay đổi số dư; mỗi lệnh có tối đa một lần ghi có và một lần ghi nợ; A chỉ ghi nợ khi lệnh được chấp nhận và chỉ giải phóng khoản giữ khi lệnh bị từ chối. Ràng buộc 3 được kiểm tra gián tiếp qua đối chiếu mã lệnh sau sự cố ở KB-03. Ràng buộc 5 được kiểm chứng ở S1 và S2: mỗi lệnh được chấp nhận thuộc đúng một kỳ và tổng vị thế ròng mỗi kỳ bằng 0. Ràng buộc 6 thuộc quyết toán, chưa được kiểm chứng trong Phần 5.
 
 ### 5.6.3. Giới hạn của thực nghiệm
 
-Kết quả phải được đọc cùng cấu hình và phạm vi của từng phép thử. Toàn bộ thực nghiệm chạy trên một máy phát triển, mỗi kịch bản chạy một lượt. HTTP 201 đo việc tiếp nhận lệnh. Để đánh giá năng lực xử lý chuyển tiền hoàn chỉnh, cần đo đến khi hai ngân hàng đều cập nhật sổ, qua nhiều cặp ngân hàng và dưới các mức đồng thời khác nhau. Kiểm chứng chịu lỗi trên nhiều máy vật lý cần tách riêng ảnh hưởng của tiến trình chuyển mạch, cơ sở dữ liệu và đường truyền. Bốn kịch bản chưa bao gồm bù trừ, quyết toán và các nhánh từ chối của xác thực. Kết quả đủ để khẳng định các hành vi phân tán đã thiết kế trong những tình huống đã thử, nhưng chưa đủ để cam kết chỉ số khi vận hành thật.
+Kết quả phải được đọc cùng cấu hình và phạm vi của từng phép thử. Toàn bộ thực nghiệm chạy trên một máy phát triển, mỗi kịch bản chạy một lượt. HTTP 201 đo việc tiếp nhận lệnh. Để đánh giá năng lực xử lý chuyển tiền hoàn chỉnh, cần đo đến khi hai ngân hàng đều cập nhật sổ, qua nhiều cặp ngân hàng và dưới các mức đồng thời khác nhau. Kiểm chứng chịu lỗi trên nhiều máy vật lý cần tách riêng ảnh hưởng của tiến trình chuyển mạch, cơ sở dữ liệu và đường truyền. Bốn kịch bản chưa bao gồm quyết toán và các nhánh từ chối của xác thực; bù trừ mới được đối chiếu ở mức mỗi lệnh thuộc đúng một kỳ trong S1, S2. Kết quả đủ để khẳng định các hành vi phân tán đã thiết kế trong những tình huống đã thử, nhưng chưa đủ để cam kết chỉ số khi vận hành thật.

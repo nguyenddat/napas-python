@@ -1,0 +1,183 @@
+{
+  "tag": "TN-S1-12160003",
+  "started": "2026-12-16T00:03:50+07:00",
+  "marks": {
+    "t0": "00:06:32",
+    "wave_at": "00:11:32",
+    "fire_at": "00:11:47",
+    "stop_at": "00:14:47",
+    "load_end": "00:15:12"
+  },
+  "customers": 501,
+  "created": 3349,
+  "accepted": 3349,
+  "rejected": 0,
+  "submit_status": {
+    "RECEIVED": 1948,
+    "UNKNOWN": 1401
+  },
+  "throughput_avg_per_s": 6.4,
+  "throughput_peak60_per_s": 12.2,
+  "napas_requests": 19349,
+  "napas_peak_req_per_s": 72,
+  "napas_message_status": {
+    "201": 2182,
+    "503": 1196,
+    "499": 357
+  },
+  "napas_status_all": {
+    "200": 3842,
+    "201": 2182,
+    "499": 7158,
+    "503": 6167
+  },
+  "bank_status": {
+    "login": {
+      "200": 501
+    },
+    "lookup": {
+      "200": 3348,
+      "503": 11721,
+      "EXC:RemoteProtocolError": 2
+    },
+    "otp": {
+      "200": 3350,
+      "409": 17
+    },
+    "confirm": {
+      "200": 3349,
+      "503": 1
+    }
+  },
+  "confirm_p50_ms": 9812,
+  "unfinished_after_wait": 0,
+  "batches": [
+    [
+      "2026-12-16",
+      1,
+      "AUTO",
+      408
+    ],
+    [
+      "2026-12-16",
+      2,
+      "AUTO",
+      370
+    ],
+    [
+      "2026-12-16",
+      3,
+      "AUTO",
+      565
+    ],
+    [
+      "2026-12-16",
+      4,
+      "AUTO",
+      678
+    ],
+    [
+      "2026-12-16",
+      5,
+      "AUTO",
+      510
+    ],
+    [
+      "2026-12-16",
+      6,
+      "AUTO",
+      818
+    ]
+  ],
+  "final_p50_s": 344.684786,
+  "final_p95_s": 485.738919,
+  "final_max_s": 506.471427,
+  "final_mean_s": 346.01,
+  "final_count": 3349,
+  "confirm_p95_ms": 15844,
+  "max_replicas": {
+    "gateway": 10,
+    "switching": 5,
+    "participants": 6,
+    "keda-hpa-switching-worker": 10,
+    "nginx": 2,
+    "frontend": 2,
+    "settlement": 2
+  },
+  "nodes": [
+    1
+  ],
+  "checks": [
+    {
+      "check": "Mọi lệnh đã có kết quả cuối (không còn SUBMITTING/UNKNOWN/RECEIVED treo)",
+      "pass": true,
+      "detail": "0 lệnh treo"
+    },
+    {
+      "check": "Mọi biên nhận ngân hàng giữ đều có trong database NAPAS",
+      "pass": true,
+      "detail": "3349/3349"
+    },
+    {
+      "check": "Mỗi lệnh có biên nhận ứng với đúng một payment NAPAS",
+      "pass": true,
+      "detail": "3349 payment / 3349 lệnh có biên nhận"
+    },
+    {
+      "check": "Kết quả tại ngân hàng gửi khớp trạng thái NAPAS",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "check": "Mỗi payment ACCEPTED được ghi có đúng một lần",
+      "pass": true,
+      "detail": "3349 bản ghi ghi có"
+    },
+    {
+      "check": "Số lệnh: ghi nợ = ghi có = ACCEPTED tại NAPAS",
+      "pass": true,
+      "detail": "3349 / 3349 / 3349"
+    },
+    {
+      "check": "Tổng tiền: ghi nợ = ghi có = ACCEPTED tại NAPAS",
+      "pass": true,
+      "detail": "189,315,000 VND"
+    },
+    {
+      "check": "Không tài khoản nào âm số dư sổ hoặc số dư khả dụng",
+      "pass": true,
+      "detail": "518 tài khoản"
+    },
+    {
+      "check": "Biến động số dư từng tài khoản = tiền nhận − tiền gửi ACCEPTED",
+      "pass": true,
+      "detail": "tổng biến động 0 VND"
+    },
+    {
+      "check": "Mỗi payment ACCEPTED nằm trong đúng một kỳ bù trừ",
+      "pass": true,
+      "detail": "6 kỳ, 3349 lệnh"
+    },
+    {
+      "check": "Tổng vị thế ròng của mỗi kỳ bằng 0",
+      "pass": true,
+      "detail": "6 kỳ"
+    },
+    {
+      "check": "Tài khoản quỹ: mỗi lệnh ACCEPTED gửi tới được ghi có đúng một lần",
+      "pass": true,
+      "detail": "35 lệnh gửi, 35 lần ghi có, 3,500,000 VND"
+    },
+    {
+      "check": "Gửi dồn dập: chỉ lệnh đủ số dư khả dụng được giữ tiền",
+      "pass": true,
+      "detail": "3 lệnh được tạo, 17 lần bị từ chối 409"
+    },
+    {
+      "check": "Gửi dồn dập: số dư cuối = số dư đầu − lệnh ACCEPTED, không âm",
+      "pass": true,
+      "detail": "50,000 VND"
+    }
+  ],
+  "finished": "2026-12-16T00:24:24+07:00"
+}

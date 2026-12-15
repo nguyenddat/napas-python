@@ -87,7 +87,7 @@ def create_transfer(user: dict, data: dict) -> dict:
         identifier = uuid4().hex
         connection.execute(
             "INSERT INTO transfers (id, request_id, user_id, account_id, destination_bank, destination_number, recipient_name, amount, memo, "
-            "status, message_id, created_at, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'SUBMITTING', ?, ?, ?)",
+            "status, message_id, created_at, detail, uetr, idempotency_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'SUBMITTING', ?, ?, ?, ?, ?)",
             (
                 identifier,
                 data["request_id"],
@@ -101,17 +101,26 @@ def create_transfer(user: dict, data: dict) -> dict:
                 "D" + identifier,
                 datetime.now(UTC).isoformat(),
                 "Đang gửi đến NAPAS; tiền được giữ chỗ.",
+                # UETR và Idempotency-Key cố định theo lệnh: gửi lại (kể cả từ bộ đối soát) dùng đúng bytes và khóa này.
+                str(uuid4()),
+                str(uuid4()),
             ),
         )
         transfer = transfer_view(connection.execute(TRANSFER_QUERY + "WHERE t.id=?", (identifier,)).fetchone())
 
-    # 3. Gửi HTTP phía server ngoài transaction DB, không tự retry khi chưa rõ kết quả.
+    # 3. Gửi HTTP phía server ngoài transaction DB; chưa rõ kết quả thì bộ đối soát gửi lại cùng Idempotency-Key, không gửi lệnh mới.
     status, receipt_id, detail = gateway.submit(transfer)
 
     # 4. Lưu đúng kết quả tiếp nhận. Lỗi/crash để lại SUBMITTING vẫn giữ tiền an toàn.
+    return record_submission(identifier, status, receipt_id, detail)
+
+
+def record_submission(identifier: str, status: str, receipt_id: str | None, detail: str) -> dict:
+    # Chỉ cập nhật lệnh chưa có receipt; UNKNOWN giữ nguyên tiền giữ chỗ để lần gửi lại cùng khóa quyết định.
     with connect(write=True) as connection:
         connection.execute(
-            "UPDATE transfers SET status=?, receipt_id=?, detail=? WHERE id=? AND status='SUBMITTING'", (status, receipt_id, detail, identifier)
+            "UPDATE transfers SET status=?, receipt_id=?, detail=? WHERE id=? AND status IN ('SUBMITTING','UNKNOWN') AND receipt_id IS NULL",
+            (status, receipt_id, detail, identifier),
         )
         return transfer_view(connection.execute(TRANSFER_QUERY + "WHERE t.id=?", (identifier,)).fetchone())
 

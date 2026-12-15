@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { forwardedKey } from "@/lib/idempotency";
 
 const uuid = "[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}";
 const read = new RegExp(`^(?:me|payments(?:/${uuid})?|clearing/batches(?:/${uuid})?|clearing/payments/${uuid}|settlement/(?:accounts|entries|reconciliation))$`);
@@ -17,6 +18,10 @@ async function forward(request: NextRequest, context: { params: Promise<{ path: 
   if (!session && path !== "login" && path !== "logout") return fail(401);
   const headers = new Headers({ Origin: origin, "Content-Type": "application/json" });
   if (session) headers.set("Cookie", `${cookie}=${encodeURIComponent(session.value)}`);
+  // API ghi nghiệp vụ bắt buộc Idempotency-Key; proxy chuyển tiếp nguyên khóa của trình duyệt, backend kiểm tra thiếu khóa.
+  const key = forwardedKey(request.headers.get("idempotency-key"));
+  if (key === undefined) return fail(400);
+  if (post && key) headers.set("Idempotency-Key", key);
   const body = post ? await request.text() : "";
   if (body.length > 4096) return fail(413);
   const auth = ["login", "logout", "me"].includes(path);
@@ -38,6 +43,8 @@ async function forward(request: NextRequest, context: { params: Promise<{ path: 
     });
     const outgoing = new Headers(noStore);
     outgoing.set("Content-Type", "application/json");
+    const replayed = response.headers.get("idempotent-replayed");
+    if (replayed) outgoing.set("Idempotent-Replayed", replayed);
     const value = response.headers.get("set-cookie");
     if (auth && value?.startsWith(cookie + "=")) outgoing.set("Set-Cookie", value);
     return new Response(response.body, { status: response.status, headers: outgoing });

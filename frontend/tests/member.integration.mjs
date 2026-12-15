@@ -18,6 +18,8 @@ test("member proxy: real authentication, CSRF, isolation, one-time delivery and 
       "Content-Type": "application/json",
       Cookie: cookie,
     };
+    // Mỗi thao tác ghi là một yêu cầu mới với Idempotency-Key riêng.
+    if (method === "POST") headers["Idempotency-Key"] = crypto.randomUUID();
     return fetch(`${base}/api/member/${action}`, {
       method,
       headers,

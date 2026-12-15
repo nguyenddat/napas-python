@@ -18,10 +18,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from core.settings import Settings
+from database.idempotency import IdempotencyBase, IdempotencyError, IdempotencyRecord
 from database.session import create_database_engine
 from database.testing import temporary_database
 from main import app
-from modules.health.routes import ready
+from modules.health.routes import ready, ready_dependencies
 from modules.ingress.exceptions import ReceiptStorageError
 from modules.ingress.routes.account_inquiry import inquire
 from modules.ingress.routes.clearing_report import report
@@ -47,6 +48,7 @@ class LocalIngressTests(unittest.TestCase):
         self.engine = create_database_engine(self.enterContext(temporary_database()))
         self.addCleanup(self.engine.dispose)
         Base.metadata.create_all(self.engine)
+        IdempotencyBase.metadata.create_all(self.engine)
         self.settings = Settings(
             _env_file=None,
             local_signed_ingress=True,
@@ -90,7 +92,9 @@ class LocalIngressTests(unittest.TestCase):
         self.headers = self.sign()
 
     def sign(self, payload: bytes = PAYLOAD, **changes) -> IngressHeaders:
-        headers = IngressHeaders(x_participant_id="DEMO-BANK-A", x_nonce=uuid4().hex, x_timestamp=int(self.now.timestamp() * 1000))
+        headers = IngressHeaders(
+            x_participant_id="DEMO-BANK-A", x_nonce=uuid4().hex, x_timestamp=int(self.now.timestamp() * 1000), idempotency_key=str(uuid4())
+        )
         headers = headers.model_copy(update=changes)
         headers.x_signature = base64.b64encode(self.key.sign(signed_bytes(payload, headers))).decode()
         return headers
@@ -140,8 +144,12 @@ class LocalIngressTests(unittest.TestCase):
         self.participant_error = httpx.ConnectError("offline")
         self.assert_failure(503)
         self.participant_error = None
-        validate_profile(PAYLOAD, "DEMO-BANK-A", "DEMO-MSG-001")
+        self.assertEqual(str(validate_profile(PAYLOAD, "DEMO-BANK-A", "DEMO-MSG-001")), "3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b")
+        # Envelope V2 ký cả Idempotency-Key: đổi khóa sau khi ký làm hỏng chữ ký.
+        self.assert_failure(401, PAYLOAD, self.headers.model_copy(update={"idempotency_key": str(uuid4())}))
         for invalid in [
+            PAYLOAD.replace(b"<UETR>3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b</UETR>", b""),
+            PAYLOAD.replace(b"3f2b8c1e-5d4a-4e6f", b"3f2b8c1e-5d4a-1e6f"),
             PAYLOAD.replace(b"500000", b"0.1"),
             PAYLOAD.replace(b"VND", b"USD"),
             PAYLOAD.replace(b"DEMO-BANK-A", b"OTHER"),
@@ -168,26 +176,46 @@ class LocalIngressTests(unittest.TestCase):
         for model in [IngressReceipt, LocalNonce, LocalAuthorization, ReceiptHandoff]:
             self.assertEqual(self.count(model), 0)
 
-    def test_durable_nonce_and_message_idempotency_conflicts_and_concurrency(self) -> None:
+    def capture(self, payload: bytes, headers: IngressHeaders) -> HTTPException:
+        with self.assertRaises(HTTPException) as caught:
+            accept_message(payload, headers, self.now)
+        return caught.exception
+
+    def test_idempotency_key_nonce_replay_and_business_duplicates(self) -> None:
+        # 1. Năm lần gửi đồng thời cùng Idempotency-Key, mỗi lần ký lại với nonce mới: một receipt, bốn lần phát lại.
+        key = str(uuid4())
+        signed = [self.sign(idempotency_key=key) for _ in range(5)]
         with ThreadPoolExecutor(max_workers=5) as pool:
-            results = list(pool.map(lambda _: accept_message(PAYLOAD, self.headers, self.now), range(5)))
-        identifier = results[0].receipt_id
-        self.assertEqual({result.receipt_id for result in results}, {identifier})
-        fresh = self.sign()
-        self.assertEqual(accept_message(PAYLOAD, fresh, self.now).receipt_id, identifier)
-        for headers, expected in [
-            (self.sign(PAYLOAD + b"\n"), "INGRESS_MESSAGE_CONFLICT"),
-            (self.sign(PAYLOAD + b"\n", x_nonce=self.headers.x_nonce), "INGRESS_NONCE_CONFLICT"),
-        ]:
-            with self.assertRaises(HTTPException) as caught:
-                accept_message(PAYLOAD + b"\n", headers, self.now)
-            self.assertEqual(caught.exception.detail["code"], expected)
+            results = list(pool.map(lambda headers: accept_message(PAYLOAD, headers, self.now), signed))
+        identifier = results[0][0].receipt_id
+        self.assertEqual({result.receipt_id for result, _ in results}, {identifier})
+        self.assertEqual(sorted(replayed for _, replayed in results), [False, True, True, True, True])
+        # 2. Nonce đã dùng bị từ chối, kể cả request ký giống hệt (cùng khóa, cùng bytes) — nonce chỉ chống replay.
+        self.assertEqual(self.capture(PAYLOAD, signed[0]).detail["code"], "INGRESS_NONCE_REPLAYED")
+        # 3. Cùng khóa nhưng bytes khác là lỗi bên gọi, không tạo receipt.
+        with self.assertRaises(IdempotencyError) as caught:
+            accept_message(PAYLOAD + b"\n", self.sign(PAYLOAD + b"\n", idempotency_key=key), self.now)
+        self.assertEqual((caught.exception.status_code, caught.exception.code), (422, "IDEMPOTENCY_KEY_REUSED"))
+        # 4. Khóa mới cho MsgId đã nhận là trùng lệnh nghiệp vụ; gửi đồng thời vẫn không tạo receipt thứ hai.
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            errors = list(pool.map(lambda headers: self.capture(PAYLOAD, headers), [self.sign() for _ in range(5)]))
+        self.assertEqual(
+            {(error.status_code, error.detail["code"], error.detail["receipt_id"]) for error in errors},
+            {(409, "INGRESS_DUPLICATE_MESSAGE", str(identifier))},
+        )
+        # 5. UETR đã dùng cho MsgId khác là trùng nghiệp vụ toàn hệ thống; không trả receipt của lệnh kia.
+        other = PAYLOAD.replace(b"DEMO-MSG-001", b"DEMO-MSG-002")
+        error = self.capture(other, self.sign(other))
+        self.assertEqual((error.status_code, error.detail["code"]), (409, "INGRESS_DUPLICATE_UETR"))
+        self.assertNotIn("receipt_id", error.detail)
         self.assertEqual(self.count(IngressReceipt), 1)
         self.assertEqual(self.count(LocalAuthorization), 1)
-        self.assertEqual(self.count(LocalNonce), 2)
+        self.assertEqual(self.count(LocalNonce), 5)  # nonce gốc và 4 nonce của các lần phát lại hợp lệ
         self.assertEqual(self.count(ReceiptHandoff), 1)
+        self.assertEqual(self.count(IdempotencyRecord), 1)
         with Session(self.engine) as session:
             self.assertEqual(session.get(IngressReceipt, identifier).verification_status, "PENDING")
+            self.assertEqual(str(session.scalar(select(LocalAuthorization.uetr))), "3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b")
 
     def test_commit_failure_rolls_back_receipt_nonce_and_authorization(self) -> None:
         def fail_commit(session):
@@ -199,7 +227,7 @@ class LocalIngressTests(unittest.TestCase):
                 accept_message(PAYLOAD, self.headers, self.now)
         finally:
             event.remove(Session, "before_commit", fail_commit)
-        for model in [IngressReceipt, LocalNonce, LocalAuthorization, ReceiptHandoff]:
+        for model in [IngressReceipt, LocalNonce, LocalAuthorization, ReceiptHandoff, IdempotencyRecord]:
             self.assertEqual(self.count(model), 0)
 
     def test_readiness_checks_schema_and_signed_participants_dependency(self) -> None:
@@ -207,17 +235,22 @@ class LocalIngressTests(unittest.TestCase):
             patch("modules.health.routes.get_engine", return_value=self.engine),
             patch("modules.health.routes.get_settings", return_value=self.settings),
         ):
-            self.assertEqual(ready().status_code, 200)
+            self.assertEqual(ready_dependencies().status_code, 200)
             self.assertEqual(self.requests[-1].url.path, "/internal/v1/participants/READINESS-PROBE")
+            # Readiness cho LB chỉ xét gateway: không gọi participants, participants offline vẫn giữ gateway trong LB.
+            calls = len(self.requests)
             self.participant_error = httpx.ConnectError("offline")
-            self.assertEqual(ready().status_code, 503)
+            self.assertEqual(ready().status_code, 200)
+            self.assertEqual(len(self.requests), calls)
+            self.assertEqual(ready_dependencies().status_code, 503)
             self.participant_error = None
             lookup_key = self.settings.participants_lookup_key
             self.settings.participants_lookup_key = None
-            self.assertEqual(ready().status_code, 503)
+            self.assertEqual(ready_dependencies().status_code, 503)
             self.settings.participants_lookup_key = lookup_key
             self.settings.internal_key = None
             self.assertEqual(ready().status_code, 503)
+            self.assertEqual(ready_dependencies().status_code, 503)
 
     def test_default_entrypoint_fails_closed_without_signature_or_auth_configuration(self) -> None:
         with patch.dict(os.environ):
@@ -238,6 +271,7 @@ class LocalIngressTests(unittest.TestCase):
                 "X-Participant-ID": self.headers.x_participant_id,
                 "X-Timestamp": str(self.headers.x_timestamp),
                 "X-Nonce": self.headers.x_nonce,
+                "Idempotency-Key": self.headers.idempotency_key,
                 "Cookie": "napas_member_session=portal-cookie-is-not-bank-auth",
             }
             unsigned = client.post("/v1/gateway/message", content=PAYLOAD, headers=headers)
@@ -247,7 +281,7 @@ class LocalIngressTests(unittest.TestCase):
             self.assertEqual(signed.status_code, 503)
             self.assertEqual(signed.json()["detail"]["code"], "PARTICIPANT_LOOKUP_NOT_CONFIGURED")
             storage.assert_not_called()
-            self.assertEqual(client.get("/ready").status_code, 503)
+            self.assertEqual(client.get("/ready/dependencies").status_code, 503)
         self.assertEqual(self.requests, [])
 
     def test_http_entrypoint_signed_success_and_receiver_rejection(self) -> None:
@@ -258,23 +292,37 @@ class LocalIngressTests(unittest.TestCase):
                 "X-Timestamp": str(self.headers.x_timestamp),
                 "X-Nonce": self.headers.x_nonce,
                 "X-Signature": self.headers.x_signature,
+                "Idempotency-Key": self.headers.idempotency_key,
             }
+            missing = client.post("/v1/gateway/message", content=PAYLOAD, headers={k: v for k, v in headers.items() if k != "Idempotency-Key"})
+            self.assertEqual((missing.status_code, missing.json()["detail"]["code"]), (400, "IDEMPOTENCY_KEY_REQUIRED"))
+            invalid = client.post("/v1/gateway/message", content=PAYLOAD, headers={**headers, "Idempotency-Key": "not-a-uuid"})
+            self.assertEqual((invalid.status_code, invalid.json()["detail"]["code"]), (400, "IDEMPOTENCY_KEY_INVALID"))
             response = client.post("/v1/gateway/message", content=PAYLOAD, headers=headers)
             self.assertEqual(response.status_code, 201, response.text)
             self.assertEqual((response.json()["status"], response.json()["verification_status"]), ("RECEIVED", "PENDING"))
+            self.assertNotIn("Idempotent-Replayed", response.headers)
+            # Thử lại cùng khóa (dạng sf-string có ngoặc kép), ký nonce mới: phát lại đúng kết quả, có header đánh dấu.
+            retry = self.sign(idempotency_key=self.headers.idempotency_key)
+            replay = client.post(
+                "/v1/gateway/message",
+                content=PAYLOAD,
+                headers={**headers, "X-Nonce": retry.x_nonce, "X-Signature": retry.x_signature, "Idempotency-Key": f'"{retry.idempotency_key}"'},
+            )
+            self.assertEqual((replay.status_code, replay.json(), replay.headers["Idempotent-Replayed"]), (201, response.json(), "true"))
             self.participants["DEMO-BANK-B"] = {"status": "SUSPENDED", "public_key": None}
             other = self.sign(PAYLOAD.replace(b"DEMO-MSG-001", b"DEMO-MSG-002"))
             response = client.post(
                 "/v1/gateway/message",
                 content=PAYLOAD.replace(b"DEMO-MSG-001", b"DEMO-MSG-002"),
-                headers={**headers, "X-Nonce": other.x_nonce, "X-Signature": other.x_signature},
+                headers={**headers, "X-Nonce": other.x_nonce, "X-Signature": other.x_signature, "Idempotency-Key": other.idempotency_key},
             )
             self.assertEqual(response.status_code, 422, response.text)
             self.assertEqual(response.json()["detail"]["code"], "PARTICIPANT_UNACCEPTABLE")
         self.assertEqual(self.count(IngressReceipt), 1)
 
     def test_signed_status_checks_path_ownership_and_live_processing_settlement(self) -> None:
-        receipt = accept_message(PAYLOAD, self.headers, self.now)
+        receipt, _ = accept_message(PAYLOAD, self.headers, self.now)
         payload = json.dumps({"receipt_id": str(receipt.receipt_id)}).encode()
         headers = self.sign(payload)
         with (

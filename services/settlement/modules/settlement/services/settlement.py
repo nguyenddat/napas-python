@@ -7,7 +7,7 @@ from services.settlement.common.transactions import transaction
 
 from ..models.settlement import Funding, LedgerEntry
 from ..repositories.settlement import SettlementRepository
-from ..schemas.settlement import FundingCreate
+from ..schemas.settlement import FundingRequest
 from .participants import require_active
 
 
@@ -37,14 +37,14 @@ def settle(identifier: UUID) -> dict:
         return batch_result(batch)
 
 
-def fund(data: FundingCreate) -> dict:
+def fund(data: FundingRequest) -> dict:
     # 1. Kiểm tra thành viên trước khi nạp tiền giả; retry đã có không phụ thuộc upstream.
     with transaction() as session:
         existing = SettlementRepository(session).find_funding(data.request_id)
         if existing:
             if (existing.bank, existing.amount) != (data.bank, data.amount):
                 raise failure(409, "FUNDING_IDEMPOTENCY_CONFLICT", "Mã nạp tiền đã dùng với nội dung khác.")
-            return {"id": str(existing.id), **data.model_dump(mode="json"), "mode": "LOCAL_DEMO"}
+            return funding_result(existing.id, data)
     require_active(data.bank)
 
     # 2. Khóa ghi, chống trùng, ghi tài khoản và đối ứng nguồn giả $FUNDING trong cùng transaction.
@@ -54,7 +54,7 @@ def fund(data: FundingCreate) -> dict:
         if existing:
             if (existing.bank, existing.amount) != (data.bank, data.amount):
                 raise failure(409, "FUNDING_IDEMPOTENCY_CONFLICT", "Mã nạp tiền đã dùng với nội dung khác.")
-            return {"id": str(existing.id), **data.model_dump(mode="json"), "mode": "LOCAL_DEMO"}
+            return funding_result(existing.id, data)
         account = repository.account(data.bank)
         if account.balance + data.amount > BALANCE_LIMIT:
             raise failure(409, "BALANCE_LIMIT_EXCEEDED", "Vượt giới hạn số dư local.")
@@ -63,7 +63,11 @@ def fund(data: FundingCreate) -> dict:
         reference = "funding:" + str(funding.id)
         repository.add(LedgerEntry(reference=reference, bank=data.bank, amount=data.amount))
         repository.add(LedgerEntry(reference=reference, bank="$FUNDING", amount=-data.amount))
-        return {"id": str(funding.id), **data.model_dump(mode="json"), "mode": "LOCAL_DEMO"}
+        return funding_result(funding.id, data)
+
+
+def funding_result(identifier: UUID, data: FundingRequest) -> dict:
+    return {"id": str(identifier), **data.model_dump(mode="json"), "mode": "LOCAL_DEMO"}
 
 
 def accounts() -> list[dict]:

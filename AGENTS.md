@@ -156,6 +156,6 @@ Không thêm lại lớp package `gateway/` hoặc `src/` khi chưa có yêu c�
 Đọc `src_demo/README.md` trước khi sửa. Kho SQLite chỉ dành cho dữ liệu giả, tách khỏi database toàn cục NAPAS;
 `--seed` chỉ khởi tạo kho demo và không reset dữ liệu cũ, không áp dụng Alembic trung tâm vào kho này.
 Giữ đúng ngữ nghĩa gateway hiện có: `RECEIVED/PENDING` là tiếp nhận/chờ xử lý, không phải chuyển thành công.
-Tiền nguyên VND được giữ chỗ trước khi gửi; UNKNOWN/SUBMITTING không tự retry hoặc giải phóng khi chưa đối soát.
+Tiền nguyên VND được giữ chỗ trước khi gửi; UNKNOWN/SUBMITTING không tự giải phóng; reconciler chỉ gửi lại cùng bytes/Idempotency-Key, không tạo lệnh mới.
 Mỗi tiến trình demo là một ngân hàng (`BANK_DEMO_BANK_CODE`), kho/khóa riêng; chỉ trừ sổ khi reconciler đọc status ký ACCEPTED.
 Giao diện demo là React/Vite/shadcn tại `src_demo/ui`, build vào `src_demo/web` (không commit). Không import code gateway/participants vào demo. Mở rộng compileall thành `database services src_demo ops` và chạy tests demo trong tiến trình riêng.

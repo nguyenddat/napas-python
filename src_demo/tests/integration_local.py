@@ -21,6 +21,15 @@ from database.testing import temporary_database
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def add_idempotency_key(request: httpx.Request) -> None:
+    # Lệnh quản trị/cổng thành viên mới không đặt khóa tường minh nhận Idempotency-Key riêng.
+    if request.method in {"POST", "PATCH"} and "idempotency-key" not in request.headers:
+        request.headers["Idempotency-Key"] = str(uuid4())
+
+
+KEYED = {"request": [add_idempotency_key]}
+
+
 def confirm(client: httpx.Client, data: dict) -> dict:
     # Lệnh chuyển cần OTP; demo nhận mã qua kênh tin nhắn mô phỏng trong phản hồi phát mã.
     draft = {key: value for key, value in data.items() if key not in {"challenge_id", "otp"}}
@@ -103,7 +112,7 @@ def run(*, serve: bool = False) -> None:
             wait_for_server(base_url + "/api/bank", processes[1])
             participants_url = f"http://127.0.0.1:{participants_port}"
             wait_for_server(participants_url + "/health", processes[2])
-            with httpx.Client(base_url=participants_url, headers={"X-Admin-Key": admin_key}, timeout=10, trust_env=False) as admin:
+            with httpx.Client(base_url=participants_url, headers={"X-Admin-Key": admin_key}, timeout=10, trust_env=False, event_hooks=KEYED) as admin:
                 # 2. Tạo hai thành viên giả trên DB tạm, không gọi KMS hoặc dùng credential thật.
                 for code in ["BANK_A", "BANK_B"]:
                     application = admin.post(
@@ -125,7 +134,9 @@ def run(*, serve: bool = False) -> None:
                     assert admin.patch(f"/v1/participants/{code}/status", json={"status": "ACTIVE", "reason": "Demo"}).status_code == 409
                     password = uuid4().hex + uuid4().hex
                     assert admin.put(f"/v1/member/credentials/{code}", json={"password": password}).status_code == 200
-                    with httpx.Client(base_url=participants_url, headers={"Origin": "http://localhost:3000"}, trust_env=False) as member:
+                    with httpx.Client(
+                        base_url=participants_url, headers={"Origin": "http://localhost:3000"}, trust_env=False, event_hooks=KEYED
+                    ) as member:
                         login = member.post("/v1/member/login", json={"code": code, "password": password})
                         assert login.status_code == 200
                         # Cookie portal có path /api/member; client trực tiếp chuyển cookie rõ ràng cho API nội bộ.
@@ -174,7 +185,7 @@ def run(*, serve: bool = False) -> None:
                 print("PASS: HTTP login -> bank demo -> gateway XML/XSD -> receipt DB -> RECEIVED/PENDING; retry giữ 1 receipt.", flush=True)
 
                 # 4. Một bên bị treo: từ chối và giải phóng giữ chỗ, không tạo thêm receipt.
-                with httpx.Client(base_url=participants_url, headers={"X-Admin-Key": admin_key}, trust_env=False) as admin:
+                with httpx.Client(base_url=participants_url, headers={"X-Admin-Key": admin_key}, trust_env=False, event_hooks=KEYED) as admin:
                     assert admin.patch("/v1/participants/BANK_B/status", json={"status": "SUSPENDED", "reason": "Demo"}).status_code == 200
                 rejected = client.post("/api/transfers", json=confirm(client, {**data, "request_id": str(uuid4()), "amount": 100000})).json()
                 assert rejected["status"] == "REJECTED", rejected

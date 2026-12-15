@@ -40,6 +40,11 @@ docker compose -f deploy/bank/compose.yaml --env-file deploy/bank/bank-b.env sto
 docker compose -f deploy/bank/compose.yaml --env-file deploy/bank/bank-b.env logs -f reconciler
 ```
 
+Docker dev không có lịch dọn `idempotency_records` (k3s dùng CronJob); bản ghi quá hạn 7 ngày đã được coi là chưa có,
+khi cần giải phóng dung lượng thì chạy tay
+`docker compose -f deploy/napas/compose.yaml run --rm --entrypoint python migrate ops/napas/idempotency_purge.py`
+(xem [Idempotency-Key](idempotency.md)).
+
 ## Kết nối giữa các deployment
 
 Mỗi cổng publish bind hai địa chỉ: `127.0.0.1` (trình duyệt trên máy dev) và IP bridge Docker của host (`HOST_BRIDGE_IP`,
@@ -48,7 +53,7 @@ ví dụ `172.17.0.1`, trên máy dev hiện tại là `10.0.0.1`). Container c�
 
 | Bên gọi | Đích | Xác thực |
 | --- | --- | --- |
-| Ngân hàng → gateway `:38000` | Gửi lệnh, tra status | Chữ ký `LOCAL_ED25519_V1` bằng khóa của ngân hàng |
+| Ngân hàng → gateway `:38000` | Gửi lệnh, tra status | Chữ ký `LOCAL_ED25519` envelope V2 bằng khóa của ngân hàng; lệnh ghi kèm `Idempotency-Key` |
 | Ngân hàng (onboard) → cổng thành viên `:38030/api/member` | Nhận khóa, chứng minh sở hữu | Phiên thành viên + Origin |
 | Switching/worker → ngân hàng nhận `:38110`/`:38120` | Lệnh ghi có | `X-Switch-Key` riêng từng ngân hàng (`NAPAS_SWITCHING_BANK_KEYS`) |
 | Trong NAPAS (network `napas_core`) | gateway ↔ participants ↔ switching ↔ settlement | Lookup key riêng gateway/switching/settlement, internal key, feed key, gateway key của settlement |

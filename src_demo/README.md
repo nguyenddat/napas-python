@@ -63,7 +63,7 @@ không ghi đè. Nếu một trong hai đã thuộc người dùng khác thì l�
 
 ## Kết nối NAPAS
 
-Gateway mặc định bắt buộc chữ ký `LOCAL_ED25519_V1` và tra cứu ACTIVE/current key ở participants.
+Gateway mặc định bắt buộc chữ ký `LOCAL_ED25519` envelope V2 (có dòng `Idempotency-Key`) và tra cứu ACTIVE/current key ở participants.
 Ngân hàng phải được NAPAS phê duyệt, nhận khóa, chứng minh sở hữu khóa và được kích hoạt ACTIVE:
 
 1. NAPAS phê duyệt hồ sơ và cấp mật khẩu cổng thành viên (bàn giao ngoài hệ thống).
@@ -104,8 +104,8 @@ Không hỗ trợ chuyển nội bộ ngân hàng. Lịch sử và tiền đến
 
 | Trạng thái gateway (`status`) | Kết quả NAPAS (`payment_status`) | Tiền |
 | --- | --- | --- |
-| `SUBMITTING` | — | Giữ; nếu kéo dài sau crash cần đối soát |
-| `UNKNOWN` (không có receipt) | — | Giữ; không tự retry, không tự giải phóng |
+| `SUBMITTING` | — | Giữ; quá 10 giây chưa có receipt thì reconciler gửi lại cùng bytes/Idempotency-Key |
+| `UNKNOWN` (không có receipt) | — | Giữ, không tự giải phóng; reconciler gửi lại an toàn cùng bytes/Idempotency-Key (lệnh cũ không có khóa vẫn đối soát tay) |
 | `REJECTED` (413/415/422 tại gateway) | — | Giải phóng |
 | `RECEIVED` | chưa có (PROCESSING/UNKNOWN tại NAPAS) | Giữ, reconciler tra lại |
 | `RECEIVED` | `ACCEPTED` | Trừ sổ đúng số đã giữ, hết giữ chỗ; người nhận đã được ghi có |
@@ -212,13 +212,20 @@ Gửi lệnh:
 1. Kiểm tra phiên, CSRF và dữ liệu. Backend xác định người dùng từ phiên; không tin danh tính từ body.
 2. `BEGIN IMMEDIATE`: kiểm tra `request_id`, quyền tài khoản, ngân hàng nhận nằm trong danh sách và số dư khả dụng.
 3. Ghi lệnh `SUBMITTING`, giữ chỗ nguyên tử rồi commit trước khi gọi HTTP.
-4. Tạo XML `pacs.008.001.08`, ký envelope bằng PEM của chính ngân hàng, gửi gateway; không tự retry.
-5. Đọc đúng hợp đồng 201/`RECEIVED`/`PENDING`; lưu kết quả bằng transaction riêng.
+4. Tạo XML `pacs.008.001.08` với UETR UUIDv4 cố định của lệnh, ký envelope V2 bằng PEM của chính ngân hàng
+   kèm `Idempotency-Key` cố định của lệnh (cả hai sinh khi tạo lệnh, lưu ở `transfers.uetr`/`transfers.idempotency_key`), gửi gateway.
+5. Đọc đúng hợp đồng: 201 `RECEIVED`/`PENDING` (kể cả phát lại) hoặc 409 `INGRESS_DUPLICATE_MESSAGE` (dùng `receipt_id` cũ) là `RECEIVED`;
+   413/415 hoặc 422 khác `IDEMPOTENCY_KEY_REUSED` là `REJECTED` (giải phóng); còn lại là `UNKNOWN`, giữ tiền.
+   Lưu kết quả bằng transaction riêng, chỉ cập nhật lệnh còn `SUBMITTING`/`UNKNOWN` chưa có receipt.
+6. Không gửi lại trong request của khách hàng. `reconciler.resubmit_once` (mỗi vòng tối đa 20 lệnh, chờ 10 giây) gửi lại lệnh
+   `SUBMITTING`/`UNKNOWN` chưa có receipt với đúng bytes và khóa cũ, nonce mới: NAPAS phát lại receipt nếu lần trước đã commit,
+   hoặc tiếp nhận lần đầu; không thể tạo lệnh thứ hai. Xem [Idempotency-Key](../docs/handbook/idempotency.md).
 
 Nhận lệnh ghi có (`POST /internal/switch/credits`):
 
 1. Chỉ nhận lệnh có `destination_bank` là ngân hàng này và ngân hàng gửi khác ngân hàng này (sai trả 422).
-2. `BEGIN IMMEDIATE`, chống trùng theo `payment_id` hoặc ngân hàng gửi/MsgId: cùng nội dung trả lại kết quả cũ, khác nội dung trả 409.
+2. Bắt buộc header `Idempotency-Key` (thiếu/sai 400). `BEGIN IMMEDIATE`: cùng khóa cùng nội dung trả kết quả đã ghi kèm `Idempotent-Replayed: true`,
+   khác nội dung 422 `IDEMPOTENCY_KEY_REUSED`; sau đó chống trùng theo `payment_id` hoặc ngân hàng gửi/MsgId: cùng nội dung trả lại kết quả cũ, khác nội dung trả 409.
 3. Tài khoản nhận tồn tại và trong hạn mức thì ghi có; ghi `incoming_credits` cùng transaction rồi trả `ACCEPTED/REJECTED` + `reference`.
 
 Chốt kết quả (reconciler): chỉ lấy lệnh `RECEIVED` có receipt chưa có kết quả; gọi `POST /v1/gateway/status` có chữ ký;
@@ -226,7 +233,8 @@ Chốt kết quả (reconciler): chỉ lấy lệnh `RECEIVED` có receipt chưa
 chạy đồng thời vẫn chốt đúng một lần. Trạng thái khác hoặc lỗi mạng giữ nguyên.
 
 Kho có `bank_meta`, `users`, `accounts`, `sessions`, `transfers`, `transfer_outcomes`, `incoming_credits`, `otp_challenges`; khóa ngoại bật mỗi connection.
-Kho tạo trước khi có OTP cần chạy lại `--seed` (chỉ `CREATE TABLE IF NOT EXISTS`, không đổi dữ liệu) để thêm bảng `otp_challenges`; Docker tự chạy seed khi khởi động.
+`--seed` cũng nâng cấp kho cũ bằng `ALTER TABLE` thêm cột `transfers.uetr`, `transfers.idempotency_key`, `incoming_credits.idempotency_key`
+(lệnh cũ giữ NULL, không được gửi lại tự động). Kho tạo trước khi có OTP cần chạy lại `--seed` (chỉ `CREATE TABLE IF NOT EXISTS`, không đổi dữ liệu) để thêm bảng `otp_challenges`; Docker tự chạy seed khi khởi động.
 Tiền lưu integer, không dùng float. Browser giữ mã ý định trong sessionStorage, tái dùng khi nội dung không đổi.
 
 ## Auth, API và giới hạn bảo mật

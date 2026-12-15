@@ -9,16 +9,17 @@ Ký **nguyên bytes JSON thực sự gửi**, không tái serialize ở gateway,
 như [profile ký](profile-local-ed25519.md), nhưng dòng path bắt buộc `/v1/gateway/status`:
 
 ```text
-NAPAS-LOCAL-ED25519-V1
+NAPAS-LOCAL-ED25519-V2
 POST
 /v1/gateway/status
 <participant đã trim>
 <timestamp ms decimal chuẩn>
 <nonce đã trim>
+<Idempotency-Key, thường rỗng>
 <SHA-256 hex chữ thường của nguyên bytes JSON>
 ```
 
-Nối bằng LF, không LF cuối. Chữ ký của `/message` không dùng lại cho `/status`.
+Nối bằng LF, không LF cuối. Dòng thứ bảy là giá trị header `Idempotency-Key` đã trim nếu có gửi; API chỉ đọc không cần khóa nên thường để trống (dòng rỗng). Chữ ký của `/message` không dùng lại cho `/status`.
 Khác whitespace/order key JSON sẽ có hash khác; ngân hàng phải ký đúng buffer gửi.
 Tra cứu chỉ đọc, không ghi/consume nonce vào bảng replay; đọc lặp trong freshness không gây tác động tiền.
 Không gửi private key/token/admin key vào browser để gọi API này.

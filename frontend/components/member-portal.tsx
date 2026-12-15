@@ -28,6 +28,7 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Separator } from "@/components/ui/separator";
+import { idempotencyKey, settleIdempotency } from "@/lib/idempotency";
 
 type Profile = {
   code: string;
@@ -80,13 +81,19 @@ async function importPrivateKey(file: File) {
   }
 }
 
-async function api(action: string, body?: object) {
+// Thao tác ghi khóa (nhận khóa, xin challenge, đăng ký) gửi Idempotency-Key; thử lại cùng thao tác dùng lại khóa.
+const keyed = new Set(["private-key", "key-challenge", "key-registration"]);
+
+async function api(action: string, body?: object, operation = action) {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (keyed.has(action)) headers["Idempotency-Key"] = idempotencyKey(operation);
   const response = await fetch(`/api/member/${action}`, {
     method: action === "me" ? "GET" : "POST",
     cache: "no-store",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: body ? JSON.stringify(body) : undefined,
   });
+  if (keyed.has(action)) settleIdempotency(operation, response.status);
   if (!response.ok) {
     const error = await response.json().catch(() => null);
     throw new Error(
@@ -200,10 +207,11 @@ export function MemberPortal() {
         new TextEncoder().encode(challenge),
       );
       // 3. Chỉ gửi challenge và chữ ký; server xác minh bằng public key đã lưu.
-      await api("key-registration", {
-        challenge,
-        signature: base64(signature),
-      });
+      await api(
+        "key-registration",
+        { challenge, signature: base64(signature) },
+        `key-registration:${challenge}`,
+      );
       setNotice(
         "Đã xác minh sở hữu khóa. Quản trị viên NAPAS có thể kích hoạt thành viên.",
       );

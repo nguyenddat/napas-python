@@ -6,7 +6,9 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
+from core.idempotency import idempotency_error
 from core.settings import get_settings
+from database.idempotency import IdempotencyError
 from database.session import get_engine
 from database.settings import DatabaseNotConfiguredError
 from modules.operator.routes.access import router as operator_router
@@ -19,6 +21,7 @@ app.include_router(router)
 app.include_router(operator_router)
 app.include_router(internal_router)
 app.include_router(feed_router)
+app.add_exception_handler(IdempotencyError, idempotency_error)
 
 
 @app.middleware("http")
@@ -47,14 +50,27 @@ def health() -> dict:
     return {"status": "ok", "mode": "LOCAL_DEMO"}
 
 
-@app.get("/ready")
-def ready() -> dict:
+def check_local() -> None:
     settings = get_settings()
     if not settings.local_demo_enabled or not (settings.admin_key or (settings.operator_username and settings.operator_password_hash)):
         raise HTTPException(503, detail={"code": "LOCAL_DEMO_DISABLED", "message": "Chưa bật hoặc cấu hình quyền demo."})
     with get_engine().connect() as connection:
         for table in Base.metadata.sorted_tables:
             connection.execute(select(table.c.id).limit(0))
+
+
+@app.get("/ready")
+def ready() -> dict:
+    # Readiness cho load balancer/Kubernetes: chỉ cấu hình và database của switching, không phụ thuộc gateway/participants
+    # để một service phía sau chậm không kéo mọi bản switching ra khỏi LB.
+    check_local()
+    return {"status": "ready", "mode": "LOCAL_DEMO"}
+
+
+@app.get("/ready/dependencies")
+def ready_dependencies() -> dict:
+    settings = get_settings()
+    check_local()
     try:
         for url, header, key, expected in [
             (

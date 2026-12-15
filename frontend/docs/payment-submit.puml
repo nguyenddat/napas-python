@@ -14,10 +14,16 @@ participant "Ngân hàng nhận\n(adapter riêng)" as A
 database "SQLite ngân hàng nhận" as L
 note over U,G: Gateway đã trả RECEIVED. Tiếp nhận chưa phải kết quả thanh toán.
 U -> B: Nhập receipt_id
-B -> N: POST /api/operator/payments\n{receipt_id, local_demo_authorized: true}
-N -> S: POST /v1/payments\nCookie vận hành, Origin và cùng body
+B -> N: POST /api/operator/payments\n{receipt_id, local_demo_authorized: true}\nIdempotency-Key theo thao tác payments:process:<receipt_id>
+N -> N: Chỉ chuyển tiếp khóa UUID chữ thường; khóa sai trả 400
+N -> S: POST /v1/payments\nCookie vận hành, Origin, Idempotency-Key và cùng body
 S -> D: Kiểm tra digest, hạn phiên và phiên bản tài khoản
 S -> S: Kiểm tra Origin của POST
+S -> D: Tra idempotency_records theo khóa (run_staged)
+break Khóa đã có kết quả
+  S --> N: 200 kết quả lần đầu + Idempotent-Replayed: true
+  N --> B: Chuyển tiếp header phát lại; không gọi ngân hàng
+end
 S -> D: Tra lệnh theo receipt_id
 break Đã có lệnh
   S --> N: 200 Payment hiện tại, không gọi ngân hàng

@@ -4,7 +4,9 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from core.idempotency import idempotency_error
 from core.settings import get_settings
+from database.idempotency import IdempotencyError
 from modules.health.routes import router as health_router
 from modules.ingress.exceptions import ParticipantUnacceptableError
 from modules.ingress.routes.account_inquiry import router as account_inquiry_router
@@ -22,6 +24,7 @@ app.include_router(handoff_router)
 app.include_router(status_router)
 app.include_router(clearing_report_router)
 app.include_router(account_inquiry_router)
+app.add_exception_handler(IdempotencyError, idempotency_error)
 
 
 @app.exception_handler(RequestValidationError)

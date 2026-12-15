@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -18,10 +20,17 @@ class IngressReceiptRepository(BaseRepository[IngressReceipt]):
             select(LocalAuthorization).where(LocalAuthorization.participant == participant, LocalAuthorization.message_id == message_id)
         )
 
-    def authorize(self, receipt: IngressReceipt, fingerprint: str) -> None:
+    def by_uetr(self, uetr: UUID) -> LocalAuthorization | None:
+        return self.session.scalar(select(LocalAuthorization).where(LocalAuthorization.uetr == uetr))
+
+    def authorize(self, receipt: IngressReceipt, fingerprint: str, uetr: UUID | None) -> None:
         self.session.add(
             LocalAuthorization(
-                receipt_id=receipt.id, participant=receipt.claimed_participant_id, message_id=receipt.message_id, key_fingerprint=fingerprint
+                receipt_id=receipt.id,
+                participant=receipt.claimed_participant_id,
+                message_id=receipt.message_id,
+                key_fingerprint=fingerprint,
+                uetr=uetr,
             )
         )
         self.session.add(ReceiptHandoff(receipt_id=receipt.id, created_by="gateway.ingress", updated_by="gateway.ingress"))

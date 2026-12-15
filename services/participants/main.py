@@ -5,7 +5,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from common.app_exceptions import AppException
+from core.idempotency import idempotency_error
 from core.settings import get_settings
+from database.idempotency import IdempotencyError
 from modules.health.routes import router as health_router
 from modules.membership.routes.lookup import router as lookup_router
 from modules.membership.routes.member_access import router as member_router
@@ -16,6 +18,7 @@ app.include_router(health_router)
 app.include_router(membership_router)
 app.include_router(member_router)
 app.include_router(lookup_router)
+app.add_exception_handler(IdempotencyError, idempotency_error)
 
 
 @app.exception_handler(RequestValidationError)

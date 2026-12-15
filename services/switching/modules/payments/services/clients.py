@@ -2,7 +2,7 @@ import base64
 import json
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
-from uuid import UUID
+from uuid import UUID, uuid5
 
 import httpx
 from fastapi import HTTPException
@@ -10,18 +10,30 @@ from lxml import etree
 from pydantic import SecretStr, ValidationError
 
 from core.settings import get_settings
+from services.switching.common.http_client import tls_context
 
 from ..exceptions import failure
 from ..schemas.payments import Instruction
 
 NAMESPACE = "urn:iso:std:iso:20022:tech:xsd:pacs.008.001.08"
+# V1: lệnh ký trước khi có Idempotency-Key/UETR còn trong outbox; V2: envelope ký cả Idempotency-Key, UETR bắt buộc.
+SIGNED_PROFILES = {"LOCAL_ED25519_V1", "LOCAL_ED25519_V2"}
+IDEMPOTENCY_NAMESPACE = UUID("6f1d3c2e-8b4a-4c55-9e0f-1a2b3c4d5e6f")
 
 
-def request(method: str, url: str, header: str, key: SecretStr | None, **kwargs) -> httpx.Response:
+def request(method: str, url: str, header: str, key: SecretStr | None, idempotency_key: str | None = None, **kwargs) -> httpx.Response:
     if key is None:
         raise failure(503, "UPSTREAM_NOT_CONFIGURED", "Chưa cấu hình khóa kết nối backend.")
-    with httpx.Client(timeout=get_settings().timeout, follow_redirects=False, trust_env=False) as client:
-        return client.request(method, url, headers={header: key.get_secret_value()}, **kwargs)
+    headers = {header: key.get_secret_value()}
+    if idempotency_key is not None:
+        headers["Idempotency-Key"] = idempotency_key
+    with httpx.Client(verify=tls_context(), timeout=get_settings().timeout, follow_redirects=False, trust_env=False) as client:
+        return client.request(method, url, headers=headers, **kwargs)
+
+
+def derived_key(purpose: str, identifier: object) -> str:
+    # Khóa idempotency cho từng chặng suy ra cố định từ định danh nghiệp vụ: mọi lần gửi lại cùng việc dùng đúng một khóa.
+    return str(uuid5(IDEMPOTENCY_NAMESPACE, f"{purpose}:{identifier}"))
 
 
 def load_instruction(receipt_id: UUID) -> tuple[Instruction, str]:
@@ -32,7 +44,7 @@ def load_instruction(receipt_id: UUID) -> tuple[Instruction, str]:
             raise failure(404, "RECEIPT_NOT_FOUND", "Không tìm thấy hồ sơ gateway.")
         response.raise_for_status()
         receipt = response.json()
-        if settings.require_signed_ingress and receipt.get("local_security_profile") != "LOCAL_ED25519_V1":
+        if settings.require_signed_ingress and receipt.get("local_security_profile") not in SIGNED_PROFILES:
             raise failure(409, "INGRESS_NOT_AUTHENTICATED", "Hồ sơ chưa có bằng chứng chữ ký profile local.")
         payload = base64.b64decode(receipt["payload_base64"], validate=True)
         if str(receipt_id) != receipt["receipt_id"] or sha256(payload).hexdigest() != receipt["payload_sha256"]:
@@ -121,7 +133,14 @@ def credit_receiver(payment_id: UUID, destination_bank: str, instruction: dict) 
     settings = get_settings()
     try:
         url = settings.bank_endpoints[destination_bank].rstrip("/") + "/internal/switch/credits"
-        response = request("POST", url, "X-Switch-Key", settings.bank_keys[destination_bank], json={"payment_id": str(payment_id), **instruction})
+        response = request(
+            "POST",
+            url,
+            "X-Switch-Key",
+            settings.bank_keys[destination_bank],
+            derived_key("bank-credit", payment_id),
+            json={"payment_id": str(payment_id), **instruction},
+        )
         response.raise_for_status()
         result = response.json()
         if (

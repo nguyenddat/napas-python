@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { forwardedKey } from "@/lib/idempotency";
 
 // Action công khai của proxy -> đường dẫn participants; chỉ các mục này được chuyển tiếp.
 const postActions: Record<string, string> = {
@@ -43,6 +44,15 @@ async function forward(
     "Content-Type": "application/json",
     Origin: origin,
   });
+  // Nhận khóa, xin challenge và đăng ký khóa bắt buộc Idempotency-Key; proxy chỉ chuyển tiếp khóa UUID hợp lệ.
+  const key = forwardedKey(request.headers.get("idempotency-key"));
+  if (key === undefined) {
+    return Response.json(
+      { detail: { message: "Idempotency-Key không hợp lệ." } },
+      { status: 400, headers: noStore },
+    );
+  }
+  if (request.method === "POST" && key) headers.set("Idempotency-Key", key);
   const session = request.cookies.get("napas_member_session");
   if (session)
     headers.set(
@@ -81,7 +91,12 @@ async function forward(
       },
     );
     const outgoing = new Headers(noStore);
-    for (const name of ["content-type", "content-disposition", "set-cookie"]) {
+    for (const name of [
+      "content-type",
+      "content-disposition",
+      "set-cookie",
+      "idempotent-replayed",
+    ]) {
       const value = response.headers.get(name);
       if (value) outgoing.set(name, value);
     }

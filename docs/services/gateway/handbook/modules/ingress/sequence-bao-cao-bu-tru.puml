@@ -14,7 +14,7 @@ Ops -> Bank: GET /api/clearing[?batch_id]
 alt Không phải nhân viên vận hành
   Bank --> Ops: 403
 end
-Bank -> Bank: đọc PEM phía server, ký LOCAL_ED25519_V1\n(POST, /v1/gateway/clearing-report, bank, ts, nonce, sha256(body))
+Bank -> Bank: đọc PEM phía server, ký LOCAL_ED25519 envelope V2\n(POST, /v1/gateway/clearing-report, bank, ts, nonce, Idempotency-Key rỗng, sha256(body))
 alt Chưa có khóa ký
   Bank --> Ops: 503 (không gửi yêu cầu unsigned)
 end

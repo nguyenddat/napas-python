@@ -15,7 +15,7 @@
 
 ## Đầu vào và điều kiện gọi
 
-Header giống [profile ký LOCAL_ED25519_V1](profile-local-ed25519.md): `X-Participant-ID`, `X-Timestamp`, `X-Nonce`, `X-Signature`,
+Header giống [profile ký LOCAL_ED25519, envelope V2](profile-local-ed25519.md) (dòng `Idempotency-Key` thường rỗng vì API chỉ đọc): `X-Participant-ID`, `X-Timestamp`, `X-Nonce`, `X-Signature`,
 `Content-Type: application/json`. Dòng path trong envelope ký bắt buộc là `/v1/gateway/clearing-report`;
 chữ ký của `/message` hoặc `/status` không dùng lại được. Ký nguyên bytes body thực sự gửi, tối đa 4096 byte.
 

@@ -81,17 +81,17 @@ class MigrationTests(unittest.TestCase):
     def test_baseline_round_trip_and_offline_sql(self) -> None:
         database_url = self.environment["NAPAS_DATABASE_URL"]
         self.environment["NAPAS_DATABASE_URL"] = ""
-        self.assertIn("a10d00000012 (head)", self.alembic("heads"))
+        self.assertIn("a10d00000015 (head)", self.alembic("heads"))
         self.environment["NAPAS_DATABASE_URL"] = database_url
         self.alembic("upgrade", "head")
-        self.assertIn("a10d00000012", self.alembic("current"))
+        self.assertIn("a10d00000015", self.alembic("current"))
         self.alembic("check")
         self.assertIn("alembic_version", self.alembic("upgrade", "head", "--sql"))
         self.alembic("downgrade", "base")
         self.assertEqual(self.sql("SELECT version_num FROM alembic_version"), [])
 
     def test_revisions_across_services_and_modules_share_one_head(self) -> None:
-        previous = "a10d00000012"
+        previous = "a10d00000015"
         for index, (service, module) in enumerate([("gateway", "security"), ("switching", "transfers")], start=1):
             directory = self.database / "migrations/versions" / service / module
             directory.mkdir(parents=True, exist_ok=True)

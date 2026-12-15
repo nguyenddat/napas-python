@@ -2,11 +2,18 @@ import argparse
 import base64
 import os
 import sys
+from uuid import uuid4
 
 import httpx
 from config import get_settings
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+
+def add_idempotency_key(request: httpx.Request) -> None:
+    # Mỗi lệnh ghi của onboarding là một thao tác mới với Idempotency-Key riêng; chạy lại onboarding dựa vào kiểm tra trạng thái hiện có.
+    if request.method in {"POST", "PATCH"} and "idempotency-key" not in request.headers:
+        request.headers["Idempotency-Key"] = str(uuid4())
 
 
 def main() -> None:
@@ -20,7 +27,13 @@ def main() -> None:
         raise SystemExit("Cần BANK_DEMO_SIGNING_KEY_FILE và BANK_DEMO_MEMBER_PASSWORD (mật khẩu cổng thành viên do NAPAS cấp).")
     key_path = settings.signing_key_file
     origin = arguments.origin or arguments.portal.rstrip("/")
-    with httpx.Client(base_url=arguments.portal.rstrip("/") + "/api/member", headers={"Origin": origin}, timeout=20, trust_env=False) as portal:
+    with httpx.Client(
+        base_url=arguments.portal.rstrip("/") + "/api/member",
+        headers={"Origin": origin},
+        timeout=20,
+        trust_env=False,
+        event_hooks={"request": [add_idempotency_key]},
+    ) as portal:
         # 1. Đăng nhập cổng thành viên bằng phiên riêng của ngân hàng; không dùng quyền quản trị NAPAS.
         login = portal.post("/login", json={"code": settings.bank_code, "password": password})
         if login.status_code != 200:

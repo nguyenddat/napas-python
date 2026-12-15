@@ -70,7 +70,7 @@ class DemoTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/bank").json(), {"code": "BANK_A", "name": "Ngân hàng mô phỏng A", "counterparties": ["BANK_B"]})
         self.login()
         self.assertEqual([account["number"] for account in self.client.get("/api/accounts").json()], ["100001"])
-        self.assertIn("HttpOnly", self.client.cookies.jar._cookies["testserver.local"]["/"]["bank_demo_session"]._rest)
+        self.assertIn("HttpOnly", self.client.cookies.jar._cookies["testserver.local"]["/"]["bank_demo_session_bank_a"]._rest)
         self.assertEqual(self.client.post("/api/logout").status_code, 200)
         self.assertEqual(self.client.get("/api/accounts").status_code, 401)
         self.login()
@@ -309,7 +309,7 @@ class DemoTests(unittest.TestCase):
             self.assertTrue(url.endswith("/v1/gateway/clearing-report"))
             headers, content = kwargs["headers"], kwargs["content"]
             envelope = "\n".join(
-                ["NAPAS-LOCAL-ED25519-V1", "POST", "/v1/gateway/clearing-report", "BANK_A", headers["X-Timestamp"], headers["X-Nonce"]]
+                ["NAPAS-LOCAL-ED25519-V2", "POST", "/v1/gateway/clearing-report", "BANK_A", headers["X-Timestamp"], headers["X-Nonce"], ""]
                 + [hashlib.sha256(content).hexdigest()]
             ).encode()
             key.public_key().verify(base64.b64decode(headers["X-Signature"]), envelope)
@@ -356,7 +356,7 @@ class DemoTests(unittest.TestCase):
             headers, content = kwargs["headers"], kwargs["content"]
             self.assertEqual(json.loads(content), body)
             envelope = "\n".join(
-                ["NAPAS-LOCAL-ED25519-V1", "POST", "/v1/gateway/account-inquiry", "BANK_A", headers["X-Timestamp"], headers["X-Nonce"]]
+                ["NAPAS-LOCAL-ED25519-V2", "POST", "/v1/gateway/account-inquiry", "BANK_A", headers["X-Timestamp"], headers["X-Nonce"], ""]
                 + [hashlib.sha256(content).hexdigest()]
             ).encode()
             key.public_key().verify(base64.b64decode(headers["X-Signature"]), envelope)

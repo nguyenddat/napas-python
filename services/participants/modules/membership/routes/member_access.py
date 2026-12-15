@@ -2,6 +2,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
 
+from core.idempotency import Idempotency, respond
 from core.security import require_admin
 from core.settings import get_settings
 
@@ -43,16 +44,17 @@ def logout(response: Response, token: Token = "") -> dict[str, bool]:
 
 
 @router.post("/private-key", dependencies=[Depends(require_origin)])
-def claim_key(request: Request, token: Token = "") -> Response:
+def claim_key(request: Request, idempotency: Idempotency, token: Token = "") -> Response:
     if request.query_params or request.headers.get("content-length", "0") != "0" or "transfer-encoding" in request.headers:
         raise HTTPException(422, detail={"code": "UNEXPECTED_TARGET", "message": "Yêu cầu nhận khóa không nhận dữ liệu hoặc mã thành viên đích."})
     return Response(
-        member_access.claim_key(token),
+        member_access.claim_key(token, idempotency),
         media_type="application/octet-stream",
         headers={"Content-Disposition": 'attachment; filename="napas-private-key.pem"', "Cache-Control": "no-store"},
     )
 
 
+# PUT đặt lại mật khẩu là idempotent theo ngữ nghĩa HTTP nên không dùng Idempotency-Key (body chứa mật khẩu, không băm vào bản ghi).
 @router.put("/credentials/{code}", dependencies=[Depends(require_admin)])
 def provision(code: ParticipantCode, data: MemberCredential) -> dict[str, bool]:
     member_access.provision(code, data.password.get_secret_value())
@@ -60,13 +62,12 @@ def provision(code: ParticipantCode, data: MemberCredential) -> dict[str, bool]:
 
 
 @router.post("/key-registration/challenge", response_model=KeyChallenge, dependencies=[Depends(require_origin)])
-def key_challenge(request: Request, token: Token = "") -> KeyChallenge:
+def key_challenge(request: Request, response: Response, idempotency: Idempotency, token: Token = "") -> KeyChallenge:
     if request.query_params or request.headers.get("content-length", "0") != "0" or "transfer-encoding" in request.headers:
         raise HTTPException(422, detail={"code": "UNEXPECTED_TARGET", "message": "Yêu cầu challenge không nhận dữ liệu đích."})
-    return member_access.request_key_challenge(token)
+    return respond(response, member_access.request_key_challenge(token, idempotency))
 
 
 @router.post("/key-registration", dependencies=[Depends(require_origin)])
-def register_key(data: KeyProof, token: Token = "") -> dict[str, bool]:
-    member_access.prove_key(token, data)
-    return {"registered": True}
+def register_key(data: KeyProof, response: Response, idempotency: Idempotency, token: Token = "") -> dict[str, bool]:
+    return respond(response, ({"registered": True}, member_access.prove_key(token, data, idempotency)))

@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from common.type_formatters import utc_now
+from database.idempotency import IdempotentRequest, lookup, remember
 from database.session import get_engine
 from database.settings import DatabaseNotConfiguredError
 from database.transactions import begin_write
@@ -51,12 +52,16 @@ def transaction(*, write: bool = True) -> Iterator[Session]:
         raise MembershipStorageException from error
 
 
-def submit_application(data: ApplicationCreate, actor: str) -> ApplicationResult:
-    # 1. Ghi hồ sơ đã được kiểm tra định dạng; chưa tạo thành viên.
+def submit_application(data: ApplicationCreate, actor: str, idempotency: IdempotentRequest) -> tuple[ApplicationResult, bool]:
     with transaction() as session:
+        # 1. Cùng Idempotency-Key phát lại hồ sơ đã tạo, không tạo hồ sơ thứ hai.
+        if stored := lookup(session, idempotency):
+            return ApplicationResult.model_validate(stored.body), True
+        # 2. Ghi hồ sơ đã được kiểm tra định dạng cùng bản ghi idempotency; chưa tạo thành viên.
         application = ApplicationRepository(session).add(MembershipApplication(**data.model_dump(), created_by=actor, updated_by=actor))
         result = ApplicationResult.model_validate(application)
-    return result
+        remember(session, idempotency, 201, result.model_dump(mode="json"))
+    return result, False
 
 
 def list_applications(status: str | None, limit: int, offset: int) -> list[ApplicationResult]:
@@ -74,8 +79,11 @@ def get_application(identifier: UUID) -> ApplicationResult:
     return result
 
 
-def approve_application(identifier: UUID, data: Approval, actor: str) -> ApprovalResult:
+def approve_application(identifier: UUID, data: Approval, actor: str, idempotency: IdempotentRequest) -> tuple[ApprovalResult, bool]:
     with transaction() as session:
+        # 0. Cùng Idempotency-Key phát lại kết quả duyệt; kết quả có khóa riêng (opt-in admin) không được lưu để phát lại.
+        if stored := lookup(session, idempotency):
+            return ApprovalResult.model_validate(stored.body), True
         # 1. Kiểm tra hồ sơ tồn tại và còn chờ duyệt.
         applications = ApplicationRepository(session)
         application = applications.get_by_id(identifier)
@@ -116,11 +124,15 @@ def approve_application(identifier: UUID, data: Approval, actor: str) -> Approva
             **ParticipantResult.model_validate(participant).model_dump(),
             private_key=None if participant.key_envelope else private_key_pem,
         )
-    return result
+        remember(session, idempotency, 201, result.model_dump(mode="json"), replayable=result.private_key is None)
+    return result, False
 
 
-def reject_application(identifier: UUID, data: ReviewDecision, actor: str) -> ApplicationResult:
+def reject_application(identifier: UUID, data: ReviewDecision, actor: str, idempotency: IdempotentRequest) -> tuple[ApplicationResult, bool]:
     with transaction() as session:
+        # 0. Cùng Idempotency-Key phát lại quyết định đã lưu.
+        if stored := lookup(session, idempotency):
+            return ApplicationResult.model_validate(stored.body), True
         # 1. Kiểm tra hồ sơ và chỉ từ chối hồ sơ còn chờ duyệt.
         applications = ApplicationRepository(session)
         application = applications.get_by_id(identifier)
@@ -128,9 +140,10 @@ def reject_application(identifier: UUID, data: ReviewDecision, actor: str) -> Ap
             raise MembershipNotFoundException
         if not applications.review(identifier, "REJECTED", data.reason, actor, utc_now()):
             raise MembershipConflictException("Hồ sơ đã được xử lý bởi một yêu cầu khác.")
-        # 2. Lưu quyết định, lý do và thông tin audit trong cùng transaction.
+        # 2. Lưu quyết định, lý do, thông tin audit và bản ghi idempotency trong cùng transaction.
         result = ApplicationResult.model_validate(application)
-    return result
+        remember(session, idempotency, 200, result.model_dump(mode="json"))
+    return result, False
 
 
 def list_participants(status: str | None, limit: int, offset: int) -> list[ParticipantResult]:
@@ -156,8 +169,11 @@ def lookup_participant(code: str) -> ParticipantLookupResult:
     return result
 
 
-def change_status(code: str, data: StatusChange, actor: str) -> ParticipantResult:
+def change_status(code: str, data: StatusChange, actor: str, idempotency: IdempotentRequest) -> tuple[ParticipantResult, bool]:
     with transaction() as session:
+        # 0. Cùng Idempotency-Key phát lại kết quả chuyển trạng thái đã commit.
+        if stored := lookup(session, idempotency):
+            return ParticipantResult.model_validate(stored.body), True
         # 1. Kiểm tra thành viên và chuyển trạng thái được phép.
         participants = ParticipantRepository(session)
         participant = participants.get_by_code(code)
@@ -177,7 +193,8 @@ def change_status(code: str, data: StatusChange, actor: str) -> ParticipantResul
         # 3. Ghi lịch sử cùng transaction; chỉ trả thành công sau commit.
         participants.add_event(participant, previous_status, data.reason, actor)
         result = ParticipantResult.model_validate(participant)
-    return result
+        remember(session, idempotency, 200, result.model_dump(mode="json"))
+    return result, False
 
 
 def get_history(code: str, limit: int, offset: int) -> list[StatusEventResult]:

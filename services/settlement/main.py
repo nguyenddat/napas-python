@@ -6,18 +6,22 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
+from core.idempotency import idempotency_error
 from core.settings import get_settings
+from database.idempotency import IdempotencyError
 from database.session import get_engine
 from database.settings import DatabaseNotConfiguredError
 from modules.clearing.routes.clearing import internal_router
 from modules.clearing.routes.clearing import router as clearing_router
 from modules.settlement.routes.settlement import router as settlement_router
 from services.settlement.common.base_model import Base
+from services.settlement.common.http_client import tls_context
 
 app = FastAPI(title="napas-settlement (LOCAL_DEMO)", debug=False)
 app.include_router(clearing_router)
 app.include_router(settlement_router)
 app.include_router(internal_router)
+app.add_exception_handler(IdempotencyError, idempotency_error)
 
 
 @app.middleware("http")
@@ -49,18 +53,29 @@ def health() -> dict:
 def upstream_status(url: str, header: str, key) -> int:
     if key is None:
         raise ValueError
-    with httpx.Client(timeout=get_settings().timeout, follow_redirects=False, trust_env=False) as client:
+    with httpx.Client(verify=tls_context(), timeout=get_settings().timeout, follow_redirects=False, trust_env=False) as client:
         return client.get(url, headers={header: key.get_secret_value()}).status_code
 
 
-@app.get("/ready")
-def ready() -> dict:
-    settings = get_settings()
-    if not settings.local_demo_enabled:
+def check_local() -> None:
+    if not get_settings().local_demo_enabled:
         raise HTTPException(503, detail={"code": "LOCAL_DEMO_DISABLED", "message": "Chưa bật demo settlement."})
     with get_engine().connect() as connection:
         for table in Base.metadata.sorted_tables:
             connection.execute(select(table.c.id).limit(0))
+
+
+@app.get("/ready")
+def ready() -> dict:
+    # Readiness cho load balancer/Kubernetes: chỉ cấu hình và database của settlement, không phụ thuộc switching/participants.
+    check_local()
+    return {"status": "ready", "mode": "LOCAL_DEMO"}
+
+
+@app.get("/ready/dependencies")
+def ready_dependencies() -> dict:
+    settings = get_settings()
+    check_local()
     try:
         # Feed switching và tra cứu participants đều dùng khóa riêng của settlement.
         checks = [

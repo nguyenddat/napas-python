@@ -8,6 +8,7 @@ import { Settlement } from "@/components/settlement";
 import { Button } from "@/components/ui/button";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { idempotencyKey, settleIdempotency } from "@/lib/idempotency";
 
 export default function OperatorPage() {
   const [signedIn, setSignedIn] = useState(false);
@@ -95,12 +96,17 @@ export default function OperatorPage() {
         <PaymentConsole paymentAction={async (action, id) => {
           if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id)) return { error: "Nhập đúng mã UUID." };
           const path = action === "process" ? "" : "/" + id.toLowerCase() + (action === "reconcile" ? "/reconcile" : "");
+          // Xử lý/đối soát gửi Idempotency-Key theo thao tác và mã lệnh; thử lại sau mất phản hồi nhận lại đúng kết quả lần trước.
+          const operation = `payments:${action}:${id.toLowerCase()}`;
+          const headers: Record<string, string> = { "Content-Type": "application/json" };
+          if (action !== "lookup") headers["Idempotency-Key"] = idempotencyKey(operation);
           const response = await fetch("/api/operator/payments" + path, {
             method: action === "lookup" ? "GET" : "POST",
-            headers: { "Content-Type": "application/json" },
+            headers,
             body: action === "process" ? JSON.stringify({ receipt_id: id, local_demo_authorized: true }) : undefined,
             cache: "no-store",
           });
+          if (action !== "lookup") settleIdempotency(operation, response.status);
           if (response.status === 401) {
             setSignedIn(false);
             setError("Phiên vận hành đã hết hạn. Hãy đăng nhập lại.");

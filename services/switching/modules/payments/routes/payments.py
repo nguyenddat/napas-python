@@ -1,14 +1,17 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 
+from core.idempotency import Idempotency, respond, run_staged
 from core.security import require_admin, require_gateway, require_settlement
 
 from ..schemas.payments import AccountInquiryRequest, AccountInquiryResult, ClearingFeed, PaymentResult, ProcessReceipt
 from ..services import clearing_feed as clearing
 from ..services import inquiry, payments
 
+# X-Admin-Key và phiên operator cùng là vai trò vận hành local duy nhất của bài tập.
+OPERATOR = "switching.operator"
 router = APIRouter(prefix="/v1", dependencies=[Depends(require_admin)], tags=["local-payments"])
 internal_router = APIRouter(prefix="/internal/payments", dependencies=[Depends(require_gateway)], tags=["internal-payments"])
 feed_router = APIRouter(prefix="/internal/clearing-feed", dependencies=[Depends(require_settlement)], tags=["internal-clearing-feed"])
@@ -28,8 +31,8 @@ def account_inquiry(data: AccountInquiryRequest) -> AccountInquiryResult:
 
 
 @router.post("/payments", response_model=PaymentResult)
-def process_receipt(data: ProcessReceipt) -> PaymentResult:
-    return payments.process(data)
+def process_receipt(data: ProcessReceipt, response: Response, idempotency: Idempotency) -> PaymentResult:
+    return respond(response, run_staged(idempotency.bind("switching:payment-process", OPERATOR), lambda: payments.process(data)))
 
 
 @router.get("/payments", response_model=list[PaymentResult])
@@ -43,8 +46,8 @@ def get_payment(identifier: UUID) -> PaymentResult:
 
 
 @router.post("/payments/{identifier}/reconcile", response_model=PaymentResult)
-def reconcile_payment(identifier: UUID) -> PaymentResult:
-    return payments.dispatch(identifier)
+def reconcile_payment(identifier: UUID, response: Response, idempotency: Idempotency) -> PaymentResult:
+    return respond(response, run_staged(idempotency.bind("switching:payment-reconcile", OPERATOR), lambda: payments.dispatch(identifier)))
 
 
 @feed_router.get("", response_model=ClearingFeed)

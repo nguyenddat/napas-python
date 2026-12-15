@@ -11,6 +11,8 @@ class IngressHeaders(BaseModel):
     x_nonce: TrimmedString = Field(max_length=128)
     x_timestamp: int = Field(gt=0, le=9_223_372_036_854_775_807)
     x_signature: TrimmedString | None = Field(default=None, max_length=8192)
+    # Header Idempotency-Key; API ghi bắt buộc, route chuẩn hóa trước khi xác thực chữ ký.
+    idempotency_key: TrimmedString | None = Field(default=None, max_length=80)
 
 
 class IngressReceiptResult(BaseModel):

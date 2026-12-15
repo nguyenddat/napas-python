@@ -25,7 +25,8 @@ SCHEMA = [
     "destination_bank TEXT NOT NULL, destination_number TEXT NOT NULL, recipient_name TEXT NOT NULL, "
     "amount INTEGER NOT NULL CHECK(amount > 0), memo TEXT NOT NULL, "
     "status TEXT NOT NULL CHECK(status IN ('SUBMITTING', 'RECEIVED', 'UNKNOWN', 'REJECTED')), "
-    "receipt_id TEXT, message_id TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, detail TEXT NOT NULL, UNIQUE(user_id, request_id))",
+    "receipt_id TEXT, message_id TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, detail TEXT NOT NULL, "
+    "uetr TEXT UNIQUE, idempotency_key TEXT UNIQUE, UNIQUE(user_id, request_id))",
     "CREATE TABLE IF NOT EXISTS staff (user_id INTEGER PRIMARY KEY REFERENCES users(id))",
     # Thử thách OTP xác nhận lệnh chuyển: chỉ lưu hash mã, gắn với dấu vân tay nội dung lệnh, dùng một lần.
     "CREATE TABLE IF NOT EXISTS otp_challenges (id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), "
@@ -41,8 +42,13 @@ SCHEMA = [
     "source_number TEXT NOT NULL, debtor_name TEXT NOT NULL, destination_number TEXT NOT NULL, "
     "amount INTEGER NOT NULL CHECK(amount > 0), memo TEXT NOT NULL, "
     "status TEXT NOT NULL CHECK(status IN ('ACCEPTED','REJECTED')), reason TEXT NOT NULL, created_at TEXT NOT NULL, "
-    "UNIQUE(source_bank, message_id))",
+    "idempotency_key TEXT UNIQUE, UNIQUE(source_bank, message_id))",
 ]
+# Nâng cấp kho cũ không xóa dữ liệu: lệnh cũ không có UETR/Idempotency-Key vẫn đối soát tay như trước.
+UPGRADES = {
+    "transfers": [("uetr", "ux_transfers_uetr"), ("idempotency_key", "ux_transfers_idempotency_key")],
+    "incoming_credits": [("idempotency_key", "ux_incoming_credits_idempotency_key")],
+}
 
 
 class StoreMismatchError(RuntimeError):
@@ -76,6 +82,12 @@ def seed() -> None:
             raise StoreMismatchError("Kho demo dùng lược đồ cũ dùng chung hai ngân hàng; đặt BANK_DEMO_DATABASE_PATH tới tệp mới rồi seed.")
         for statement in SCHEMA:
             connection.execute(statement)
+        for table, columns in UPGRADES.items():
+            existing = {row["name"] for row in connection.execute(f"PRAGMA table_info({table})")}
+            for column, index in columns:
+                if column not in existing:
+                    connection.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
+                connection.execute(f"CREATE UNIQUE INDEX IF NOT EXISTS {index} ON {table}({column})")
         connection.execute("INSERT OR IGNORE INTO bank_meta VALUES ('bank_code', ?)", (bank_code,))
         owner = connection.execute("SELECT value FROM bank_meta WHERE key='bank_code'").fetchone()[0]
         if owner != bank_code:

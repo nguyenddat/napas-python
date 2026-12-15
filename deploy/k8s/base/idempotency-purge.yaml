@@ -1,0 +1,28 @@
+# Dọn bản ghi Idempotency-Key quá hạn lưu giữ 7 ngày (bảng idempotency_records dùng chung), mỗi ngày một lần.
+# Lookup đã coi bản ghi quá hạn là chưa có; Job chỉ giải phóng dung lượng, chạy lại không đổi kết quả.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: idempotency-purge
+  namespace: napas
+spec:
+  schedule: "17 3 * * *"
+  timeZone: Asia/Ho_Chi_Minh
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 3
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: purge
+              image: napas-system:dev
+              command: ["python", "ops/napas/idempotency_purge.py"]
+              envFrom:
+                - secretRef: {name: napas-database}
+              resources:
+                requests: {cpu: 50m, memory: 64Mi}
+                limits: {memory: 256Mi}

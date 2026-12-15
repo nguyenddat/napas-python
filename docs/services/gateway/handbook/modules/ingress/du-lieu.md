@@ -16,6 +16,11 @@ Profile ký local chỉ nhận một giao dịch, retry trả receipt cũ; revis
 trong bảng riêng cùng transaction, không đổi PENDING hoặc dữ liệu cũ.
 Xem [dữ liệu và phục hồi profile ký](profile-local-ed25519.md), [tra cứu receipt](api-tra-cuu-receipt.md).
 
+**Cập nhật 15/12/2026:** chống trùng chuyển sang hai lớp. Revision `.14` thêm bảng dùng chung `idempotency_records`
+(lớp `Idempotency-Key`, xem [Idempotency-Key](../../../../../handbook/idempotency.md)); revision `.15` thêm cột `uetr` unique
+vào `ingress_local_authorizations`. Retry ký lại cùng khóa/bytes với nonce mới trả receipt cũ; nonce đã dùng luôn bị từ chối;
+ngân hàng gửi+MsgId và UETR là khóa chống trùng nghiệp vụ.
+
 ## Trường dữ liệu
 
 | Trường | Kiểu/giới hạn | Ý nghĩa |
@@ -72,7 +77,8 @@ Route chỉ kiểm tra header/body rồi gọi `services/messages.py:accept_mess
 2. Mặc định ký: xác thực header/freshness, tra cứu sender ACTIVE/public key qua credential chỉ đọc và verify Ed25519.
 3. Profile local một giao dịch; tra cứu ngân hàng nhận, chỉ ACTIVE tiếp tục (legacy: mọi mã phải ACTIVE).
    Không lưu raw XML/receipt nếu xác thực (401), profile/thành viên (422) hoặc dependency (503) không đạt.
-4. `create_receipt()` mở session/transaction; tạo hồ sơ với verification `PENDING`, authorization/nonce/handoff khi ký, flush.
+4. `create_receipt()` mở session/transaction; khóa Idempotency-Key → nonce → MsgId → UETR; tạo hồ sơ với verification `PENDING`,
+   authorization (kèm UETR)/nonce/handoff khi ký và bản ghi idempotency, flush.
 5. Commit transaction trước khi trả HTTP 201 kèm `receipt_id`.
 
 Không thêm cột hoặc migration trong bước lookup: `claimed_participant_id` vẫn là claim chưa xác thực, verification vẫn PENDING.
@@ -88,6 +94,16 @@ Không gọi `create_all()` khi khởi động hoặc xử lý request.
 [Revision a10d00000002](../../../../../../database/migrations/versions/gateway/ingress/a10d00000002_create_ingress_receipts.py)
 nối từ baseline `a10d00000001`, tạo bảng và các ràng buộc.
 Downgrade revision này xóa bảng hồ sơ và toàn bộ dữ liệu trong bảng.
+
+[Revision a10d00000013](../../../../../../database/migrations/versions/gateway/ingress/a10d00000013_handoff_due_indexes.py)
+(14/12/2026) thêm hai chỉ mục một phần trên `ingress_handoffs`: `(available_at, id) WHERE state='PENDING'` và
+`(lease_expires_at) WHERE state='LEASED'`, để claim `FOR UPDATE SKIP LOCKED` và truy vấn backlog của KEDA không quét
+các dòng `DELIVERED` tích lũy. Không đổi dữ liệu; downgrade chỉ xóa chỉ mục.
+
+[Revision a10d00000015](../../../../../../database/migrations/versions/gateway/ingress/a10d00000015_ingress_uetr.py)
+(15/12/2026, nối `a10d00000014` tạo `idempotency_records`) thêm `ingress_local_authorizations.uetr` (UUID, nullable) và ràng buộc
+`uq_ingress_local_uetr`. Lệnh ký trước đó giữ `uetr` null và được báo `local_security_profile=LOCAL_ED25519_V1`;
+lệnh mới bắt buộc UETR và được báo `LOCAL_ED25519_V2`. Downgrade xóa ràng buộc và cột.
 
 ```powershell
 uv run --locked alembic -c database/alembic.ini upgrade head

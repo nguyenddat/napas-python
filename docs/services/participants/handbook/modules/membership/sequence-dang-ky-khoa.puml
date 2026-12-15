@@ -12,10 +12,10 @@ actor "Quản trị NAPAS" as A
 participant "MembershipService" as M
 
 == Xin challenge ==
-C -> R: POST /v1/member/key-registration/challenge\nOrigin + cookie; body rỗng, không query
+C -> R: POST /v1/member/key-registration/challenge\nOrigin + cookie + Idempotency-Key; body rỗng, không query
 R -> R: Origin chính xác, không cross-site; request rỗng
 break Request không hợp lệ
-  R --> C: 403 ORIGIN_REJECTED / 422 UNEXPECTED_TARGET
+  R --> C: 400 IDEMPOTENCY_KEY_* / 403 ORIGIN_REJECTED / 422 UNEXPECTED_TARGET
 end
 R -> S: request_key_challenge(token, key)
 S -> D: BEGIN; member từ digest phiên còn hạn, chưa TERMINATED
@@ -23,12 +23,17 @@ break Phiên không hợp lệ
   S -> D: ROLLBACK
   R --> C: 401 AUTHENTICATION_FAILED
 end
+S -> D: khóa idempotency:participants:member-key-challenge:member:<code>:<key>;\ntra idempotency_records
+alt Đã lưu challenge cho khóa
+  S -> D: COMMIT
+  R --> C: 200 cùng challenge + Idempotent-Replayed: true (không thay challenge)
+end
 alt Chưa claim (trừ chế độ admin PEM opt-in), không có public key hoặc đã đăng ký
   S -> D: ROLLBACK
   R --> C: 409 MEMBERSHIP_CONFLICT
 end
 S -> S: challenge = napas:member-key-registration:v1:\n<member UUID>:<session UUID>:<SHA-256 PEM public>:<nonce 256 bit>
-S -> D: UPDATE member_sessions SET key_challenge, hạn = min(5 phút, hết phiên)\n(thay challenge cũ)
+S -> D: UPDATE member_sessions SET key_challenge, hạn = min(5 phút, hết phiên)\n(thay challenge cũ); lưu idempotency_records
 S -> D: COMMIT
 R --> C: 200 {challenge, expires_at}
 
@@ -36,9 +41,17 @@ R --> C: 200 {challenge, expires_at}
 C -> C: Ed25519 ký đúng byte ASCII của challenge\n(PEM không rời máy thành viên; frontend dùng WebCrypto)
 
 == Nộp bằng chứng ==
-C -> R: POST /v1/member/key-registration\nOrigin + cookie; JSON {challenge, signature base64 88 ký tự}
-R -> S: prove_key(token, proof)
-S -> D: BEGIN; đọc member, phiên, challenge đang lưu
+C -> R: POST /v1/member/key-registration\nOrigin + cookie + Idempotency-Key; JSON {challenge, signature base64 88 ký tự}
+R -> S: prove_key(token, proof, key)
+S -> D: BEGIN; đọc member từ phiên; khóa và tra idempotency_records\n(scope participants:member-key-registration)
+alt Khóa đã lưu (cùng body)
+  S -> D: COMMIT
+  R --> C: 200 {"registered": true} + Idempotent-Replayed: true
+else Cùng khóa, body khác
+  S -> D: ROLLBACK
+  R --> C: 422 IDEMPOTENCY_KEY_REUSED
+end
+S -> D: đọc phiên, challenge đang lưu
 alt Challenge khác/hết hạn, đã đăng ký, chưa đủ điều kiện giao khóa\nhoặc chữ ký không khớp public key trong DB
   S -> D: ROLLBACK
   R --> C: 409 MEMBERSHIP_CONFLICT (thông báo chung)
@@ -48,7 +61,7 @@ alt Điều kiện đổi đồng thời (0 dòng)
   S -> D: ROLLBACK
   R --> C: 409; hai proof đồng thời chỉ một thành công
 end
-S -> D: Xóa challenge của phiên
+S -> D: Xóa challenge của phiên; lưu idempotency_records
 S -> D: COMMIT
 alt Commit lỗi
   R --> C: 503 MEMBERSHIP_STORAGE_UNAVAILABLE; chưa đăng ký
@@ -56,7 +69,7 @@ end
 R --> C: 200 {"registered": true}
 
 == Kích hoạt bởi quản trị ==
-A -> M: PATCH /v1/participants/{code}/status {ACTIVE}
+A -> M: PATCH /v1/participants/{code}/status {ACTIVE}\n+ Idempotency-Key
 M -> D: Kiểm tra key_registration_required và\nkey_registration_public_key = public_key hiện hành
 alt Chưa chứng minh khóa hiện hành
   M --> A: 409 "Thành viên chưa xác minh sở hữu khóa hiện tại."

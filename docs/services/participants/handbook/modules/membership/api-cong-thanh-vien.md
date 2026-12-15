@@ -91,6 +91,14 @@ print("HTTP", response.status_code)
 | `POST /v1/member/key-registration` | Origin và cookie; JSON `challenge`, `signature` | 200, `{"registered":true}` |
 | `PUT /v1/member/credentials/{code}` | Khóa quản trị | 200, đã lưu hash và thu hồi phiên |
 
+**Idempotency-Key (15/12/2026):** `private-key`, `key-registration/challenge` và `key-registration` bắt buộc header
+`Idempotency-Key` (UUID chữ thường), principal `member:<code>` lấy từ phiên. Khóa được tra/lưu trong cùng transaction nghiệp vụ:
+challenge gửi lại cùng khóa nhận lại đúng challenge đã cấp (không thay challenge mới); đăng ký gửi lại cùng khóa sau khi thành công
+nhận `{"registered":true}` kèm `Idempotent-Replayed: true`. `private-key` không bao giờ phát lại và không lưu PEM:
+gửi lại cùng khóa sau khi đã giao trả 409 `IDEMPOTENCY_RESPONSE_NOT_REPLAYABLE`. Miễn khóa: `login`, `logout`
+và `PUT /v1/member/credentials/{code}` (PUT idempotent theo ngữ nghĩa HTTP, body chứa mật khẩu nên không băm vào bản ghi).
+Xem [Idempotency-Key](../../../../../handbook/idempotency.md).
+
 Cookie có Path `/api/member` để dùng qua frontend; client HTTP kiểm tra backend trực tiếp phải gửi Cookie header rõ ràng.
 Không đổi Path thành `/v1/member` khi dùng Next proxy: trình duyệt chỉ thấy `/api/member/*`.
 Backend không bật CORS cho browser gọi trực tiếp; tích hợp trình duyệt dùng cùng origin của frontend.
@@ -173,6 +181,7 @@ POST /v1/member/private-key HTTP/1.1
 Host: participants.example.test
 Origin: https://portal.example.test
 Cookie: napas_member_session=<OPAQUE_SESSION_TOKEN>
+Idempotency-Key: <UUID_CHU_THUONG>
 Content-Length: 0
 ```
 
@@ -251,10 +260,13 @@ Content-Type: application/json
 | HTTP | `detail.code` | Tình huống |
 | --- | --- | --- |
 | 401 | `AUTHENTICATION_FAILED` | Login sai/không tồn tại/chưa cấp mật khẩu/bị khóa/TERMINATED; me/claim thiếu, sai, hết hạn hoặc bị thu hồi phiên |
+| 400 | `IDEMPOTENCY_KEY_REQUIRED` / `IDEMPOTENCY_KEY_INVALID` | `private-key`/challenge/đăng ký thiếu hoặc sai `Idempotency-Key` |
 | 401 | `ADMIN_AUTHENTICATION_FAILED` | Credentials thiếu/sai admin key |
 | 403 | `ORIGIN_REJECTED` | Origin thiếu/sai hoặc Fetch-Site cross-site trên mutation thành viên |
 | 404 | `MEMBERSHIP_NOT_FOUND` | Credentials cho code hợp lệ nhưng không có participant |
 | 409 | `MEMBERSHIP_CONFLICT` | Claim lặp, không có bản mã chờ giao, thua cạnh tranh claim; challenge/proof khi chưa claim, đã đăng ký, sai/hết hạn hoặc thua cạnh tranh |
+| 409 | `IDEMPOTENCY_RESPONSE_NOT_REPLAYABLE` | Gửi lại `private-key` với khóa của lần đã giao PEM |
+| 422 | `IDEMPOTENCY_KEY_REUSED` | Cùng khóa nhưng body khác lần đầu (ví dụ proof khác) |
 | 422 | `VALIDATION_FAILED` | JSON/schema/code/password/cookie/header không hợp lệ; không echo dữ liệu đầu vào |
 | 422 | `UNEXPECTED_TARGET` | Claim hoặc xin challenge có query/body/Transfer-Encoding |
 | 503 | `MEMBERSHIP_KEY_GENERATION_FAILED` | Crypto/cấu hình giải mã lỗi; bản mã chưa bị xóa |

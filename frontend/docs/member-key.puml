@@ -15,11 +15,11 @@ note over S,D
   Sơ đồ chỉ mô tả trường hợp có bản mã.
 end note
 U -> B: Xác nhận sẵn sàng lưu tệp khi AVAILABLE
-B -> N: POST /api/member/private-key\nKhông body, không query
+B -> N: POST /api/member/private-key\nKhông body, không query; Idempotency-Key
 break Sai Origin, cross-site hoặc chỉ định đích
   N --> B: 403 hoặc 422, không chuyển tiếp
 end
-N -> S: POST /v1/member/private-key\nOrigin và napas_member_session
+N -> S: POST /v1/member/private-key\nOrigin, napas_member_session và Idempotency-Key\n(không bao giờ phát lại PEM; gửi lại khóa đã giao trả 409)
 S -> S: Kiểm tra lại Origin và yêu cầu rỗng
 S -> D: Mở transaction, tra digest phiên còn hạn
 D --> S: Thành viên và key_envelope nếu có

@@ -12,8 +12,8 @@ database "Database toàn cục\n(PostgreSQL)" as DB
 
 == Khởi tạo yêu cầu chốt ==
 alt Chốt thủ công
-  Operator -> Proxy: POST clearing/batches {request_id}\n(cookie napas_operator_session, Origin)
-  Proxy -> Settlement: POST /v1/clearing/batches
+  Operator -> Proxy: POST clearing/batches\nIdempotency-Key (khóa giữ trên biểu mẫu)\n(cookie napas_operator_session, Origin)
+  Proxy -> Settlement: POST /v1/clearing/batches + Idempotency-Key (chỉ chuyển UUID hợp lệ)
   Settlement -> Settlement: kiểm tra Origin (mutation)
   Settlement -> Switching: GET /v1/operator/me (cookie)
   alt Phiên không hợp lệ
@@ -23,6 +23,13 @@ alt Chốt thủ công
     Settlement --> Proxy: 503 OPERATOR_SESSION_UNAVAILABLE
   end
   Switching --> Settlement: 200 role=LOCAL_OPERATOR
+  Settlement -> DB: BEGIN; khóa idempotency:settlement:cutoff:settlement.operator:<key>;\ntra idempotency_records; COMMIT
+  alt Đã lưu kết quả cho khóa
+    Settlement --> Proxy: 200 kỳ đã lưu + Idempotent-Replayed: true
+  else Cùng khóa, body khác
+    Settlement --> Proxy: 422 IDEMPOTENCY_KEY_REUSED
+  end
+  Settlement -> Settlement: request_id = Idempotency-Key
 else Chốt tự động (qua ranh giới phiên)
   Worker -> Worker: slot = floor(now / interval)\nrequest_id = uuid5(interval, slot)
   Worker -> Settlement: create_batch(request_id, trigger=AUTO)\n(gọi trong tiến trình, cùng database)
@@ -70,6 +77,9 @@ alt Bất biến sai
 end
 Settlement -> DB: INSERT kỳ (business_date = as_of theo UTC+7,\ncycle_number = max + 1, carry_over), gắn batch_id cho item
 Settlement -> DB: COMMIT
+opt Yêu cầu HTTP (run_staged)
+  Settlement -> DB: BEGIN; khóa idempotency; lưu idempotency_records (7 ngày)\nnếu chưa có, bên lưu trước thắng; COMMIT
+end
 Settlement --> Proxy: 200 kỳ CLEARED + payment_ids
 Proxy --> Operator: hiển thị phiên, nghĩa vụ, chuyển kỳ sau
 note over Settlement, Switching

@@ -13,6 +13,7 @@ from sqlalchemy import select
 
 import cutoff_worker
 from core.settings import Settings
+from database.idempotency import IdempotencyBase
 from database.session import create_database_engine
 from database.testing import temporary_database
 from main import app
@@ -20,7 +21,7 @@ from modules.clearing.models.clearing import ClearingBatch, ClearingItem
 from modules.clearing.schemas.clearing import CutoffRequest
 from modules.clearing.services import cutoff, feed
 from modules.settlement.models.settlement import LedgerEntry
-from modules.settlement.schemas.settlement import FundingCreate
+from modules.settlement.schemas.settlement import FundingRequest
 from modules.settlement.services import settlement
 from services.settlement.common.base_model import Base
 from services.settlement.common.transactions import transaction
@@ -93,6 +94,7 @@ class ClearingTests(unittest.TestCase):
         self.engine = create_database_engine(self.enterContext(temporary_database()))
         self.addCleanup(self.engine.dispose)
         Base.metadata.create_all(self.engine)
+        IdempotencyBase.metadata.create_all(self.engine)
         self.settings = Settings(
             _env_file=None,
             local_demo_enabled=True,
@@ -107,6 +109,7 @@ class ClearingTests(unittest.TestCase):
         for target, options in [
             ("services.settlement.common.transactions.get_engine", {"return_value": self.engine}),
             ("main.get_engine", {"return_value": self.engine}),
+            ("core.idempotency.get_engine", {"return_value": self.engine}),
             ("modules.clearing.services.feed.get_settings", {"return_value": self.settings}),
             ("modules.settlement.services.participants.get_settings", {"return_value": self.settings}),
             ("core.security.get_settings", {"return_value": self.settings}),
@@ -285,12 +288,16 @@ class ClearingTests(unittest.TestCase):
         self.assertEqual(self.client.get("/v1/clearing/batches", headers=self.admin).status_code, 200)
         self.client.cookies.set("napas_operator_session", "good")
         self.assertEqual(self.client.get("/v1/clearing/batches").status_code, 200)
-        body = {"request_id": str(uuid4())}
-        self.assertEqual(self.client.post("/v1/clearing/batches", json=body).status_code, 403)
+        key = str(uuid4())
+        self.assertEqual(self.client.post("/v1/clearing/batches", headers={"Idempotency-Key": key}).status_code, 403)
         origin = {"Origin": "http://operator.test"}
-        self.assertEqual(self.client.post("/v1/clearing/batches", json={**body, "business_date": "2026-12-13"}, headers=origin).status_code, 422)
-        created = self.client.post("/v1/clearing/batches", json=body, headers=origin)
+        # Mã yêu cầu chốt kỳ chuyển sang header Idempotency-Key; thiếu khóa bị từ chối trước khi kéo feed.
+        self.assertEqual(self.client.post("/v1/clearing/batches", headers=origin).status_code, 400)
+        created = self.client.post("/v1/clearing/batches", headers={**origin, "Idempotency-Key": key})
         self.assertEqual(created.status_code, 200, created.text)
+        self.assertEqual(created.json()["request_id"], key)
+        replay = self.client.post("/v1/clearing/batches", headers={**origin, "Idempotency-Key": key})
+        self.assertEqual((replay.json(), replay.headers["Idempotent-Replayed"]), (created.json(), "true"))
         self.assertEqual(self.client.get(f"/v1/clearing/batches/{created.json()['id']}").json()["transaction_count"], 1)
         self.client.cookies.set("napas_operator_session", "expired")
         self.assertEqual(self.client.get("/v1/clearing/batches").status_code, 401)
@@ -309,14 +316,25 @@ class ClearingTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as caught:
             settlement.settle(identifier)
         self.assertEqual(caught.exception.detail["code"], "SETTLEMENT_FUNDS_UNAVAILABLE")
-        funding = FundingCreate(request_id=uuid4(), bank="BANK_A", amount=100)
+        funding = FundingRequest(request_id=uuid4(), bank="BANK_A", amount=100)
         self.assertEqual(settlement.fund(funding)["id"], settlement.fund(funding)["id"])
+        # Lớp nghiệp vụ request_id vẫn chặn nạp trùng khi bản ghi idempotency đã hết hạn lưu giữ.
         with self.assertRaises(HTTPException):
             settlement.fund(funding.model_copy(update={"amount": 101}))
-        settled = settlement.settle(identifier)
+        # Qua HTTP: cùng khóa phát lại, cùng khóa khác số tiền là 422, không nạp thêm.
+        headers = {**self.admin, "Idempotency-Key": str(uuid4())}
+        first = self.client.post("/v1/settlement/fundings", headers=headers, json={"bank": "BANK_B", "amount": 30})
+        replay = self.client.post("/v1/settlement/fundings", headers=headers, json={"bank": "BANK_B", "amount": 30})
+        reused = self.client.post("/v1/settlement/fundings", headers=headers, json={"bank": "BANK_B", "amount": 31})
+        self.assertEqual((first.status_code, first.json()["request_id"]), (200, headers["Idempotency-Key"]))
+        self.assertEqual((replay.json(), replay.headers["Idempotent-Replayed"]), (first.json(), "true"))
+        self.assertEqual((reused.status_code, reused.json()["detail"]["code"]), (422, "IDEMPOTENCY_KEY_REUSED"))
+        settle_headers = {**self.admin, "Idempotency-Key": str(uuid4())}
+        settled = self.client.post(f"/v1/clearing/batches/{identifier}/settle-local", headers=settle_headers).json()
+        self.assertEqual(self.client.post(f"/v1/clearing/batches/{identifier}/settle-local", headers=settle_headers).json(), settled)
         self.assertEqual((settled["state"], settlement.settle(identifier)["state"]), ("SETTLED_LOCAL", "SETTLED_LOCAL"))
-        self.assertEqual({account["bank"]: account["balance"] for account in settlement.accounts()}, {"BANK_A": 70, "BANK_B": 30})
-        self.assertEqual(len(settlement.ledger(100, 0)), 4)
+        self.assertEqual({account["bank"]: account["balance"] for account in settlement.accounts()}, {"BANK_A": 70, "BANK_B": 60})
+        self.assertEqual(len(settlement.ledger(100, 0)), 6)
         self.assertTrue(settlement.reconcile_ledger()["balanced"])
         with transaction(write=True) as session:
             session.scalar(select(LedgerEntry)).amount += 1
@@ -343,8 +361,11 @@ class ClearingTests(unittest.TestCase):
 
     def test_ready_checks_tables_and_dependencies_with_own_keys(self) -> None:
         self.assertEqual(self.client.get("/ready").status_code, 200)
+        self.assertEqual(self.client.get("/ready/dependencies").status_code, 200)
         self.settings.participants_lookup_key = None
-        self.assertEqual(self.client.get("/ready").status_code, 503)
+        # Readiness cho LB chỉ xét settlement; kiểm tra sâu mới phát hiện thiếu khóa tra cứu participants.
+        self.assertEqual(self.client.get("/ready").status_code, 200)
+        self.assertEqual(self.client.get("/ready/dependencies").status_code, 503)
 
     def test_distinct_credentials(self) -> None:
         with self.assertRaises(ValueError):

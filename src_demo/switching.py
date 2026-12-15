@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from config import BANK_CODE_PATTERN, get_settings
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from store import connect
 
@@ -63,15 +63,36 @@ def ready() -> dict:
     return {"ready": True, "bank": get_settings().bank_code}
 
 
+def idempotency_key(idempotency_key: Annotated[str | None, Header(max_length=80)] = None) -> str:
+    # NAPAS gửi khóa cố định suy ra từ payment_id; nhận UUID chuẩn chữ thường (cho phép dạng sf-string có ngoặc kép).
+    raw = (idempotency_key or "").strip().strip('"')
+    if not raw:
+        raise HTTPException(400, {"code": "IDEMPOTENCY_KEY_REQUIRED", "message": "Thiếu header Idempotency-Key."})
+    try:
+        valid = str(UUID(raw)) == raw
+    except ValueError:
+        valid = False
+    if not valid:
+        raise HTTPException(400, {"code": "IDEMPOTENCY_KEY_INVALID", "message": "Idempotency-Key phải là UUID dạng chuẩn chữ thường."})
+    return raw
+
+
 @router.post("/credits", dependencies=[Depends(require_switch)])
-def credit(data: Credit) -> dict:
+def credit(data: Credit, response: Response, key: Annotated[str, Depends(idempotency_key)]) -> dict:
     bank_code = get_settings().bank_code
     # 1. Chỉ nhận lệnh ghi có liên ngân hàng gửi tới đúng ngân hàng này.
     if data.destination_bank != bank_code or data.source_bank == bank_code:
         raise HTTPException(422, "Lệnh ghi có không thuộc ngân hàng nhận này.")
     fingerprint = sha256(json.dumps(data.model_dump(mode="json"), sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     with connect(write=True) as connection:
-        # 2. Chống trùng bền vững: cùng payment_id hoặc cùng ngân hàng gửi/MsgId trả lại kết quả cũ, khác nội dung trả 409.
+        # 2. Lớp HTTP: cùng Idempotency-Key và cùng nội dung phát lại kết quả đã ghi; khác nội dung trả 422.
+        keyed = connection.execute("SELECT * FROM incoming_credits WHERE idempotency_key=?", (key,)).fetchone()
+        if keyed:
+            if keyed["fingerprint"] != fingerprint:
+                raise HTTPException(422, {"code": "IDEMPOTENCY_KEY_REUSED", "message": "Idempotency-Key đã dùng cho lệnh ghi có khác."})
+            response.headers["Idempotent-Replayed"] = "true"
+            return outcome(keyed)
+        # 2.1. Lớp nghiệp vụ: cùng payment_id hoặc cùng ngân hàng gửi/MsgId trả lại kết quả cũ, khác nội dung trả 409.
         existing = connection.execute(
             "SELECT * FROM incoming_credits WHERE payment_id=? OR (source_bank=? AND message_id=?)",
             (str(data.payment_id), data.source_bank, data.message_id),
@@ -92,7 +113,8 @@ def credit(data: Credit) -> dict:
             connection.execute("UPDATE accounts SET balance=balance+? WHERE id=?", (data.amount, account["id"]))
         reference = "CR" + uuid4().hex
         connection.execute(
-            "INSERT INTO incoming_credits VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO incoming_credits (payment_id, reference, source_bank, message_id, fingerprint, account_id, source_number, debtor_name, "
+            "destination_number, amount, memo, status, reason, created_at, idempotency_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 str(data.payment_id),
                 reference,
@@ -108,6 +130,7 @@ def credit(data: Credit) -> dict:
                 status,
                 reason,
                 datetime.now(UTC).isoformat(),
+                key,
             ),
         )
         return {"payment_id": str(data.payment_id), "message_id": data.message_id, "status": status, "reference": reference, "reason": reason}

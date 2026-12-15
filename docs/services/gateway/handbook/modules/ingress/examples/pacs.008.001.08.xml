@@ -11,7 +11,7 @@
             </SttlmInf>
         </GrpHdr>
         <CdtTrfTxInf>
-            <PmtId><EndToEndId>DEMO-PAYMENT-001</EndToEndId></PmtId>
+            <PmtId><EndToEndId>DEMO-PAYMENT-001</EndToEndId><UETR>3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b</UETR></PmtId>
             <IntrBkSttlmAmt Ccy="VND">500000</IntrBkSttlmAmt>
             <ChrgBr>SHAR</ChrgBr>
             <Dbtr><Nm>Người gửi mô phỏng</Nm></Dbtr>

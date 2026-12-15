@@ -5,7 +5,7 @@
 - **Tên luồng:** chốt phiên bù trừ ròng đa phương (luồng 3).
 - **Module sở hữu:** settlement `clearing`.
 - **Trạng thái:** đã triển khai, LOCAL_DEMO.
-- **Ngày cập nhật:** 13/12/2026.
+- **Ngày cập nhật:** 15/12/2026 (mã yêu cầu chuyển sang header `Idempotency-Key`).
 - **Tác nhân và mục đích:** operator NAPAS (thủ công) hoặc `cutoff_worker.py` (tự động, opt-in) đóng một phiên:
   gom giao dịch ACCEPTED trước điểm chốt, tính nghĩa vụ từng ngân hàng, ghi nhận phần chuyển kỳ sau.
 - **Endpoint:** `POST /v1/clearing/batches`; đọc `GET /v1/clearing/batches`, `GET /v1/clearing/batches/{id}`,
@@ -29,9 +29,14 @@ giao dịch đến sau điểm chốt vào phiên sau. Dự án áp dụng như 
 
 ## Đầu vào và điều kiện gọi
 
-Body `{"request_id":"UUID"}`; không nhận `business_date` hay trường khác (422). Quyền: cookie phiên operator do switching cấp
-(settlement xác minh qua `GET /v1/operator/me`) kèm `Origin` đúng `NAPAS_SETTLEMENT_OPERATOR_ORIGIN`, hoặc `X-Admin-Key` của settlement.
-Frontend giữ `request_id` trên biểu mẫu để thử lại khi mất phản hồi.
+Header bắt buộc `Idempotency-Key` (UUID chữ thường); giá trị này đồng thời là `request_id` bền vững của kỳ. Không có body:
+route không đọc body (body gửi kèm chỉ đi vào dấu vân tay idempotency, không đổi hành vi), không nhận `business_date`.
+Quyền: cookie phiên operator do switching cấp (settlement xác minh qua `GET /v1/operator/me`) kèm `Origin` đúng
+`NAPAS_SETTLEMENT_OPERATOR_ORIGIN`, hoặc `X-Admin-Key` của settlement. Frontend giữ khóa trên biểu mẫu để thử lại khi mất phản hồi.
+
+Lớp HTTP dùng `run_staged` (scope `settlement:cutoff`, principal `settlement.operator`): kết quả thành công được lưu 7 ngày,
+gửi lại cùng khóa nhận kỳ cũ kèm `Idempotent-Replayed: true`. Sau khi bản ghi idempotency hết hạn, `request_id` unique của kỳ
+vẫn chặn tạo kỳ thứ hai. Xem [Idempotency-Key](../../../../../handbook/idempotency.md).
 
 ## Đầu ra
 
@@ -52,6 +57,7 @@ Frontend giữ `request_id` trên biểu mẫu để thử lại khi mất phả
 
 ## Luồng xử lý
 
+0. HTTP: tra `idempotency_records`; đã lưu thì phát lại, cùng khóa khác body thì 422 (lớp này không áp dụng cho worker).
 1. Retry: tìm kỳ theo `request_id`; có thì trả kỳ cũ, không kéo feed. Đọc sequence lớn nhất đã nhận.
 2. Kéo feed `GET /internal/clearing-feed?after=N` (trang 500); trang sau dùng `until=watermark` để không vượt điểm chốt.
    Tối đa 40 trang; vượt thì hạ watermark về phần đã kéo, phần còn lại sang phiên sau. Sequence phải tăng và nằm trong (N, watermark].
@@ -59,6 +65,7 @@ Frontend giữ `request_id` trên biểu mẫu để thử lại khi mất phả
 4. Transaction ghi chốt: kiểm tra lại `request_id`; chọn item chưa vào kỳ có sequence ≤ watermark theo thứ tự, tối đa 1000.
 5. Tính phải trả/phải nhận/ròng từng ngân hàng; kiểm tra tổng ròng = 0, tổng phải trả = tổng phải nhận = tổng gộp, giới hạn 9e15.
 6. Ghi kỳ (`business_date`, `cycle_number`, `carry_over`), gắn `batch_id` cho item, commit.
+7. HTTP: lưu kết quả vào `idempotency_records` trong transaction riêng; bên lưu trước thắng.
 
 ## Biểu đồ tuần tự (PlantUML)
 
@@ -78,9 +85,10 @@ Item chỉ thuộc một kỳ; kỳ không bị sửa sau khi chốt (trừ tr�
 | --- | --- | --- | --- |
 | Không có phiên/khóa hợp lệ | 401 `ADMIN_AUTHENTICATION_FAILED`; thiếu Origin 403 | Không đổi | Đăng nhập lại |
 | Switching không xác minh được phiên | 503 `OPERATOR_SESSION_UNAVAILABLE` | Không đổi | Thử lại |
-| Body có `business_date`/trường lạ | 422 `VALIDATION_FAILED` | Không đổi | Chỉ gửi `request_id` |
+| Thiếu/sai `Idempotency-Key` | 400 `IDEMPOTENCY_KEY_REQUIRED` / `IDEMPOTENCY_KEY_INVALID` | Không đổi | Gửi UUID chữ thường |
+| Cùng khóa, body khác lần đầu | 422 `IDEMPOTENCY_KEY_REUSED` | Không đổi | Dùng khóa mới |
 | Thiếu khóa feed | 503 `CLEARING_FEED_NOT_CONFIGURED` | Không đổi | Cấu hình khóa |
-| Feed lỗi mạng, sai hợp đồng, sequence không tăng | 503 `SWITCHING_FEED_UNAVAILABLE` | Không tạo kỳ | Thử lại cùng `request_id` |
+| Feed lỗi mạng, sai hợp đồng, sequence không tăng | 503 `SWITCHING_FEED_UNAVAILABLE` | Không tạo kỳ | Thử lại cùng `Idempotency-Key` |
 | Feed khác bản đã nhận hoặc watermark lùi | 409 `CLEARING_FEED_CONFLICT` | Không tạo kỳ | Đối soát switching/settlement |
 | Không có ACCEPTED mới trước điểm chốt | 409 `NO_ELIGIBLE_PAYMENTS` | Item đã kéo được giữ | Chờ giao dịch mới; worker coi là phiên rỗng |
 | Bất biến bù trừ sai | 409 `NETTING_INVARIANT_FAILED` | Rollback | Đối soát dữ liệu |

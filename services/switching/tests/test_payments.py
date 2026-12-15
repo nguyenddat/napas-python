@@ -9,11 +9,12 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from core.settings import Settings
+from database.idempotency import IdempotencyBase
 from database.session import create_database_engine
 from database.testing import temporary_database
 from main import app
 from modules.payments.schemas.payments import Instruction, ProcessReceipt
-from modules.payments.services import clearing_feed, payments
+from modules.payments.services import clearing_feed, clients, payments
 from modules.payments.services.handoff_worker import run_once
 from services.switching.common.base_model import Base
 
@@ -25,8 +26,10 @@ class PaymentTests(unittest.TestCase):
         self.engine = create_database_engine(self.enterContext(temporary_database()))
         self.addCleanup(self.engine.dispose)
         Base.metadata.create_all(self.engine)
+        IdempotencyBase.metadata.create_all(self.engine)
         for target, value in [
             ("modules.payments.repositories.payments.get_engine", self.engine),
+            ("core.idempotency.get_engine", self.engine),
             ("core.security.get_settings", Settings(_env_file=None, local_demo_enabled=True, admin_key="x" * 32, settlement_key="s" * 32)),
         ]:
             mocked = patch(target, return_value=value)
@@ -73,11 +76,35 @@ class PaymentTests(unittest.TestCase):
         self.assertEqual(self.client.get("/v1/payments").status_code, 401)
         with patch("core.security.get_settings", return_value=Settings(_env_file=None)):
             self.assertEqual(self.client.get("/v1/payments", headers=self.headers).status_code, 503)
-        self.assertEqual(self.client.post("/v1/payments", headers=self.headers, json={"receipt_id": "bad"}).status_code, 422)
+        self.assertEqual(self.client.post("/v1/payments", headers=self.headers, json={"receipt_id": "bad"}).status_code, 400)
+        keyed = {**self.headers, "Idempotency-Key": str(uuid4())}
+        self.assertEqual(self.client.post("/v1/payments", headers=keyed, json={"receipt_id": "bad"}).status_code, 422)
         self.assertEqual(self.client.get(f"/v1/payments/{uuid4()}", headers=self.headers).status_code, 404)
         # Bù trừ/quyết toán đã tách sang service settlement; switching không còn route này.
         for path in ["/v1/clearing/batches", "/v1/settlement/fundings"]:
-            self.assertEqual(self.client.post(path, headers=self.headers, json={}).status_code, 404)
+            self.assertEqual(self.client.post(path, headers=keyed, json={}).status_code, 404)
+
+    def test_operator_retry_with_same_key_replays_first_result_without_second_bank_call(self) -> None:
+        receipt = {"receipt_id": str(uuid4()), "local_demo_authorized": True}
+        headers = {**self.headers, "Idempotency-Key": str(uuid4())}
+        with (
+            patch("modules.payments.services.clients.load_instruction", return_value=(self.instruction, "same")),
+            patch(
+                "modules.payments.services.clients.credit_receiver",
+                return_value={"status": "ACCEPTED", "reference": "bank-proof", "reason": "POSTED_LOCAL"},
+            ) as bank,
+        ):
+            first = self.client.post("/v1/payments", headers=headers, json=receipt)
+            replay = self.client.post("/v1/payments", headers=headers, json=receipt)
+            # Cùng khóa nhưng receipt khác là lỗi bên gọi; khóa mới cho receipt cũ đi qua lớp chống trùng nghiệp vụ.
+            reused = self.client.post("/v1/payments", headers=headers, json={**receipt, "receipt_id": str(uuid4())})
+            fresh = self.client.post("/v1/payments", headers={**self.headers, "Idempotency-Key": str(uuid4())}, json=receipt)
+        self.assertEqual((first.status_code, first.json()["processing_state"]), (200, "ACCEPTED"))
+        self.assertNotIn("Idempotent-Replayed", first.headers)
+        self.assertEqual((replay.json(), replay.headers["Idempotent-Replayed"]), (first.json(), "true"))
+        self.assertEqual((reused.status_code, reused.json()["detail"]["code"]), (422, "IDEMPOTENCY_KEY_REUSED"))
+        self.assertEqual((fresh.status_code, fresh.json()["id"]), (200, first.json()["id"]))
+        self.assertEqual(bank.call_count, 1)
 
     def test_payment_retry_and_conflicting_business_identifier(self) -> None:
         payment, receipt = self.accepted()
@@ -185,6 +212,10 @@ class PaymentTests(unittest.TestCase):
             self.assertTrue(run_once())
         outcome = requests.call_args.kwargs["json"]
         self.assertEqual((outcome["delivery_state"], outcome["processing_state"]), ("DELIVERED", "REJECTED"))
+        # Claim gửi khóa ngẫu nhiên; ack dùng khóa suy ra từ lease để gửi lại ack cùng nội dung được phát lại.
+        claim_key, ack_key = (call.args[4] for call in requests.call_args_list)
+        self.assertNotEqual(claim_key, ack_key)
+        self.assertEqual(ack_key, clients.derived_key("handoff-result", claim["lease_token"]))
         bank.assert_not_called()
 
     def test_clearing_feed_orders_accepted_payments_and_reports_unresolved(self) -> None:
@@ -220,15 +251,20 @@ class PaymentTests(unittest.TestCase):
         settings = Settings(_env_file=None, local_demo_enabled=True, admin_key="x" * 32)
         with patch("main.get_settings", return_value=settings), patch("main.get_engine", return_value=self.engine):
             with patch("main.upstream_request", side_effect=[httpx.Response(404), httpx.Response(200)]) as upstream:
-                self.assertEqual(self.client.get("/ready").status_code, 200)
+                self.assertEqual(self.client.get("/ready/dependencies").status_code, 200)
             # Readiness không phụ thuộc từng ngân hàng thành viên; participants dùng credential tra cứu riêng, không dùng admin key.
             self.assertEqual(upstream.call_count, 2)
             self.assertEqual(upstream.call_args_list[1].args[2], "X-Switching-Key")
             self.assertIn("/internal/v1/participants/", upstream.call_args_list[1].args[1])
-            with patch("main.upstream_request", return_value=httpx.Response(401)):
-                self.assertEqual(self.client.get("/ready").status_code, 503)
+            with patch("main.upstream_request", return_value=httpx.Response(401)) as upstream:
+                self.assertEqual(self.client.get("/ready/dependencies").status_code, 503)
+                # Readiness cho LB chỉ xét switching: upstream lỗi không kéo switching ra khỏi LB và không bị gọi.
+                calls = upstream.call_count
+                self.assertEqual(self.client.get("/ready").status_code, 200)
+                self.assertEqual(upstream.call_count, calls)
             settings.local_demo_enabled = False
             self.assertEqual(self.client.get("/ready").status_code, 503)
+            self.assertEqual(self.client.get("/ready/dependencies").status_code, 503)
 
     def test_worker_ack_loss_restart_reuses_committed_payment(self) -> None:
         receipt_id = uuid4()
@@ -306,6 +342,21 @@ class PaymentTests(unittest.TestCase):
         self.assertEqual(len({result.id for result in results}), 1)
         self.assertEqual(bank.call_count, 1)
         self.assertEqual(payments.list_payments(10, 0)[0].clearing_sequence, 1)
+
+    def test_parallel_distinct_payments_get_gapless_unique_clearing_sequences(self) -> None:
+        # Khóa hẹp theo lệnh cho phép xử lý song song; khóa sequence riêng vẫn cấp 1..N không trùng, không hở.
+        receipts = {uuid4(): self.instruction.model_copy(update={"message_id": f"PAR{index:03}"}) for index in range(8)}
+        with (
+            patch("modules.payments.services.clients.load_instruction", side_effect=lambda receipt_id: (receipts[receipt_id], str(receipt_id))),
+            patch(
+                "modules.payments.services.clients.credit_receiver",
+                return_value={"status": "ACCEPTED", "reference": "proof", "reason": "POSTED_LOCAL"},
+            ) as bank,
+            ThreadPoolExecutor(max_workers=8) as pool,
+        ):
+            results = list(pool.map(lambda receipt_id: payments.process(ProcessReceipt(receipt_id=receipt_id, local_demo_authorized=True)), receipts))
+        self.assertEqual(bank.call_count, 8)
+        self.assertEqual(sorted(result.clearing_sequence for result in results), list(range(1, 9)))
 
 
 if __name__ == "__main__":

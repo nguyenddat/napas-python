@@ -16,7 +16,7 @@ import switching
 from config import Settings
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 from fastapi.testclient import TestClient
 from store import connect, seed
 
@@ -62,6 +62,9 @@ class IncomingCreditTests(BankStoreCase):
         }
         return switching.Credit(**{**data, **changes})
 
+    def post(self, data: switching.Credit, key: str | None = None) -> dict:
+        return switching.credit(data, Response(), key or str(uuid4()))
+
     def balance(self, number: str) -> int:
         with connect() as connection:
             return connection.execute("SELECT balance FROM accounts WHERE number=?", (number,)).fetchone()[0]
@@ -76,21 +79,32 @@ class IncomingCreditTests(BankStoreCase):
             self.assertEqual(client.get("/internal/switch/ready", headers=ok).json(), {"ready": True, "bank": "BANK_B"})
         for changes in [{"destination_bank": "BANK_A"}, {"source_bank": "BANK_B"}]:
             with self.assertRaises(HTTPException) as caught:
-                switching.credit(self.credit(**changes))
+                self.post(self.credit(**changes))
             self.assertEqual(caught.exception.status_code, 422)
         self.assertEqual(self.balance("200001"), 5000000)
 
     def test_credit_exactly_once_under_concurrency_and_conflict(self) -> None:
-        data = self.credit()
+        data, key = self.credit(), str(uuid4())
         with ThreadPoolExecutor(max_workers=5) as pool:
-            results = list(pool.map(lambda _: switching.credit(data), range(5)))
+            results = list(pool.map(lambda _: self.post(data, key), range(5)))
         self.assertEqual({result["status"] for result in results}, {"ACCEPTED"})
         self.assertEqual(len({result["reference"] for result in results}), 1)
         self.assertEqual(self.balance("200001"), 5100000)
         for changes in [{"amount": 1}, {"payment_id": uuid4()}]:
             with self.assertRaises(HTTPException) as caught:
-                switching.credit(data.model_copy(update=changes))
+                self.post(data.model_copy(update=changes))
             self.assertEqual(caught.exception.status_code, 409)
+        self.assertEqual(self.balance("200001"), 5100000)
+        # Cùng Idempotency-Key nhưng nội dung khác: 422, không ghi có thêm.
+        with self.assertRaises(HTTPException) as caught:
+            self.post(data.model_copy(update={"amount": 1}), key)
+        self.assertEqual((caught.exception.status_code, caught.exception.detail["code"]), (422, "IDEMPOTENCY_KEY_REUSED"))
+        with TestClient(app) as client:
+            body, ok = data.model_dump(mode="json"), {"X-Switch-Key": "x" * 32}
+            missing = client.post("/internal/switch/credits", json=body, headers=ok)
+            self.assertEqual((missing.status_code, missing.json()["detail"]["code"]), (400, "IDEMPOTENCY_KEY_REQUIRED"))
+            replay = client.post("/internal/switch/credits", json=body, headers={**ok, "Idempotency-Key": key})
+            self.assertEqual((replay.json()["reference"], replay.headers["Idempotent-Replayed"]), (results[0]["reference"], "true"))
         self.assertEqual(self.balance("200001"), 5100000)
         incoming = banking.incoming(1)
         self.assertEqual((incoming[0]["amount"], incoming[0]["debtor_name"], incoming[0]["status"]), (100000, "Nguyễn An", "ACCEPTED"))
@@ -113,11 +127,11 @@ class IncomingCreditTests(BankStoreCase):
 
     def test_unknown_account_or_limit_is_final_rejection_without_credit(self) -> None:
         missing = self.credit(destination_number="999999")
-        self.assertEqual(switching.credit(missing)["reason"], "ACCOUNT_NOT_FOUND")
-        self.assertEqual(switching.credit(missing)["status"], "REJECTED")
+        self.assertEqual(self.post(missing)["reason"], "ACCOUNT_NOT_FOUND")
+        self.assertEqual(self.post(missing)["status"], "REJECTED")
         with connect(write=True) as connection:
             connection.execute("UPDATE accounts SET balance=9000000000000000 WHERE number='200001'")
-        self.assertEqual(switching.credit(self.credit())["reason"], "ACCOUNT_LIMIT_EXCEEDED")
+        self.assertEqual(self.post(self.credit())["reason"], "ACCOUNT_LIMIT_EXCEEDED")
         self.assertEqual(self.balance("200001"), 9000000000000000)
 
 
@@ -159,12 +173,13 @@ class SenderFinalizationTests(BankStoreCase):
             self.assertTrue(url.endswith("/v1/gateway/status"))
             envelope = "\n".join(
                 [
-                    "NAPAS-LOCAL-ED25519-V1",
+                    "NAPAS-LOCAL-ED25519-V2",
                     "POST",
                     "/v1/gateway/status",
                     "BANK_A",
                     headers["X-Timestamp"],
                     headers["X-Nonce"],
+                    "",
                     sha256(payload).hexdigest(),
                 ]
             )
@@ -203,6 +218,77 @@ class SenderFinalizationTests(BankStoreCase):
             self.assertEqual(reconciler.reconcile_once(), 1)
         self.assertEqual((self.account()["balance"], self.account()["held"]), (10000000, 0))
         self.assertEqual(banking.transfers(1)[0]["payment_status"], "REJECTED")
+
+    def test_unknown_submission_is_resent_with_same_key_and_bytes_until_napas_answers(self) -> None:
+        # 1. Lệnh mất phản hồi: lần gửi đầu timeout, tiền vẫn giữ chỗ, chưa có receipt.
+        draft = {
+            "request_id": str(uuid4()),
+            "account_id": 1,
+            "destination_bank": "BANK_B",
+            "destination_number": "200001",
+            "recipient_name": "Trần Bình",
+            "amount": 50000,
+            "memo": "Gửi lại",
+        }
+        client = MagicMock()
+        client.post.side_effect = httpx.ReadTimeout("timeout")
+        with patch("gateway.httpx.Client") as factory:
+            factory.return_value.__enter__.return_value = client
+            transfer = banking.create_transfer({"id": 1, "bank": "BANK_A"}, draft)
+            self.assertEqual((transfer["status"], transfer["receipt_id"]), ("UNKNOWN", None))
+            # 2. Bộ đối soát gửi lại sau thời gian chờ; NAPAS phát lại receipt đã commit cho cùng khóa.
+            receipt = str(uuid4())
+            accepted = {
+                "receipt_id": receipt,
+                "message_id": transfer["message_id"],
+                "status": "RECEIVED",
+                "message_type": "pacs.008.001.08",
+                "verification_status": "PENDING",
+            }
+            client.post.side_effect = None
+            client.post.return_value = httpx.Response(201, json=accepted)
+            self.assertEqual(reconciler.resubmit_once(grace_seconds=0), 1)
+            self.assertEqual(reconciler.resubmit_once(grace_seconds=0), 0)
+        first, second = (call.kwargs for call in client.post.call_args_list)
+        # 3. Cùng bytes, cùng Idempotency-Key, nonce mới; khóa nằm trong envelope V2 đã ký; XML có UETR cố định của lệnh.
+        self.assertEqual(first["content"], second["content"])
+        self.assertEqual(first["headers"]["Idempotency-Key"], second["headers"]["Idempotency-Key"])
+        self.assertNotEqual(first["headers"]["X-Nonce"], second["headers"]["X-Nonce"])
+        headers = second["headers"]
+        envelope = "\n".join(
+            [
+                "NAPAS-LOCAL-ED25519-V2",
+                "POST",
+                "/v1/gateway/message",
+                "BANK_A",
+                headers["X-Timestamp"],
+                headers["X-Nonce"],
+                headers["Idempotency-Key"],
+                sha256(second["content"]).hexdigest(),
+            ]
+        )
+        self.public_key.verify(base64.b64decode(headers["X-Signature"]), envelope.encode("ascii"))
+        with connect() as connection:
+            row = connection.execute("SELECT * FROM transfers WHERE id=?", (transfer["id"],)).fetchone()
+        self.assertEqual((row["status"], row["receipt_id"], row["idempotency_key"]), ("RECEIVED", receipt, headers["Idempotency-Key"]))
+        self.assertIn(f"<UETR>{row['uetr']}</UETR>".encode(), second["content"])
+        self.assertEqual(self.account()["held"], 150000)
+
+    def test_gateway_answers_map_to_receipt_rejection_or_held_unknown(self) -> None:
+        client = MagicMock()
+        receipt = str(uuid4())
+        with patch("gateway.httpx.Client") as factory:
+            factory.return_value.__enter__.return_value = client
+            for status, detail, expected in [
+                # MsgId đã được NAPAS tiếp nhận (khóa cũ đã hết hạn lưu giữ): dùng receipt cũ, không giải phóng tiền.
+                (409, {"code": "INGRESS_DUPLICATE_MESSAGE", "message": "m", "receipt_id": receipt}, ("RECEIVED", receipt)),
+                # Khóa bị dùng với bytes khác là lỗi phía ngân hàng gửi: giữ tiền để đối soát, không coi là từ chối.
+                (422, {"code": "IDEMPOTENCY_KEY_REUSED", "message": "m"}, ("UNKNOWN", None)),
+                (409, {"code": "INGRESS_NONCE_REPLAYED", "message": "m"}, ("UNKNOWN", None)),
+                (422, {"code": "UNSUPPORTED_LOCAL_PROFILE", "message": "m"}, ("REJECTED", None)),
+            ]:
+                client.post.return_value = httpx.Response(status, json={"detail": detail})
+                self.assertEqual(gateway.submit(self.transfer)[:2], expected)
 
     def test_configured_signer_failure_does_not_send_unsigned(self) -> None:
         self.settings.signing_key_file = self.directory / "missing.pem"

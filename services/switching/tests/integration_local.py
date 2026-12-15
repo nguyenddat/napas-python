@@ -23,6 +23,15 @@ from sqlalchemy import text
 from database.session import create_database_engine
 from database.testing import temporary_database
 
+
+def add_idempotency_key(request: httpx.Request) -> None:
+    # Mỗi lệnh ghi không đặt khóa tường minh là một thao tác mới; kiểm tra phát lại đặt khóa cố định.
+    if request.method in {"POST", "PATCH"} and "idempotency-key" not in request.headers:
+        request.headers["Idempotency-Key"] = str(uuid4())
+
+
+KEYED = {"request": [add_idempotency_key]}
+
 ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -286,13 +295,16 @@ def run(
             if signed:
                 # Ngân hàng gửi chốt ghi nợ/giải phóng giữ chỗ bằng status ký qua gateway; legacy unsigned không có kênh này.
                 start_reconciler()
-            with httpx.Client(timeout=10, trust_env=False) as client, httpx.Client(base_url=switch, timeout=10, trust_env=False) as operator:
+            with (
+                httpx.Client(timeout=10, trust_env=False, event_hooks=KEYED) as client,
+                httpx.Client(base_url=switch, timeout=10, trust_env=False, event_hooks=KEYED) as operator,
+            ):
 
                 def signed_post(path: str, data: dict, bank_code: str = "BANK_A") -> httpx.Response:
                     payload = json.dumps(data, separators=(",", ":")).encode("ascii")
                     timestamp, nonce = str(int(time.time() * 1000)), uuid4().hex
                     envelope = "\n".join(
-                        ["NAPAS-LOCAL-ED25519-V1", "POST", path, bank_code, timestamp, nonce, hashlib.sha256(payload).hexdigest()]
+                        ["NAPAS-LOCAL-ED25519-V2", "POST", path, bank_code, timestamp, nonce, "", hashlib.sha256(payload).hexdigest()]
                     ).encode("ascii")
                     key = serialization.load_pem_private_key((private / (bank_code + ".pem")).read_bytes(), password=None)
                     return client.post(
@@ -346,7 +358,9 @@ def run(
                     member_password = secrets.token_urlsafe(24)
                     credential = client.put(participants + f"/v1/member/credentials/{code}", headers=headers, json={"password": member_password})
                     assert credential.status_code == 200
-                    with httpx.Client(base_url=participants, headers={"Origin": "http://localhost:3000"}, timeout=10, trust_env=False) as member:
+                    with httpx.Client(
+                        base_url=participants, headers={"Origin": "http://localhost:3000"}, timeout=10, trust_env=False, event_hooks=KEYED
+                    ) as member:
                         member_login = member.post("/v1/member/login", json={"code": code, "password": member_password})
                         assert member_login.status_code == 200, member_login.text
                         # Cookie portal có path /api/member; client trực tiếp chuyển cookie rõ ràng cho API participants.
@@ -424,13 +438,17 @@ def run(
                         assert existing[0]["id"] == first_payment["id"]
                         assert delivery.json()["attempts"] == 2
                 data = {"receipt_id": transfer["receipt_id"], "local_demo_authorized": True}
-                response = operator.post("/v1/payments", json=data)
+                process_key = {"Idempotency-Key": str(uuid4())}
+                response = operator.post("/v1/payments", json=data, headers=process_key)
                 assert response.status_code == 200, response.text
                 payment = response.json()
                 assert (payment["processing_state"], payment["clearing_sequence"]) == ("ACCEPTED", 1), payment
                 if signed:
                     status = sender_status(transfer["receipt_id"])
                     assert (status["processing_state"], status["settlement_state"]) == ("ACCEPTED", "PENDING")
+                # Gửi lại cùng khóa nhận đúng kết quả; khóa mới cho cùng receipt đi qua lớp chống trùng nghiệp vụ.
+                replay = operator.post("/v1/payments", json=data, headers=process_key)
+                assert (replay.json(), replay.headers["Idempotent-Replayed"]) == (payment, "true")
                 assert operator.post("/v1/payments", json=data).json()["id"] == payment["id"]
                 assert operator.post(f"/v1/payments/{payment['id']}/reconcile").json()["processing_state"] == "ACCEPTED"
                 # 3.1. Ngân hàng nhận ghi có đúng một lần trên kho riêng.
@@ -456,9 +474,9 @@ def run(
                 if not switching_only:
                     # 4. Chốt phiên tại service settlement: kéo feed switching, hệ thống gán ngày làm việc/số phiên, nghĩa vụ cân bằng.
                     # Cookie operator (do switching cấp) được settlement xác minh qua HTTP; mutation cần Origin.
-                    batch_data = {"request_id": str(uuid4())}
-                    assert operator.post(settlement + "/v1/clearing/batches", json={**batch_data, "business_date": "2026-12-13"}).status_code == 422
-                    created = operator.post(settlement + "/v1/clearing/batches", json=batch_data)
+                    # Mã yêu cầu chốt kỳ nằm ở Idempotency-Key (thiếu khóa trả 400, xem kiểm thử settlement).
+                    batch_key = {"Idempotency-Key": str(uuid4())}
+                    created = operator.post(settlement + "/v1/clearing/batches", headers=batch_key)
                     assert created.status_code == 200, created.text
                     batch = created.json()
                     assert batch["positions"] == {"BANK_A": -250000, "BANK_B": 250000}
@@ -471,8 +489,8 @@ def run(
                         "received_count": 0,
                     }
                     assert batch["carry_over"]["unknown"] == {"count": 0, "amount": 0}
-                    assert operator.post(settlement + "/v1/clearing/batches", json=batch_data).json()["id"] == batch["id"]
-                    assert operator.post(settlement + "/v1/clearing/batches", json={"request_id": str(uuid4())}).status_code == 409
+                    assert operator.post(settlement + "/v1/clearing/batches", headers=batch_key).json()["id"] == batch["id"]
+                    assert operator.post(settlement + "/v1/clearing/batches").status_code == 409
                     if signed:
                         assert sender_status(transfer["receipt_id"])["settlement_state"] == "BATCHED"
                         # 4.1. Ngân hàng đọc báo cáo bù trừ của chính mình qua API ký ở gateway; chỉ thấy nghĩa vụ của mình.
@@ -488,9 +506,9 @@ def run(
                     assert operator.post(path).status_code == 409
                     assert operator.get(settlement + "/v1/settlement/accounts").json() == []
                     assert operator.get(settlement + "/v1/settlement/entries").json() == []
-                    funding = {"request_id": str(uuid4()), "bank": "BANK_A", "amount": 250000}
-                    assert operator.post(settlement + "/v1/settlement/fundings", json=funding).status_code == 200
-                    assert operator.post(settlement + "/v1/settlement/fundings", json=funding).status_code == 200
+                    funding, funding_key = {"bank": "BANK_A", "amount": 250000}, {"Idempotency-Key": str(uuid4())}
+                    assert operator.post(settlement + "/v1/settlement/fundings", json=funding, headers=funding_key).status_code == 200
+                    assert operator.post(settlement + "/v1/settlement/fundings", json=funding, headers=funding_key).status_code == 200
                     assert operator.post(path).json()["state"] == "SETTLED_LOCAL"
                     assert operator.post(path).json()["state"] == "SETTLED_LOCAL"
                     assert operator.get(f"{settlement}/v1/clearing/payments/{payment['id']}").json()["settlement_state"] == "SETTLED_LOCAL"

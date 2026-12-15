@@ -4,6 +4,8 @@ from typing import Annotated
 import httpx
 from fastapi import Header, HTTPException, Request
 
+from services.settlement.common.http_client import tls_context
+
 from .settings import get_settings
 
 OPERATOR_COOKIE = "napas_operator_session"
@@ -18,7 +20,7 @@ def operator_session(token: str) -> None:
     # Phiên operator do switching cấp; settlement chỉ xác minh qua HTTP, không đọc bảng phiên của service khác.
     settings = get_settings()
     try:
-        with httpx.Client(timeout=settings.timeout, follow_redirects=False, trust_env=False) as client:
+        with httpx.Client(verify=tls_context(), timeout=settings.timeout, follow_redirects=False, trust_env=False) as client:
             response = client.get(settings.switching_url.rstrip("/") + "/v1/operator/me", cookies={OPERATOR_COOKIE: token})
         if response.status_code == 401:
             raise HTTPException(401, detail={"code": "ADMIN_AUTHENTICATION_FAILED", "message": "Phiên vận hành không hợp lệ."})

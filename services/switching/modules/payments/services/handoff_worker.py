@@ -1,4 +1,4 @@
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict
@@ -22,7 +22,7 @@ def run_once() -> bool:
         raise RuntimeError("Worker yêu cầu opt-in local, signed ingress và handoff_worker_enabled.")
     base = settings.gateway_url.rstrip("/") + "/v1/gateway/handoffs"
     # 1. Claim qua HTTP, không giữ DB transaction; lease có token do gateway cấp và có hạn 120 giây.
-    response = clients.request("POST", base + "/claim", "X-Internal-Key", settings.gateway_key)
+    response = clients.request("POST", base + "/claim", "X-Internal-Key", settings.gateway_key, str(uuid4()))
     response.raise_for_status()
     if response.json() is None:
         return False
@@ -49,6 +49,14 @@ def run_once() -> bool:
         # Crash thật có thể không chạy tới đây; lease hết hạn sẽ cho worker khác đọc lại cùng ý định.
         outcome["reason"] = "WORKER_PROCESSING_FAILED"
     # 3. Chỉ ack sau commit bằng chứng payment; mất response ack vẫn an toàn khi lease được giao lại.
-    response = clients.request("POST", base + f"/{claim.receipt_id}/result", "X-Internal-Key", settings.gateway_key, json=outcome)
+    # Khóa ack suy ra từ lease: một lease chỉ có một kết quả, gửi lại ack cùng nội dung được phát lại.
+    response = clients.request(
+        "POST",
+        base + f"/{claim.receipt_id}/result",
+        "X-Internal-Key",
+        settings.gateway_key,
+        clients.derived_key("handoff-result", claim.lease_token),
+        json=outcome,
+    )
     response.raise_for_status()
     return True

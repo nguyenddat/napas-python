@@ -38,14 +38,17 @@ Header và chữ ký dùng [profile ký local](profile-local-ed25519.md), nhưng
 Ký trên nguyên bytes JSON gửi đi:
 
 ```text
-NAPAS-LOCAL-ED25519-V1
+NAPAS-LOCAL-ED25519-V2
 POST
 /v1/gateway/account-inquiry
 <participant>
 <timestamp ms>
 <nonce>
+<Idempotency-Key, thường rỗng>
 <SHA-256 hex của nguyên bytes JSON>
 ```
+
+Dòng thứ bảy là giá trị header `Idempotency-Key` đã trim nếu có gửi; API chỉ đọc không cần khóa nên thường để trống (dòng rỗng).
 
 Gateway yêu cầu `local_signed_ingress=true`; nếu tắt thì trả 503 `SIGNED_INQUIRY_DISABLED`.
 Ngân hàng gửi phải ACTIVE với public key hiện hành, như các API ký khác.

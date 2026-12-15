@@ -5,6 +5,12 @@
 Nhân viên vận hành có key hoặc cookie operator gọi `POST /v1/payments`
 với UUID `receipt_id` và `local_demo_authorized:true`; worker opt-in gọi cùng service. GET danh sách/chi tiết không trả tài khoản khách hàng.
 
+**Idempotency-Key (15/12/2026):** `POST /v1/payments` (scope `switching:payment-process`) và
+`POST /v1/payments/{id}/reconcile` (scope `switching:payment-reconcile`) bắt buộc header `Idempotency-Key`, principal
+`switching.operator`, ghi kiểu staged: gửi lại cùng khóa phát lại kết quả lần đầu kèm `Idempotent-Replayed: true` và không
+gọi ngân hàng lần hai; cùng khóa khác `receipt_id` trả 422 `IDEMPOTENCY_KEY_REUSED`; khóa mới cho receipt đã có đi qua lớp
+chống trùng nghiệp vụ bên dưới. Worker gọi service trực tiếp, không qua lớp này. Xem [Idempotency-Key](../../../../../handbook/idempotency.md).
+
 ## Mô hình hai ngân hàng độc lập
 
 Mỗi ngân hàng thành viên có hệ thống, kho dữ liệu và adapter riêng. Switching giữ **danh bạ kết nối**
@@ -24,8 +30,9 @@ Switching không giữ admin key participants; kiểm tra thành viên dùng loo
 3. Khóa theo ngân hàng gửi/MsgId (`switching:payment:<sender>:<MsgId>`, advisory PostgreSQL), chống trùng `(source_bank,message_id)` với fingerprint nội dung nghiệp vụ.
    Ghi payment `REJECTED` với lý do (`SOURCE_NOT_ACTIVE`, `RECEIVER_NOT_ACTIVE`, `RECEIVER_NOT_CONNECTED`) và trả ngay,
    hoặc ghi ý định `PROCESSING`; commit trước HTTP.
-4. Gửi `POST /internal/switch/credits` cùng payment UUID tới adapter của ngân hàng nhận, khóa `X-Switch-Key` riêng của ngân hàng đó;
-   HTTP ở ngoài transaction DB trung tâm. Adapter chống trùng bền vững theo payment ID và ngân hàng gửi/MsgId.
+4. Gửi `POST /internal/switch/credits` cùng payment UUID tới adapter của ngân hàng nhận, khóa `X-Switch-Key` riêng của ngân hàng đó
+   và `Idempotency-Key = uuid5("bank-credit:<payment_id>")` cố định theo payment (mọi lần dispatch/reconcile dùng cùng khóa);
+   HTTP ở ngoài transaction DB trung tâm. Adapter phát lại theo khóa và chống trùng bền vững theo payment ID và ngân hàng gửi/MsgId.
 5. Lưu `ACCEPTED` (đã ghi có) / `REJECTED` (ví dụ `ACCOUNT_NOT_FOUND`) có bằng chứng, hoặc `UNKNOWN` nếu timeout, lỗi HTTP,
    409 hoặc phản hồi sai hợp đồng. Chỉ trả sau commit.
 
@@ -37,6 +44,8 @@ Biểu đồ: [sequence-thanh-toan.puml](sequence-thanh-toan.puml) ([SVG](sequen
 | --- | --- |
 | Lỗi storage | 503 an toàn, không đổi dữ liệu |
 | Receipt thiếu / profile không hỗ trợ | 404 / 422, chưa tạo payment; worker đánh dấu delivery `FAILED` |
+| Thiếu/sai `Idempotency-Key` | 400 `IDEMPOTENCY_KEY_REQUIRED` / `IDEMPOTENCY_KEY_INVALID` |
+| Cùng `Idempotency-Key`, body khác | 422 `IDEMPOTENCY_KEY_REUSED`, không xử lý |
 | Cùng ngân hàng gửi/MsgId khác nội dung | 409 `PAYMENT_IDEMPOTENCY_CONFLICT` |
 | Participants lỗi hoặc credential sai | 503 `PARTICIPANTS_UNAVAILABLE`, chưa tạo payment; worker `RETRY` |
 | Thành viên không ACTIVE / ngân hàng nhận chưa kết nối | Payment `REJECTED` cuối, không gọi ngân hàng; worker `DELIVERED`; ngân hàng gửi giải phóng giữ chỗ |

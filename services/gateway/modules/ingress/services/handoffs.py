@@ -3,12 +3,14 @@ from contextlib import contextmanager
 from datetime import timedelta
 from uuid import UUID, uuid4
 
+from fastapi.encoders import jsonable_encoder
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from database.idempotency import IdempotentRequest, lookup, remember
 from database.session import get_engine
 from database.settings import DatabaseNotConfiguredError
-from database.transactions import begin_read, begin_write
+from database.transactions import begin_read
 from services.gateway.common.type_formatters import utc_now
 from services.gateway.modules.ingress.models.local_auth import ReceiptHandoff
 from services.gateway.modules.ingress.models.receipt import IngressReceipt
@@ -23,9 +25,8 @@ from .local_auth import failure
 def transaction(*, write: bool = False) -> Iterator[Session]:
     try:
         with Session(get_engine()) as session, session.begin():
-            if write:
-                begin_write(session, "gateway")
-            else:
+            # Ghi outbox dùng khóa dòng (FOR UPDATE / SKIP LOCKED), không khóa toàn service: nhiều worker claim song song.
+            if not write:
                 begin_read(session)
             yield session
     except (SQLAlchemyError, DatabaseNotConfiguredError) as error:
@@ -47,6 +48,13 @@ def result(handoff: ReceiptHandoff) -> dict:
             "processing_state",
         ]
     }
+
+
+def saved(session: Session, idempotency: IdempotentRequest, handoff: ReceiptHandoff) -> tuple[dict, bool]:
+    # Lưu kết quả cùng commit với thay đổi outbox để lần gửi lại cùng Idempotency-Key nhận đúng kết quả này.
+    body = jsonable_encoder(result(handoff))
+    remember(session, idempotency, 200, body)
+    return body, False
 
 
 def get(receipt_id: UUID) -> dict:
@@ -73,34 +81,41 @@ def owned(receipt_id: UUID, participant: str) -> dict:
         }
 
 
-def claim() -> dict | None:
-    # 1. Khóa ghi và cấp lease 120 giây cho một receipt; crash để lại lease có thể thu hồi.
+def claim(idempotency: IdempotentRequest) -> tuple[dict | None, bool]:
+    # 1. Khóa dòng việc đến hạn (bỏ qua dòng worker khác đang giữ) và cấp lease 120 giây; crash để lại lease có thể thu hồi.
+    # Worker mất phản hồi claim gửi lại cùng Idempotency-Key để nhận đúng lease đã cấp, không giữ thêm việc khác.
     with transaction(write=True) as session:
+        stored = lookup(session, idempotency)
+        if stored:
+            return stored.body, True
         handoff = HandoffRepository(session).available(utc_now())
         if handoff is None:
-            return None
+            return None, False
         if handoff.attempts >= 8:
             handoff.state = "FAILED"
             handoff.last_error = "LEASE_EXPIRED_RETRIES_EXHAUSTED"
-            return None
+            return None, False
         handoff.state = "LEASED"
         handoff.attempts += 1
         handoff.lease_token = str(uuid4())
         handoff.lease_expires_at = utc_now() + timedelta(seconds=120)
         handoff.updated_by = "switching.worker"
-        return result(handoff)
+        return saved(session, idempotency, handoff)
 
 
-def finish(receipt_id: UUID, data: HandoffResult) -> dict:
-    # 2. Chỉ worker còn giữ lease được ghi kết quả; ack lặp cùng bằng chứng không đổi trạng thái.
+def finish(receipt_id: UUID, data: HandoffResult, idempotency: IdempotentRequest) -> tuple[dict, bool]:
+    # 2. Chỉ worker còn giữ lease được ghi kết quả; ack lặp cùng khóa phát lại kết quả, ack lặp khóa khác cùng bằng chứng không đổi trạng thái.
     with transaction(write=True) as session:
-        handoff = HandoffRepository(session).get(receipt_id)
+        stored = lookup(session, idempotency)
+        if stored:
+            return stored.body, True
+        handoff = HandoffRepository(session).get(receipt_id, lock=True)
         if handoff is None:
             raise failure(404, "HANDOFF_NOT_FOUND", "Không có outbox cho receipt này.")
         same_token = handoff.lease_token == str(data.lease_token)
         if handoff.state == "DELIVERED" and same_token and data.delivery_state == "DELIVERED":
             if (handoff.payment_id, handoff.processing_state) == (data.payment_id, data.processing_state):
-                return result(handoff)
+                return saved(session, idempotency, handoff)
         if handoff.state != "LEASED" or not same_token or handoff.lease_expires_at <= utc_now():
             raise failure(409, "HANDOFF_LEASE_LOST", "Lease không còn hiệu lực; không ghi đè kết quả worker khác.")
         if data.payment_id is not None:
@@ -117,13 +132,16 @@ def finish(receipt_id: UUID, data: HandoffResult) -> dict:
         else:
             handoff.state = "PENDING"
             handoff.available_at = utc_now() + timedelta(seconds=min(2**handoff.attempts, 300))
-        return result(handoff)
+        return saved(session, idempotency, handoff)
 
 
-def retry(receipt_id: UUID) -> dict:
-    # 3. Lệnh thất bại được giữ để vận hành đối soát; requeue không tạo payment hay receipt mới.
+def retry(receipt_id: UUID, idempotency: IdempotentRequest) -> tuple[dict, bool]:
+    # 3. Lệnh thất bại được giữ để vận hành đối soát; requeue không tạo payment hay receipt mới, cùng khóa thì phát lại.
     with transaction(write=True) as session:
-        handoff = HandoffRepository(session).get(receipt_id)
+        stored = lookup(session, idempotency)
+        if stored:
+            return stored.body, True
+        handoff = HandoffRepository(session).get(receipt_id, lock=True)
         if handoff is None:
             raise failure(404, "HANDOFF_NOT_FOUND", "Không có outbox cho receipt này.")
         if handoff.state != "FAILED":
@@ -131,4 +149,4 @@ def retry(receipt_id: UUID) -> dict:
         handoff.state, handoff.attempts = "PENDING", 0
         handoff.available_at = utc_now()
         handoff.lease_token = None
-        return result(handoff)
+        return saved(session, idempotency, handoff)

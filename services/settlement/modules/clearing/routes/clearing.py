@@ -1,13 +1,15 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Path, Query
+from fastapi import APIRouter, Depends, Path, Query, Response
 
+from core.idempotency import Idempotency, respond, run_staged
 from core.security import require_gateway, require_operator
 
 from ..schemas.clearing import CutoffRequest
 from ..services import cutoff, reports
 
+OPERATOR = "settlement.operator"
 router = APIRouter(prefix="/v1/clearing", dependencies=[Depends(require_operator)], tags=["local-clearing"])
 internal_router = APIRouter(prefix="/internal", dependencies=[Depends(require_gateway)], tags=["internal-clearing"])
 type Limit = Annotated[int, Query(ge=1, le=100)]
@@ -16,8 +18,10 @@ type Bank = Annotated[str, Path(pattern=r"^[A-Z0-9][A-Z0-9_-]{0,63}$")]
 
 
 @router.post("/batches")
-def create_batch(data: CutoffRequest) -> dict:
-    return cutoff.create_batch(data)
+def create_batch(response: Response, idempotency: Idempotency) -> dict:
+    # Idempotency-Key đồng thời là mã yêu cầu chốt kỳ bền vững (request_id); không nhận body.
+    data = CutoffRequest(request_id=UUID(idempotency.key))
+    return respond(response, run_staged(idempotency.bind("settlement:cutoff", OPERATOR), lambda: cutoff.create_batch(data)))
 
 
 @router.get("/batches")

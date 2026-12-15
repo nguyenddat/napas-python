@@ -17,6 +17,9 @@ patches:
   - target: {kind: Job}
     patch: |-
       - {op: add, path: /spec/template/spec/containers/0/imagePullPolicy, value: Always}
+  - target: {kind: CronJob}
+    patch: |-
+      - {op: add, path: /spec/jobTemplate/spec/template/spec/containers/0/imagePullPolicy, value: Always}
   # Một node: 3 instance PostgreSQL không thể nằm trên 3 node khác nhau. Chuyển anti-affinity sang "ưu tiên";
   # failover vẫn bảo vệ khi pod/tiến trình primary chết, nhưng không bảo vệ khi cả máy chết.
   - target: {kind: Cluster, name: napas-db}

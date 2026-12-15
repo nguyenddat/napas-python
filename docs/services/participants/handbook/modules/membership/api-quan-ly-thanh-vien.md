@@ -32,6 +32,10 @@ Mã nguồn tại [route](../../../../../../services/participants/modules/member
 | `PATCH /v1/participants/{code}/status` | `status`, `reason` | 200, trạng thái mới |
 | `GET /v1/participants/{code}/history` | Mã, `limit`, `offset` | 200, lịch sử trạng thái |
 
+Bốn endpoint ghi (`POST` hồ sơ, `approve`, `reject`, `PATCH .../status`) bắt buộc header `Idempotency-Key` (UUID chữ thường),
+principal `participants.admin`, scope lần lượt `participants:application-submit|application-approve|application-reject|status-change`.
+Kiểu atomic: tra/lưu `idempotency_records` trong cùng transaction với thay đổi nghiệp vụ. Xem [Idempotency-Key](../../../../../handbook/idempotency.md).
+
 Các danh sách trả mảng JSON, mặc định `limit=50`, tối đa 100; `offset>=0`. Không trả tổng số bản ghi.
 Hồ sơ sắp xếp theo `created_at`, UUID; thành viên theo mã; lịch sử theo thời điểm tạo, UUID.
 `status` lọc theo tập trạng thái tương ứng; giá trị không hợp lệ trả 422. Mã thành viên phân biệt hoa/thường và chỉ chấp nhận chữ hoa.
@@ -121,6 +125,9 @@ Ghi được tuần tự hóa bằng khóa advisory phạm vi `participants`; ch
 | --- | --- | --- |
 | 401 `ADMIN_AUTHENTICATION_FAILED` | Thiếu/sai khóa quản trị | Không đổi |
 | 503 `ADMIN_ACCESS_NOT_CONFIGURED` | Chưa cấu hình khóa | Không truy cập nghiệp vụ |
+| 400 `IDEMPOTENCY_KEY_REQUIRED` / `IDEMPOTENCY_KEY_INVALID` | Endpoint ghi thiếu/sai `Idempotency-Key` | Không đổi |
+| 422 `IDEMPOTENCY_KEY_REUSED` | Cùng khóa nhưng method/path/body khác lần đầu | Không đổi |
+| 409 `IDEMPOTENCY_RESPONSE_NOT_REPLAYABLE` | Gửi lại khóa của lần duyệt đã trả `private_key` (opt-in admin PEM) | Không đổi, không lộ lại khóa |
 | 422 (FastAPI) | Body/path/query/header không hợp lệ | Không đổi |
 | 404 `MEMBERSHIP_NOT_FOUND` | Hồ sơ hoặc mã thành viên không tồn tại | Không đổi |
 | 409 `MEMBERSHIP_CONFLICT` | Duyệt lặp, trùng định danh, chuyển trạng thái sai, kích hoạt khi chưa chứng minh khóa hoặc cập nhật cạnh tranh | Rollback |
@@ -128,8 +135,10 @@ Ghi được tuần tự hóa bằng khóa advisory phạm vi `participants`; ch
 | 503 `MEMBERSHIP_KEY_GENERATION_FAILED` | Không sinh hoặc xuất được cặp khóa | Rollback toàn bộ phê duyệt; không trả chi tiết crypto |
 
 Lỗi nghiệp vụ có dạng `{"detail":{"code":"…","message":"…"}}`; không trả SQL, credential hoặc exception nội bộ.
-Mất response sau commit vẫn có thể xảy ra: tra cứu trạng thái trước khi gửi lại; chưa có idempotency key đảm bảo replay response.
-Private key không thể lấy lại nếu mất response sau commit; gửi lại trả 409 và không đổi khóa thành viên.
+Mất response sau commit: gửi lại cùng `Idempotency-Key` và cùng body nhận lại response đã lưu (7 ngày) kèm `Idempotent-Replayed: true`,
+không ghi lần hai; khóa mới cho thao tác đã xong vẫn gặp 409 `MEMBERSHIP_CONFLICT` của lớp nghiệp vụ. Lỗi không được lưu.
+Riêng duyệt có trả `private_key` (chế độ admin PEM opt-in) đánh dấu không phát lại: gửi lại cùng khóa trả 409
+`IDEMPOTENCY_RESPONSE_NOT_REPLAYABLE`; private key không thể lấy lại và khóa thành viên không đổi.
 Chưa có luồng phục hồi hoặc xoay khóa; không phê duyệt lại hay sửa thành viên cũ để khắc phục tự động.
 
 ## Giới hạn và kiểm chứng

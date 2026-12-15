@@ -6,7 +6,7 @@ from datetime import UTC, timedelta
 from hashlib import sha256
 from pathlib import Path
 from unittest.mock import patch
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 from alembic import command
@@ -34,6 +34,12 @@ HEADERS = {
 ENDPOINT = "/v1/gateway/message"
 
 
+async def add_idempotency_key(request: httpx.Request) -> None:
+    # Bên gọi mẫu luôn gửi khóa mới cho mỗi lệnh; kiểm thử thiếu/trùng khóa đặt header tường minh.
+    if request.method == "POST" and "idempotency-key" not in request.headers:
+        request.headers["Idempotency-Key"] = str(uuid4())
+
+
 class IngressTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         directory = tempfile.TemporaryDirectory(prefix="napas-receipts-")
@@ -50,11 +56,14 @@ class IngressTests(unittest.IsolatedAsyncioTestCase):
         legacy_patch = patch("modules.ingress.services.messages.get_settings", return_value=Settings(_env_file=None, local_signed_ingress=False))
         legacy_patch.start()
         self.addCleanup(legacy_patch.stop)
-        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://gateway.test")
+        self.client = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://gateway.test", event_hooks={"request": [add_idempotency_key]}
+        )
         self.lookup_requests = []
         self.lookup_statuses = {}
         self.lookup_override = None
         self.lookup_delay = 0
+        self.lookup_failures = []
         self.lookup_settings = Settings(
             _env_file=None, participants_url="http://127.0.0.1:8001", participants_lookup_key="test-only-gateway-key-with-at-least-32-chars"
         )
@@ -62,6 +71,8 @@ class IngressTests(unittest.IsolatedAsyncioTestCase):
         def lookup(request):
             self.lookup_requests.append(request)
             time.sleep(self.lookup_delay)
+            if self.lookup_failures:
+                raise self.lookup_failures.pop(0)
             if isinstance(self.lookup_override, Exception):
                 raise self.lookup_override
             if self.lookup_override is not None:
@@ -392,6 +403,27 @@ class IngressTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.json()["detail"]["code"], "PARTICIPANT_LOOKUP_UNAVAILABLE")
         self.assertNotIn("receipt_id", response.json())
         self.assert_no_receipts()
+
+    async def test_lookup_retries_only_connection_failures_within_deadline(self) -> None:
+        # Pod/node chết trước khi endpoint bị gỡ: lượt kết nối thứ hai sang backend khác vẫn nhận được lệnh.
+        for failure in [httpx.ConnectError("refused"), httpx.ConnectTimeout("no SYN-ACK")]:
+            self.lookup_requests.clear()
+            self.lookup_failures = [failure]
+            body = EXAMPLE.replace(b"DEMO-MSG-001", f"RETRY-{type(failure).__name__}".encode())
+            response = await self.client.post(ENDPOINT, content=body, headers={**HEADERS, "X-Nonce": f"retry-{type(failure).__name__}"})
+            self.assertEqual(response.status_code, 201, response.text)
+            self.assertEqual(len(self.lookup_requests), 3)
+        # Ba lần không kết nối được thì từ chối; lỗi sau khi đã gửi (timeout đọc) không thử lại để không nhân tải.
+        failures = [httpx.ConnectError("a"), httpx.ConnectTimeout("b"), httpx.ConnectError("c")]
+        for failures, attempts in [(failures, 3), ([httpx.ReadTimeout("slow")], 1)]:
+            self.lookup_requests.clear()
+            self.lookup_failures = failures
+            response = await self.client.post(ENDPOINT, content=EXAMPLE, headers={**HEADERS, "X-Nonce": "retry-fail"})
+            self.assertEqual(response.status_code, 503)
+            self.assertEqual(response.json()["detail"]["code"], "PARTICIPANT_LOOKUP_UNAVAILABLE")
+            self.assertEqual(len(self.lookup_requests), attempts)
+        with Session(self.engine) as session:
+            self.assertEqual(session.scalar(select(func.count()).select_from(IngressReceipt)), 2)
 
     async def test_unconfigured_lookup_does_not_persist(self) -> None:
         for changes in [{"participants_url": None}, {"participants_lookup_key": None}]:

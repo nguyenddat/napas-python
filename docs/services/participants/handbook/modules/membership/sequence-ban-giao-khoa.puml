@@ -10,10 +10,10 @@ participant "MemberAccessService" as S
 database "DB toàn cục PostgreSQL\nmember_sessions / participants" as D
 participant "Giải mã escrow\nOpenBao Transit hoặc AES local" as K
 
-C -> R: POST /v1/member/private-key\nOrigin + cookie; không body/query/Transfer-Encoding
+C -> R: POST /v1/member/private-key\nOrigin + cookie + Idempotency-Key; không body/query/Transfer-Encoding
 R -> R: Origin chính xác, không cross-site; kiểm tra request rỗng
 break Request không hợp lệ
-  R --> C: 403 Origin / 422 UNEXPECTED_TARGET
+  R --> C: 400 IDEMPOTENCY_KEY_* / 403 Origin / 422 UNEXPECTED_TARGET
 end
 R -> S: claim_key(token, key)
 S -> D: BEGIN; tìm member từ digest phiên\nexpiry còn hiệu lực, chưa TERMINATED
@@ -21,6 +21,11 @@ break Không có phiên hoặc envelope
   S -> D: ROLLBACK
   R <-- S: Lỗi phiên / không có khóa chờ
   R --> C: 401 / 409; không trả PEM
+end
+S -> D: khóa và tra idempotency_records\n(scope participants:member-private-key, principal member:<code>)
+break Khóa đã dùng cho lần giao thành công
+  S -> D: ROLLBACK
+  R --> C: 409 IDEMPOTENCY_RESPONSE_NOT_REPLAYABLE; không phát lại PEM
 end
 S -> K: decrypt_key(envelope, member UUID); kiểm tra AEAD và Ed25519
 K --> S: PEM hợp lệ hoặc lỗi/timeout
@@ -36,7 +41,7 @@ else Giải mã hợp lệ
     R <-- S: 401 nếu phiên mất; 409 nếu tranh chấp claim/envelope
     R --> C: Lỗi; không trả PEM
   else Cập nhật được
-    S -> D: Xóa envelope; đặt key_claimed_at; COMMIT
+    S -> D: Xóa envelope; đặt key_claimed_at;\nlưu idempotency_records không phát lại (không lưu PEM); COMMIT
     alt Commit lỗi
       S -> D: ROLLBACK; envelope còn nguyên
       R <-- S: Lỗi lưu trữ

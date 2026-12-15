@@ -11,6 +11,10 @@ có [nguồn sequence](sequence-ingress-local.puml) và [SVG](sequence-ingress-l
 freshness/nonce/idempotency và API receipt nội bộ; legacy UNSIGNED chỉ khi opt-out false rõ ràng, không an toàn.
 Profile ngân hàng/NAPAS thật vẫn chưa quyết định; kết quả RECEIVED/PENDING giữ nguyên.
 
+**Cập nhật 15/12/2026:** `POST /v1/gateway/message` bắt buộc `Idempotency-Key` (được ký trong envelope V2) và UETR;
+tách lớp HTTP (khóa phát lại receipt) khỏi lớp nghiệp vụ (MsgId/UETR) và chống replay (nonce).
+Xem [Idempotency-Key](../../../../../handbook/idempotency.md) và [profile ký](profile-local-ed25519.md).
+
 Ingress dự kiến tiếp nhận thông điệp thanh toán từ ngân hàng, kiểm tra cấu trúc,
 gắn correlation ID và bàn giao sang các bước xác thực/chuyển tiếp của gateway.
 

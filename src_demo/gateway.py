@@ -31,7 +31,10 @@ def build_message(transfer: dict) -> bytes:
     add(settlement, "SttlmMtd", "CLRG")
     add(add(settlement, "ClrSys"), "Prtry", "BANK_DEMO")
     transaction = add(message, "CdtTrfTxInf")
-    add(add(transaction, "PmtId"), "EndToEndId", transfer["message_id"])
+    payment = add(transaction, "PmtId")
+    add(payment, "EndToEndId", transfer["message_id"])
+    # UETR (UUIDv4) cố định theo lệnh, là khóa chống trùng nghiệp vụ toàn hệ thống tại NAPAS.
+    add(payment, "UETR", transfer["uetr"])
     add(transaction, "IntrBkSttlmAmt", str(transfer["amount"]), Ccy="VND")
     add(transaction, "ChrgBr", "SHAR")
     add(add(transaction, "Dbtr"), "Nm", transfer["sender_name"])
@@ -45,8 +48,9 @@ def build_message(transfer: dict) -> bytes:
     return tostring(root, encoding="utf-8", xml_declaration=True)
 
 
-def signed_headers(path: str, payload: bytes, content_type: str) -> dict:
-    # Ký profile LOCAL_ED25519_V1 bằng PEM phía server của chính ngân hàng; đọc khóa mỗi lần, lỗi signer không gửi unsigned.
+def signed_headers(path: str, payload: bytes, content_type: str, idempotency_key: str | None = None) -> dict:
+    # Ký envelope LOCAL_ED25519_V2 bằng PEM phía server của chính ngân hàng; đọc khóa mỗi lần, lỗi signer không gửi unsigned.
+    # Mỗi lần gửi (kể cả gửi lại) dùng nonce mới; Idempotency-Key nằm trong nội dung ký, rỗng với API chỉ đọc.
     settings = get_settings()
     headers = {
         "Content-Type": content_type,
@@ -54,6 +58,8 @@ def signed_headers(path: str, payload: bytes, content_type: str) -> dict:
         "X-Nonce": uuid4().hex,
         "X-Timestamp": str(int(datetime.now(UTC).timestamp() * 1000)),
     }
+    if idempotency_key is not None:
+        headers["Idempotency-Key"] = idempotency_key
     if settings.signing_key_file is None:
         return headers
     with settings.signing_key_file.open("rb") as stream:
@@ -64,7 +70,16 @@ def signed_headers(path: str, payload: bytes, content_type: str) -> dict:
     if not isinstance(key, Ed25519PrivateKey):
         raise ValueError
     envelope = "\n".join(
-        ["NAPAS-LOCAL-ED25519-V1", "POST", path, headers["X-Participant-ID"], headers["X-Timestamp"], headers["X-Nonce"], sha256(payload).hexdigest()]
+        [
+            "NAPAS-LOCAL-ED25519-V2",
+            "POST",
+            path,
+            headers["X-Participant-ID"],
+            headers["X-Timestamp"],
+            headers["X-Nonce"],
+            idempotency_key or "",
+            sha256(payload).hexdigest(),
+        ]
     ).encode("ascii")
     headers["X-Signature"] = base64.b64encode(key.sign(envelope)).decode("ascii")
     return headers
@@ -75,15 +90,21 @@ def submit(transfer: dict) -> tuple[str, str | None, str]:
     payload = build_message(transfer)
     # 1. Signer local đọc PEM phía server mỗi lần; cấu hình signer lỗi thì giữ UNKNOWN, không gửi unsigned.
     try:
-        headers = signed_headers("/v1/gateway/message", payload, "application/xml")
+        headers = signed_headers("/v1/gateway/message", payload, "application/xml", transfer["idempotency_key"])
     except (OSError, ValueError, TypeError, UnsupportedAlgorithm):
         return "UNKNOWN", None, "Signer local chưa sẵn sàng; giữ tiền để đối soát."
-    # 2. Gửi bytes đã ký; không tự retry HTTP hoặc suy timeout thành thất bại tài chính.
+    # 2. Gửi bytes đã ký; không suy timeout thành thất bại tài chính. Gửi lại chỉ qua bộ đối soát với cùng Idempotency-Key.
     try:
         with httpx.Client(timeout=settings.gateway_timeout, follow_redirects=False, trust_env=False) as client:
             response = client.post(settings.gateway_url.rstrip("/") + "/v1/gateway/message", content=payload, headers=headers)
-        if response.status_code in {413, 415, 422}:
+        code = error_code(response)
+        # 2.1. Từ chối định dạng/profile/thành viên là cuối cùng; khóa idempotency bị dùng sai là lỗi phía mình, giữ tiền để đối soát.
+        if response.status_code in {413, 415} or (response.status_code == 422 and code != "IDEMPOTENCY_KEY_REUSED"):
             return "REJECTED", None, "Gateway từ chối định dạng thông điệp; đã giải phóng tiền giữ chỗ."
+        # 2.2. MsgId đã được NAPAS tiếp nhận (lớp chống trùng nghiệp vụ): dùng receipt cũ của chính ngân hàng này.
+        if response.status_code == 409 and code == "INGRESS_DUPLICATE_MESSAGE":
+            receipt = str(UUID(response.json()["detail"]["receipt_id"]))
+            return "RECEIVED", receipt, "NAPAS đã tiếp nhận lệnh này trước đó, chờ xử lý; chưa trừ sổ."
         if response.status_code == 201:
             result = response.json()
             if not isinstance(result["receipt_id"], str):
@@ -98,7 +119,15 @@ def submit(transfer: dict) -> tuple[str, str | None, str]:
                 return "RECEIVED", receipt, "NAPAS đã tiếp nhận, chờ xử lý; chưa trừ sổ, người nhận chưa được ghi có."
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         pass
-    return "UNKNOWN", None, "Chưa rõ kết quả gửi; giữ tiền để đối soát, không tự gửi lại."
+    return "UNKNOWN", None, "Chưa rõ kết quả gửi; giữ tiền, bộ đối soát gửi lại cùng Idempotency-Key."
+
+
+def error_code(response: httpx.Response) -> str | None:
+    try:
+        detail = response.json().get("detail")
+    except ValueError:
+        return None
+    return detail.get("code") if isinstance(detail, dict) else None
 
 
 def query_status(receipt_id: str) -> dict | None:
@@ -154,7 +183,7 @@ def account_inquiry(destination_bank: str, account_number: str) -> dict | None:
 def clearing_report(batch_id: str | None) -> dict | None:
     settings = get_settings()
     payload = json.dumps({"batch_id": batch_id} if batch_id else {}, separators=(",", ":")).encode("ascii")
-    # Báo cáo bù trừ của chính ngân hàng, ký LOCAL_ED25519_V1 trên path riêng; gateway lấy danh tính từ chữ ký.
+    # Báo cáo bù trừ của chính ngân hàng, ký LOCAL_ED25519_V2 trên path riêng; gateway lấy danh tính từ chữ ký.
     try:
         headers = signed_headers("/v1/gateway/clearing-report", payload, "application/json")
         if "X-Signature" not in headers:

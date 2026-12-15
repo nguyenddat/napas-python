@@ -12,6 +12,7 @@ from alembic.config import Config
 from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from idempotency_support import keyed_client
 from pydantic import SecretStr, ValidationError
 from sqlalchemy import event, func, select
 from sqlalchemy.exc import SQLAlchemyError
@@ -69,9 +70,7 @@ class MembershipTests(unittest.IsolatedAsyncioTestCase):
             mock = patch(target, return_value=value)
             mock.start()
             self.addCleanup(mock.stop)
-        self.client = httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://participants.test", headers={"X-Admin-Key": ADMIN_KEY}
-        )
+        self.client = keyed_client(transport=httpx.ASGITransport(app=app), base_url="http://participants.test", headers={"X-Admin-Key": ADMIN_KEY})
         self.addAsyncCleanup(self.client.aclose)
 
     async def submit(self, **changes: str) -> str:
@@ -82,6 +81,33 @@ class MembershipTests(unittest.IsolatedAsyncioTestCase):
 
     async def approve(self, identifier: str, code: str = "BANK-A") -> httpx.Response:
         return await self.client.post(f"{APPLICATIONS}/{identifier}/approve", json={"participant_code": code, "reason": "Hồ sơ hợp lệ."})
+
+    async def test_same_idempotency_key_replays_without_second_application_or_review(self) -> None:
+        headers = {"Idempotency-Key": str(uuid4())}
+        first = await self.client.post(APPLICATIONS, json=APPLICATION, headers=headers)
+        replay = await self.client.post(APPLICATIONS, json=APPLICATION, headers=headers)
+        self.assertEqual((first.status_code, replay.status_code, replay.json()), (201, 201, first.json()))
+        self.assertEqual(replay.headers["Idempotent-Replayed"], "true")
+        reused = await self.client.post(APPLICATIONS, json={**APPLICATION, "legal_name": "Khác"}, headers=headers)
+        self.assertEqual((reused.status_code, reused.json()["detail"]["code"]), (422, "IDEMPOTENCY_KEY_REUSED"))
+        with Session(self.engine) as session:
+            self.assertEqual(session.scalar(select(func.count()).select_from(MembershipApplication)), 1)
+        # Hồ sơ đăng ký không có khóa nghiệp vụ duy nhất: khóa mới là một lần nộp mới (chống trùng chỉ ở lớp Idempotency-Key).
+        self.assertEqual((await self.client.post(APPLICATIONS, json=APPLICATION)).status_code, 201)
+        # Duyệt có xuất khóa riêng (opt-in admin) không được phát lại; lần gửi lại cùng khóa nhận 409, không sinh khóa mới.
+        approve = {"Idempotency-Key": str(uuid4())}
+        body = {"participant_code": "BANK-A", "reason": "Hồ sơ hợp lệ."}
+        approved = await self.client.post(f"{APPLICATIONS}/{first.json()['id']}/approve", json=body, headers=approve)
+        self.assertEqual(approved.status_code, 201)
+        self.assertIsNotNone(approved.json()["private_key"])
+        again = await self.client.post(f"{APPLICATIONS}/{first.json()['id']}/approve", json=body, headers=approve)
+        self.assertEqual((again.status_code, again.json()["detail"]["code"]), (409, "IDEMPOTENCY_RESPONSE_NOT_REPLAYABLE"))
+        # Đổi trạng thái gửi lại cùng khóa nhận đúng kết quả, không ghi lịch sử lần hai.
+        status = {"Idempotency-Key": str(uuid4())}
+        change = {"status": "TERMINATED", "reason": "Kiểm thử idempotency"}
+        changed = await self.client.patch("/v1/participants/BANK-A/status", json=change, headers=status)
+        self.assertEqual((await self.client.patch("/v1/participants/BANK-A/status", json=change, headers=status)).json(), changed.json())
+        self.assertEqual(len((await self.client.get("/v1/participants/BANK-A/history")).json()), 2)
 
     async def test_lifecycle_and_audit(self) -> None:
         identifier = await self.submit()
@@ -100,7 +126,7 @@ class MembershipTests(unittest.IsolatedAsyncioTestCase):
             patch("modules.membership.routes.member_access.get_settings", return_value=settings),
         ):
             self.assertEqual((await self.client.put("/v1/member/credentials/BANK-A", json={"password": password})).status_code, 200)
-            async with httpx.AsyncClient(
+            async with keyed_client(
                 transport=httpx.ASGITransport(app=app), base_url="http://participants.test", headers={"Origin": settings.member_origin}
             ) as member:
                 login = await member.post("/v1/member/login", json={"code": "BANK-A", "password": password})
@@ -289,7 +315,7 @@ class MembershipTests(unittest.IsolatedAsyncioTestCase):
             ("PATCH", "/v1/participants/BANK-A/status", {"status": "ACTIVE", "reason": "ok"}),
             ("GET", "/v1/participants/BANK-A/history", None),
         ]
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://participants.test") as client:
+        async with keyed_client(transport=httpx.ASGITransport(app=app), base_url="http://participants.test") as client:
             for method, url, body in requests:
                 self.assertEqual((await client.request(method, url, json=body)).status_code, 401, url)
         response = await self.client.get(APPLICATIONS, headers={"X-Admin-Key": "wrong"})
@@ -356,7 +382,7 @@ class MembershipTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(secret, response.text)
         with patch("core.security.get_settings", return_value=Settings(_env_file=None, admin_key=ADMIN_KEY)):
             self.assertEqual((await self.client.get(path, headers=headers)).status_code, 503)
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://participants.test", headers=headers) as client:
+        async with keyed_client(transport=httpx.ASGITransport(app=app), base_url="http://participants.test", headers=headers) as client:
             self.assertEqual((await client.get("/v1/participants/BANK-A")).status_code, 401)
             self.assertEqual((await client.patch("/v1/participants/BANK-A/status", json={"status": "ACTIVE", "reason": "x"})).status_code, 401)
             self.assertEqual((await client.post(APPLICATIONS, json=APPLICATION)).status_code, 401)
@@ -366,7 +392,7 @@ class MembershipTests(unittest.IsolatedAsyncioTestCase):
         identifier = await self.submit()
         await self.approve(identifier)
         path = "/internal/v1/participants/BANK-A"
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://participants.test") as client:
+        async with keyed_client(transport=httpx.ASGITransport(app=app), base_url="http://participants.test") as client:
             self.assertEqual((await client.get(path, headers={"X-Switching-Key": SWITCHING_KEY})).json()["status"], "INACTIVE")
             self.assertEqual((await client.get(path, headers={"X-Settlement-Key": SETTLEMENT_KEY})).json()["status"], "INACTIVE")
             for headers in [

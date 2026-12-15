@@ -3,6 +3,7 @@ import re
 from datetime import datetime
 from decimal import Decimal
 from hashlib import sha256
+from uuid import UUID
 
 from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
@@ -22,14 +23,16 @@ def failure(status: int, code: str, message: str) -> HTTPException:
 
 
 def signed_bytes(payload: bytes, headers: IngressHeaders, path: str = "/v1/gateway/message") -> bytes:
+    # Envelope V2 ký cả Idempotency-Key (rỗng với API chỉ đọc): đổi khóa sau khi ký sẽ làm hỏng chữ ký.
     return "\n".join(
         [
-            "NAPAS-LOCAL-ED25519-V1",
+            "NAPAS-LOCAL-ED25519-V2",
             "POST",
             path,
             headers.x_participant_id,
             str(headers.x_timestamp),
             headers.x_nonce,
+            headers.idempotency_key or "",
             sha256(payload).hexdigest(),
         ]
     ).encode("ascii")
@@ -70,7 +73,7 @@ def authenticate(payload: bytes, headers: IngressHeaders, received_at: datetime,
     return sha256(pem).hexdigest()
 
 
-def validate_profile(payload: bytes, participant: str, message_id: str) -> None:
+def validate_profile(payload: bytes, participant: str, message_id: str) -> UUID:
     # 4. Sau XSD/chữ ký, kiểm tra tập nghiệp vụ local một lệnh VND, khớp ngân hàng gửi.
     root = etree.fromstring(payload, parser=etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False))
     ns = {"p": NAMESPACE}
@@ -97,3 +100,13 @@ def validate_profile(payload: bytes, participant: str, message_id: str) -> None:
         or not transaction.findtext("p:CdtrAcct/p:Id/p:Othr/p:Id", namespaces=ns)
     ):
         raise failure(422, "UNSUPPORTED_LOCAL_PROFILE", "Nội dung không khớp profile local BANK_DEMO nguyên VND.")
+
+    # 4.1. UETR bắt buộc dạng UUIDv4 chữ thường; là khóa chống trùng nghiệp vụ toàn hệ thống cùng với ngân hàng gửi + MsgId.
+    uetr = transaction.findtext("p:PmtId/p:UETR", namespaces=ns) or ""
+    try:
+        value = UUID(uetr)
+    except ValueError:
+        value = None
+    if value is None or value.version != 4 or str(value) != uetr:
+        raise failure(422, "UNSUPPORTED_LOCAL_PROFILE", "Profile local yêu cầu UETR dạng UUIDv4 chữ thường.")
+    return value

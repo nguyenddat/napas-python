@@ -3,6 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Response
 
+from core.idempotency import Idempotency, respond
 from core.security import require_admin
 
 from ..schemas.membership import (
@@ -27,10 +28,10 @@ type Offset = Annotated[int, Query(ge=0)]
 
 
 @router.post("/membership-applications", response_model=ApplicationResult, status_code=201)
-def submit_application(data: ApplicationCreate, actor: Admin) -> ApplicationResult:
-    # 1. Tiếp nhận hồ sơ hợp lệ từ quản trị viên đã xác thực.
-    # 2. Ghi hồ sơ chờ duyệt và trả kết quả sau commit.
-    return membership.submit_application(data, actor)
+def submit_application(data: ApplicationCreate, actor: Admin, response: Response, idempotency: Idempotency) -> ApplicationResult:
+    # 1. Tiếp nhận hồ sơ hợp lệ từ quản trị viên đã xác thực, kèm Idempotency-Key bắt buộc.
+    # 2. Ghi hồ sơ chờ duyệt và trả kết quả sau commit; gửi lại cùng khóa nhận lại đúng hồ sơ đó.
+    return respond(response, membership.submit_application(data, actor, idempotency.bind("participants:application-submit", actor)))
 
 
 @router.get("/membership-applications", response_model=list[ApplicationResult])
@@ -44,15 +45,15 @@ def get_application(identifier: UUID) -> ApplicationResult:
 
 
 @router.post("/membership-applications/{identifier}/approve", response_model=ApprovalResult, status_code=201)
-def approve_application(identifier: UUID, data: Approval, actor: Admin, response: Response) -> ApprovalResult:
-    result = membership.approve_application(identifier, data, actor)
+def approve_application(identifier: UUID, data: Approval, actor: Admin, response: Response, idempotency: Idempotency) -> ApprovalResult:
+    result = respond(response, membership.approve_application(identifier, data, actor, idempotency.bind("participants:application-approve", actor)))
     response.headers["Cache-Control"] = "no-store"
     return result
 
 
 @router.post("/membership-applications/{identifier}/reject", response_model=ApplicationResult)
-def reject_application(identifier: UUID, data: ReviewDecision, actor: Admin) -> ApplicationResult:
-    return membership.reject_application(identifier, data, actor)
+def reject_application(identifier: UUID, data: ReviewDecision, actor: Admin, response: Response, idempotency: Idempotency) -> ApplicationResult:
+    return respond(response, membership.reject_application(identifier, data, actor, idempotency.bind("participants:application-reject", actor)))
 
 
 @router.get("/participants", response_model=list[ParticipantResult])
@@ -66,8 +67,8 @@ def get_participant(code: ParticipantCode) -> ParticipantResult:
 
 
 @router.patch("/participants/{code}/status", response_model=ParticipantResult)
-def change_status(code: ParticipantCode, data: StatusChange, actor: Admin) -> ParticipantResult:
-    return membership.change_status(code, data, actor)
+def change_status(code: ParticipantCode, data: StatusChange, actor: Admin, response: Response, idempotency: Idempotency) -> ParticipantResult:
+    return respond(response, membership.change_status(code, data, actor, idempotency.bind("participants:status-change", actor)))
 
 
 @router.get("/participants/{code}/history", response_model=list[StatusEventResult])

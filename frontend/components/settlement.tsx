@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { reconciliationSummary } from "@/lib/reconciliation";
 import { Field, FieldLabel } from "@/components/ui/field";
+import { idempotencyKey, settleIdempotency } from "@/lib/idempotency";
 
 type Total = { count: number; amount: number };
 type Obligation = { payable: number; receivable: number; net: number; sent_count: number; received_count: number };
@@ -30,13 +31,13 @@ export function Settlement({ onExpired }: { onExpired: () => void }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  async function request(path: string, data?: object) {
-    const response = await fetch("/api/operator/" + path, {
-      method: data ? "POST" : "GET",
-      headers: { "Content-Type": "application/json" },
-      body: data && !path.endsWith("settle-local") ? JSON.stringify(data) : undefined,
-      cache: "no-store",
-    });
+  async function request(path: string, data?: object, key?: string) {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (data) headers["Idempotency-Key"] = key ?? idempotencyKey(path);
+    // Chốt kỳ và quyết toán không có body: mã yêu cầu nằm ở Idempotency-Key.
+    const body = data && path === "settlement/fundings" ? JSON.stringify(data) : undefined;
+    const response = await fetch("/api/operator/" + path, { method: data ? "POST" : "GET", headers, body, cache: "no-store" });
+    if (data && !key) settleIdempotency(path, response.status);
     if (response.status === 401) onExpired();
     if (response.status === 409) {
       if (path.endsWith("settle-local")) setError("Chưa quyết toán được. Kiểm tra nguồn tiền của từng ngân hàng.");
@@ -62,12 +63,9 @@ export function Settlement({ onExpired }: { onExpired: () => void }) {
       }
       if (path) {
         const data = form ? Object.fromEntries(new FormData(form)) : {};
-        // Giữ mã yêu cầu trên biểu mẫu để thử lại khi mất phản hồi.
-        if (form) {
-          form.dataset.id ??= crypto.randomUUID();
-          data.request_id = form.dataset.id;
-        }
-        const result = await request(path, data.amount ? { ...data, amount: Number(data.amount) } : data);
+        // Giữ Idempotency-Key trên biểu mẫu để thử lại khi mất phản hồi; khóa cũng là mã yêu cầu chốt kỳ/nạp tiền.
+        if (form) form.dataset.id ??= crypto.randomUUID();
+        const result = await request(path, data.amount ? { ...data, amount: Number(data.amount) } : data, form?.dataset.id);
         if (form) {
           delete form.dataset.id;
           form.reset();

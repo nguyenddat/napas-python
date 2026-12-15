@@ -6,7 +6,7 @@
 Thiếu cấu hình trả 503 `INTERNAL_ACCESS_NOT_CONFIGURED`, sai key 401, UUID không tồn tại 404 `RECEIPT_NOT_FOUND`;
 storage lỗi 503 `RECEIPT_STORAGE_UNAVAILABLE`, validation UUID lỗi theo FastAPI.
 Thành công HTTP 200/no-store trả receipt_id, message_id, claimed_participant_id, verification_status=PENDING,
-payload_sha256, payload_base64 và local_security_profile (LOCAL_ED25519_V1 hoặc null).
+payload_sha256, payload_base64 và local_security_profile (`LOCAL_ED25519_V2` nếu receipt có UETR, `LOCAL_ED25519_V1` cho receipt ký trước 15/12/2026, null nếu legacy).
 Không trả provided_signature. XML chứa tài khoản khách hàng, chỉ backend có quyền nhận được.
 
 Route xác thực trước khi gọi service; service mở session đọc repository, không ghi hoặc backfill receipt.

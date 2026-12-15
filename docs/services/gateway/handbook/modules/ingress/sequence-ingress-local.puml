@@ -1,5 +1,5 @@
 @startuml
-title Ingress LOCAL_ED25519_V1: xác thực, kiểm tra thành viên, chống replay và commit nguyên tử
+title Ingress LOCAL_ED25519 envelope V2: xác thực, Idempotency-Key, chống replay/trùng và commit nguyên tử
 hide footbox
 autonumber
 skinparam shadowing false
@@ -8,11 +8,14 @@ actor "Backend ngân hàng gửi" as B
 participant "Gateway route\nmessages" as G
 participant "Ingress service\naccept_message" as S
 participant "Participants HTTP\n/internal/v1/participants" as P
-database "DB toàn cục PostgreSQL\nreceipt / auth / nonce / handoff" as D
+database "DB toàn cục PostgreSQL\nreceipt / auth / nonce / handoff\n/ idempotency_records" as D
 
 note over B,P: Tiền đề: đã phê duyệt, nhận khóa, chứng minh sở hữu khóa và được kích hoạt ACTIVE;\nbackend ngân hàng giữ private key tương ứng public key hiện hành.\nCookie member/operator không xác thực ngân hàng với gateway.
-B -> G: POST /v1/gateway/message\nXML bytes gốc + header + chữ ký
-G -> G: Ghi received_at; đúng một X-Participant-ID;\ncontent type; giới hạn body; trim/kiểm tra mã ngân hàng
+B -> G: POST /v1/gateway/message\nXML bytes gốc + header + chữ ký + Idempotency-Key
+G -> G: Ghi received_at; đúng một X-Participant-ID;\nchuẩn hóa Idempotency-Key; content type; giới hạn body; trim/kiểm tra mã ngân hàng
+break Thiếu hoặc sai định dạng Idempotency-Key
+  G --> B: 400 IDEMPOTENCY_KEY_REQUIRED / IDEMPOTENCY_KEY_INVALID
+end
 break Header/body sai
   G --> B: 413 / 415 / 422 (PARTICIPANT_UNACCEPTABLE cho mã gửi sai); không ghi receipt
 end
@@ -42,11 +45,11 @@ end
 break Public key thiếu hoặc không phải Ed25519
   G --> B: 503 PARTICIPANT_LOOKUP_UNAVAILABLE
 end
-S -> S: Ed25519 trên domain + POST + path + sender + timestamp + nonce\n+ SHA-256 nguyên XML bytes
+S -> S: Ed25519 trên NAPAS-LOCAL-ED25519-V2 + POST + path + sender\n+ timestamp + nonce + Idempotency-Key + SHA-256 nguyên XML bytes
 break Chữ ký sai
   G --> B: 401; không tra cứu bên nhận
 end
-S -> S: 3. Profile local: một giao dịch, BANK_DEMO, nguyên VND
+S -> S: 3. Profile local: một giao dịch, BANK_DEMO, nguyên VND, UETR UUIDv4
 break Profile sai
   G --> B: 422 UNSUPPORTED_LOCAL_PROFILE
 end
@@ -58,36 +61,41 @@ break Bên nhận khác ACTIVE / lookup lỗi
   G --> B: 422 PARTICIPANT_UNACCEPTABLE / 503
 end
 
-S -> D: 5. BEGIN; khóa ghi gateway (pg_advisory_xact_lock, PostgreSQL)
-S -> D: Tìm sender + nonce
-alt Nonce đã có
-  alt Timestamp và payload hash trùng
-    S -> D: Đọc receipt gốc; COMMIT
-    G --> B: 201; cùng receipt_id, RECEIVED/PENDING
-  else Envelope khác
+S -> D: 5. BEGIN; khóa Idempotency-Key, đọc idempotency_records
+break Khóa đã dùng với bytes khác
+  S -> D: ROLLBACK
+  G --> B: 422 IDEMPOTENCY_KEY_REUSED
+end
+S -> D: Khóa sender+nonce; tìm nonce
+alt Nonce đã dùng (kể cả request giống hệt)
+  S -> D: ROLLBACK
+  G --> B: 409 INGRESS_NONCE_REPLAYED
+else Khóa đã có kết quả
+  S -> D: Gắn nonce mới vào receipt cũ; COMMIT
+  G --> B: 201 receipt cũ + Idempotent-Replayed: true
+else Khóa mới
+  S -> D: Khóa sender+MsgId; tìm authorization
+  alt MsgId đã có
     S -> D: ROLLBACK
-    G --> B: 409 INGRESS_NONCE_CONFLICT
-  end
-else Nonce mới
-  S -> D: Tìm authorization theo sender + MsgId
-  alt MsgId đã có, nguyên bytes XML khác
-    S -> D: ROLLBACK
-    G --> B: 409 INGRESS_MESSAGE_CONFLICT
-  else MsgId đã có, bytes trùng
-    S -> D: Gắn nonce mới vào receipt gốc; COMMIT
-    G --> B: 201; cùng receipt_id, RECEIVED/PENDING
-  else Lệnh mới
-    S -> D: INSERT receipt gốc + authorization/key fingerprint\n+ nonce binding + handoff PENDING
-    alt Lỗi ghi/commit
-      S -> D: ROLLBACK cả bốn loại bản ghi
-      G --> B: 503 RECEIPT_STORAGE_UNAVAILABLE; không trả receipt
-    else Commit thành công
-      S -> D: COMMIT
-      G --> B: 201 RECEIVED; verification_status=PENDING
+    G --> B: 409 INGRESS_DUPLICATE_MESSAGE (+ receipt_id)
+  else MsgId mới
+    S -> D: Khóa UETR; tìm UETR
+    alt UETR đã có
+      S -> D: ROLLBACK
+      G --> B: 409 INGRESS_DUPLICATE_UETR (không kèm receipt)
+    else Lệnh mới
+      S -> D: INSERT receipt gốc + authorization/key fingerprint/UETR\n+ nonce binding + handoff PENDING + idempotency_records
+      alt Lỗi ghi/commit
+        S -> D: ROLLBACK toàn bộ
+        G --> B: 503 RECEIPT_STORAGE_UNAVAILABLE; không trả receipt
+      else Commit thành công
+        S -> D: COMMIT
+        G --> B: 201 RECEIVED; verification_status=PENDING
+      end
     end
   end
 end
 note over S,D: Worker poll riêng sau commit; request ingress không gọi bank execution.\nRECEIVED/PENDING không phải ACCEPTED hay quyết toán.
 note over B,S: Retry vẫn tra cứu lại ACTIVE/khóa/freshness (không cache).\nTrạng thái được đánh giá tại lookup, không nguyên tử với commit receipt.
-note over S,P: Profile local của bài tập, không phải giao thức NAPAS thật.\nLegacy khi flag tắt: chỉ kiểm tra mọi mã ngân hàng ACTIVE rồi lưu receipt; không auth/nonce/outbox.
+note over S,P: Profile local của bài tập, không phải giao thức NAPAS thật.\nLegacy khi flag tắt: chỉ kiểm tra mọi mã ngân hàng ACTIVE rồi lưu receipt + idempotency;\nkhông auth/nonce/MsgId/UETR/outbox.
 @enduml

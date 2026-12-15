@@ -1,6 +1,7 @@
 import httpx
 
 from core.settings import get_settings
+from services.settlement.common.http_client import tls_context
 from services.settlement.common.http_errors import failure
 
 
@@ -10,7 +11,7 @@ def require_active(bank: str) -> None:
     if settings.participants_lookup_key is None:
         raise failure(503, "PARTICIPANTS_UNAVAILABLE", "Không kiểm tra được tư cách thành viên.")
     try:
-        with httpx.Client(timeout=settings.timeout, follow_redirects=False, trust_env=False) as client:
+        with httpx.Client(verify=tls_context(), timeout=settings.timeout, follow_redirects=False, trust_env=False) as client:
             response = client.get(
                 settings.participants_url.rstrip("/") + f"/internal/v1/participants/{bank}",
                 headers={"X-Settlement-Key": settings.participants_lookup_key.get_secret_value()},

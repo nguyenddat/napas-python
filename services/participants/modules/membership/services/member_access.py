@@ -10,7 +10,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from common.app_exceptions import AuthException
 from common.type_formatters import utc_now
+from core.idempotency import IdempotencyContext
 from core.settings import get_settings
+from database.idempotency import lookup, remember
 from services.participants.modules.membership.models.membership import Participant
 
 from ..exceptions import MembershipConflictException, MembershipKeyGenerationException, MembershipNotFoundException
@@ -88,7 +90,7 @@ def logout(token: str) -> None:
         MemberAccessRepository(session).revoke(digest=token_digest(token))
 
 
-def claim_key(token: str) -> bytes:
+def claim_key(token: str, idempotency: IdempotencyContext) -> bytes:
     # 1. Thành viên được lấy từ phiên, không nhận mã thành viên từ phía gọi.
     with transaction() as session:
         repository = MemberAccessRepository(session)
@@ -96,6 +98,9 @@ def claim_key(token: str) -> bytes:
         member = repository.find_session(digest, utc_now())
         if member is None:
             raise AuthException("Phiên đăng nhập không hợp lệ hoặc đã hết hạn.")
+        # 1.1. Khóa riêng chỉ giao một lần: gửi lại cùng Idempotency-Key nhận 409 không phát lại, không lưu PEM.
+        request = idempotency.bind("participants:member-private-key", "member:" + member.code)
+        lookup(session, request)
         if not member.key_envelope:
             raise MembershipConflictException("Khóa đã nhận hoặc không còn bản khóa có thể giao.")
         # 2. Xác minh AEAD trước khi xóa; lỗi cấu hình giữ nguyên bản mã.
@@ -108,10 +113,11 @@ def claim_key(token: str) -> bytes:
             if repository.find_session(digest, utc_now()) is None:
                 raise AuthException("Phiên đăng nhập không hợp lệ hoặc đã hết hạn.")
             raise MembershipConflictException("Khóa đã được nhận bởi yêu cầu khác.")
+        remember(session, request, 200, None, replayable=False)
     return pem
 
 
-def request_key_challenge(token: str) -> KeyChallenge:
+def request_key_challenge(token: str, idempotency: IdempotencyContext) -> tuple[KeyChallenge, bool]:
     # 1. Ràng buộc thành viên với phiên và điều kiện giao khóa; nhánh admin cần opt-in rõ ràng.
     with transaction() as session:
         repository = MemberAccessRepository(session)
@@ -120,6 +126,10 @@ def request_key_challenge(token: str) -> KeyChallenge:
         member = repository.find_session(digest, now)
         if member is None:
             raise AuthException("Phiên đăng nhập không hợp lệ hoặc đã hết hạn.")
+        # 1.1. Cùng Idempotency-Key phát lại challenge đã cấp thay vì thay challenge mới.
+        request = idempotency.bind("participants:member-key-challenge", "member:" + member.code)
+        if stored := lookup(session, request):
+            return KeyChallenge.model_validate(stored.body), True
         delivery_allowed = member.key_claimed_at is not None or (get_settings().allow_admin_key_export and member.key_envelope is None)
         if not delivery_allowed or not member.public_key or member.key_registered_at is not None:
             raise MembershipConflictException("Cần nhận khóa hoặc bật chế độ giao qua quản trị; chỉ đăng ký sở hữu một lần.")
@@ -132,10 +142,11 @@ def request_key_challenge(token: str) -> KeyChallenge:
         expires_at = min(now + timedelta(minutes=5), member_session.expires_at)
         repository.set_challenge(digest, challenge, expires_at)
         result = KeyChallenge(challenge=challenge, expires_at=expires_at)
-    return result
+        remember(session, request, 200, result.model_dump(mode="json"))
+    return result, False
 
 
-def prove_key(token: str, data: KeyProof) -> None:
+def prove_key(token: str, data: KeyProof, idempotency: IdempotencyContext) -> bool:
     # 1. Chỉ xác minh bằng public key lưu trong DB; không nhận khóa hoặc thành viên đích.
     with transaction() as session:
         repository = MemberAccessRepository(session)
@@ -144,6 +155,10 @@ def prove_key(token: str, data: KeyProof) -> None:
         member = repository.find_session(digest, now)
         if member is None:
             raise AuthException("Phiên đăng nhập không hợp lệ hoặc đã hết hạn.")
+        # 1.1. Gửi lại cùng Idempotency-Key sau khi đã đăng ký thì phát lại thành công, không đánh giá lại challenge đã tiêu thụ.
+        request = idempotency.bind("participants:member-key-registration", "member:" + member.code)
+        if lookup(session, request):
+            return True
         member_session = repository.key_session(digest, now)
         allow_admin_export = get_settings().allow_admin_key_export
         delivery_allowed = member.key_claimed_at is not None or (allow_admin_export and member.key_envelope is None)
@@ -173,3 +188,5 @@ def prove_key(token: str, data: KeyProof) -> None:
         if repository.register_key(member, digest, data.challenge, utc_now(), allow_admin_export=allow_admin_export) is None:
             raise MembershipConflictException("Bằng chứng sở hữu khóa không hợp lệ hoặc đã hết hạn.")
         repository.set_challenge(digest, None, None)
+        remember(session, request, 200, {"registered": True})
+    return False

@@ -18,6 +18,11 @@ Upgrade lại tái dựng backlog từ proof; payment/bank idempotency vẫn ph�
 
 Tất cả endpoint cần `X-Internal-Key` khớp `NAPAS_INTERNAL_KEY`; chỉ backend, không expose proxy browser.
 Thiếu config 503, sai key 401; storage lỗi 503. POST thành công 200.
+Mọi POST bắt buộc `Idempotency-Key` (thiếu/sai 400; cùng khóa khác nội dung 422), principal `switching.worker`;
+kết quả được lưu cùng transaction với thay đổi outbox, gửi lại cùng khóa nhận đúng kết quả kèm `Idempotent-Replayed: true`.
+Worker dùng khóa ngẫu nhiên mới cho mỗi lần claim (gửi lại cùng khóa nhận đúng lease đã cấp, không giữ thêm việc; claim
+không có việc thì không lưu) và khóa `uuid5("handoff-result:<lease_token>")` cho ack vì một lease chỉ có một kết quả.
+Xem [Idempotency-Key](../../../../../handbook/idempotency.md).
 
 | Endpoint | Nội dung |
 | --- | --- |
@@ -86,8 +91,12 @@ HTTP app switching không tự tạo worker. Chạy terminal riêng:
 uv run --locked --directory services/switching python worker.py
 ```
 
-`/ready` gateway kiểm tra bảng receipt/auth/nonce/handoff và participants khi signed;
-switching kiểm tra bảng switching, quyền local đã cấu hình và ba upstream qua key.
+`/ready` gateway chỉ kiểm tra cấu hình và bảng receipt/auth/nonce/handoff; `/ready/dependencies` thêm tra cứu participants.
+Switching tương tự: `/ready` chỉ bảng và quyền local, `/ready/dependencies` thêm gateway/participants qua key.
+Worker claim liên tục khi còn việc, chỉ chờ `NAPAS_SWITCHING_HANDOFF_WORKER_IDLE_SECONDS` (mặc định 1 giây) khi outbox rỗng hoặc lỗi;
+có thể chạy nhiều bản song song (Kubernetes dùng KEDA theo backlog). Trong một tiến trình, `NAPAS_SWITCHING_HANDOFF_WORKER_CONCURRENCY`
+(mặc định 1, tối đa 16; Kubernetes đặt 8) là số luồng claim song song: mỗi luồng giữ lease riêng, SKIP LOCKED bảo đảm không trùng receipt;
+SIGTERM chỉ ngừng claim mới, việc đang chạy được ack rồi mới thoát. Số luồng không vượt pool DB mỗi tiến trình.
 Readiness không chứng minh worker đang chạy, hàng đợi không tồn hoặc đủ nguồn settlement.
 Tra cứu outbox theo receipt ID bằng API key nội bộ, tra cứu payment qua operator API;
 nếu FAILED, kiểm tra last_error/payment/adapter, sửa nguyên nhân rồi POST retry cùng receipt.

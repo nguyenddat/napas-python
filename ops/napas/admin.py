@@ -1,6 +1,7 @@
 import argparse
 import os
 import sys
+from uuid import uuid4
 
 import httpx
 
@@ -8,11 +9,19 @@ PARTICIPANTS = os.environ.get("NAPAS_ADMIN_PARTICIPANTS_URL", "http://participan
 NAMES = {"BANK_A": "Ngân hàng mô phỏng A", "BANK_B": "Ngân hàng mô phỏng B"}
 
 
+def add_idempotency_key(request: httpx.Request) -> None:
+    # Mỗi lệnh ghi của công cụ là một thao tác mới với Idempotency-Key riêng; chạy lại công cụ dựa vào kiểm tra trạng thái hiện có.
+    if request.method in {"POST", "PATCH"} and "idempotency-key" not in request.headers:
+        request.headers["Idempotency-Key"] = str(uuid4())
+
+
 def client() -> httpx.Client:
     key = os.environ.get("NAPAS_PARTICIPANTS_ADMIN_KEY")
     if not key:
         raise SystemExit("Thiếu NAPAS_PARTICIPANTS_ADMIN_KEY.")
-    return httpx.Client(base_url=PARTICIPANTS, headers={"X-Admin-Key": key}, timeout=15, trust_env=False)
+    return httpx.Client(
+        base_url=PARTICIPANTS, headers={"X-Admin-Key": key}, timeout=15, trust_env=False, event_hooks={"request": [add_idempotency_key]}
+    )
 
 
 def participant(admin: httpx.Client, code: str) -> dict | None:

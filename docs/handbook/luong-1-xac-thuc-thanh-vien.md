@@ -29,15 +29,18 @@ Cookie member chỉ dùng cho portal và nhận khóa. Cookie operator/admin key
 
 ## Quyết định tại ranh giới nhận message
 
-1. Ngân hàng ký nguyên bytes XML V08 gửi bằng `POST /v1/gateway/message`.
+1. Ngân hàng ký nguyên bytes XML V08 (bắt buộc UETR UUIDv4) gửi bằng `POST /v1/gateway/message` kèm header `Idempotency-Key`.
 2. Gateway kiểm tra schema/header, content type/giới hạn body và XSD/parser an toàn trước ghi DB.
 3. Với profile ký bật, gateway kiểm tra header và timestamp ±300 giây, rồi đọc sender ACTIVE/current public key qua
    [tra cứu nội bộ](../services/participants/handbook/modules/membership/api-tra-cuu-noi-bo.md) bằng lookup key chỉ đọc
    (gateway không giữ admin key participants); lỗi registry từ chối, không tin khóa do request tự khai.
 4. Gateway verify Ed25519 (`DbtrAgt` đã được kiểm tra khớp sender ở bước 2), kiểm tra một message BANK_DEMO nguyên VND,
    rồi tra cứu ngân hàng nhận: khác ACTIVE trả một 422 chung, không nêu bên nào.
-5. Trong transaction giữ khóa ghi gateway (`pg_advisory_xact_lock`, PostgreSQL): kiểm tra sender+nonce và sender+MsgId, rồi commit receipt/auth/nonce/handoff nguyên tử.
-   Retry trùng trả cùng receipt, conflict rollback; lỗi commit không được trả thành công.
+5. Trong transaction giữ khóa theo thứ tự Idempotency-Key → sender+nonce → sender+MsgId → UETR (advisory PostgreSQL),
+   rồi commit receipt/auth/nonce/handoff/bản ghi idempotency nguyên tử. **Cập nhật 15/12/2026:** gửi lại cùng khóa + cùng bytes
+   (nonce mới) trả lại receipt cũ kèm `Idempotent-Replayed: true`; nonce đã dùng luôn 409 `INGRESS_NONCE_REPLAYED`;
+   khóa mới nhưng MsgId cũ 409 `INGRESS_DUPLICATE_MESSAGE` kèm `receipt_id`; UETR cũ 409 `INGRESS_DUPLICATE_UETR`.
+   Lỗi commit không được trả thành công. Xem [Idempotency-Key](idempotency.md).
 6. Kết thúc luồng ở HTTP201 RECEIVED/PENDING. Không gọi execution hoặc quyết toán trong request này.
 
 [PlantUML chuẩn](../services/gateway/handbook/modules/ingress/sequence-ingress-local.puml)
@@ -49,19 +52,20 @@ Profile **LOCAL_ED25519** envelope V2 (từ 15/12/2026, thay V1 bảy dòng), kh
 Nội dung ASCII có tám dòng LF, không LF cuối:
 
 ```text
-NAPAS-LOCAL-ED25519-V1
+NAPAS-LOCAL-ED25519-V2
 POST
 /v1/gateway/message
 <X-Participant-ID đã trim>
 <X-Timestamp ms dạng decimal chuẩn sau parse>
 <X-Nonce đã trim>
+<Idempotency-Key UUID chữ thường; rỗng với API chỉ đọc>
 <SHA-256 hex chữ thường của nguyên bytes XML thực gửi>
 ```
 
 X-Signature là base64 chuẩn của signature Ed25519 64 byte; không canonicalize hoặc serialize lại XML.
 Sender code và nonce giới hạn ASCII theo [profile đầy đủ](../services/gateway/handbook/modules/ingress/profile-local-ed25519.md).
-Đổi bytes/path/danh tính làm chữ ký không còn hợp lệ. Sau freshness window, retry phải ký lại cùng bytes/MsgId
-với timestamp/nonce mới, không tạo XML/ý định khách hàng khác chỉ vì mất response.
+Đổi bytes/path/danh tính/Idempotency-Key làm chữ ký không còn hợp lệ. Retry phải ký lại cùng bytes/MsgId/UETR và cùng
+Idempotency-Key với timestamp/nonce mới, không tạo XML/ý định khách hàng khác chỉ vì mất response.
 
 ## Lỗi và bằng chứng
 
@@ -73,7 +77,9 @@ với timestamp/nonce mới, không tạo XML/ý định khách hàng khác ch�
 | Key khác, raw bytes bị đổi, signature thiếu/sai, timestamp cũ/tương lai ngoài cửa sổ | 401 |
 | Thiếu cấu hình lookup (`PARTICIPANT_LOOKUP_NOT_CONFIGURED`), lỗi HTTP/timeout/khóa registry thiếu hoặc không parse được (`PARTICIPANT_LOOKUP_UNAVAILABLE`) | 503 |
 | XML/header/profile sai | 413/415/422 hoặc 401 theo ranh giới schema/signature thực tế |
-| Sender+nonce đổi envelope hoặc sender+MsgId đổi nguyên XML bytes | 409, rollback |
+| Thiếu/sai `Idempotency-Key` | 400 `IDEMPOTENCY_KEY_REQUIRED` / `IDEMPOTENCY_KEY_INVALID` |
+| Cùng `Idempotency-Key`, bytes khác | 422 `IDEMPOTENCY_KEY_REUSED`, rollback |
+| Nonce đã dùng; MsgId hoặc UETR đã có | 409 `INGRESS_NONCE_REPLAYED` / `INGRESS_DUPLICATE_MESSAGE` (+`receipt_id`) / `INGRESS_DUPLICATE_UETR`, rollback |
 | Ghi/commit lỗi | 503, rollback receipt/auth/nonce/handoff |
 
 Auth evidence giữ key fingerprint và receipt gốc; `verification_status` vẫn PENDING theo hợp đồng hiện có,

@@ -13,6 +13,7 @@ import test_member_access
 import test_membership
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from idempotency_support import fresh_context
 from sqlalchemy import event, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -92,7 +93,7 @@ class KmsMembershipTests(unittest.IsolatedAsyncioTestCase):
 
         def claim(_):
             try:
-                return member_access.claim_key(token)
+                return member_access.claim_key(token, fresh_context())
             except Exception as error:
                 return error.status_code
 
@@ -115,7 +116,12 @@ class KmsMembershipTests(unittest.IsolatedAsyncioTestCase):
 
         def approve(_):
             try:
-                membership.approve_application(UUID(identifier), Approval(participant_code="BANK-A", reason="test"), "participants.admin")
+                membership.approve_application(
+                    UUID(identifier),
+                    Approval(participant_code="BANK-A", reason="test"),
+                    "participants.admin",
+                    fresh_context().bind("t", "participants.admin"),
+                )
                 return 201
             except Exception as error:
                 return error.status_code

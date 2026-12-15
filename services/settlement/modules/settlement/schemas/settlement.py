@@ -8,7 +8,11 @@ type Money = Annotated[StrictInt, Field(gt=0, le=999_999_999_999)]
 
 
 class FundingCreate(BaseModel):
+    # Mã nạp tiền lấy từ header Idempotency-Key, không nhận trong body.
     model_config = ConfigDict(extra="forbid")
-    request_id: UUID
     bank: BankCode
     amount: Money
+
+
+class FundingRequest(FundingCreate):
+    request_id: UUID

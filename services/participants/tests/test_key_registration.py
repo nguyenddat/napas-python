@@ -8,6 +8,7 @@ from uuid import UUID
 import test_member_access
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from idempotency_support import fresh_context
 from sqlalchemy import delete, event, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -229,7 +230,7 @@ class KeyRegistrationTests(unittest.IsolatedAsyncioTestCase):
 
         def prove(_):
             try:
-                member_access.prove_key(token, KeyProof(**proof))
+                member_access.prove_key(token, KeyProof(**proof), fresh_context())
                 return 200
             except Exception as error:
                 return error.status_code

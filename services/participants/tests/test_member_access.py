@@ -4,10 +4,12 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from unittest.mock import patch
+from uuid import uuid4
 
 import httpx
 import test_membership
 from cryptography.hazmat.primitives import serialization
+from idempotency_support import fresh_context, keyed_client
 from pydantic import SecretStr
 from sqlalchemy import delete, event, select
 from sqlalchemy.exc import SQLAlchemyError
@@ -15,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from common.type_formatters import utc_now
 from core.settings import Settings
+from database.idempotency import IdempotencyRecord
 from main import app
 from modules.membership.services import member_access
 from services.participants.modules.membership.models.membership import MemberSession, Participant
@@ -45,7 +48,7 @@ class MemberAccessTests(unittest.IsolatedAsyncioTestCase):
             mock = patch(target, return_value=settings)
             mock.start()
             self.addCleanup(mock.stop)
-        self.member = httpx.AsyncClient(
+        self.member = keyed_client(
             transport=httpx.ASGITransport(app=app), base_url="http://participants.test", headers={"Origin": "http://portal.test"}
         )
         self.addAsyncCleanup(self.member.aclose)
@@ -98,8 +101,15 @@ class MemberAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("password", me.text)
         self.assertEqual((await self.member.post("/v1/member/private-key", json={"code": "BANK-B"})).status_code, 422)
         self.assertEqual((await self.member.post("/v1/member/private-key?code=BANK-B")).status_code, 422)
-        download = await self.member.post("/v1/member/private-key")
+        claim_key = {"Idempotency-Key": str(uuid4())}
+        download = await self.member.post("/v1/member/private-key", headers=claim_key)
         self.assertEqual(download.status_code, 200)
+        # Gửi lại cùng khóa không phát lại PEM: khóa riêng chỉ giao một lần và không lưu trong bản ghi idempotency.
+        again = await self.member.post("/v1/member/private-key", headers=claim_key)
+        self.assertEqual((again.status_code, again.json()["detail"]["code"]), (409, "IDEMPOTENCY_RESPONSE_NOT_REPLAYABLE"))
+        with Session(self.engine) as session:
+            record = session.scalar(select(IdempotencyRecord).where(IdempotencyRecord.scope == "participants:member-private-key"))
+            self.assertEqual((record.principal, record.replayable, record.response_body), ("member:BANK-A", False, None))
         self.assertEqual(download.headers["content-type"], "application/octet-stream")
         self.assertEqual(download.headers["content-disposition"], 'attachment; filename="napas-private-key.pem"')
         self.assertEqual(download.headers["cache-control"], "no-store")
@@ -126,7 +136,7 @@ class MemberAccessTests(unittest.IsolatedAsyncioTestCase):
 
         def claim():
             try:
-                return member_access.claim_key(token)
+                return member_access.claim_key(token, fresh_context())
             except Exception as error:
                 return error
 
@@ -283,7 +293,7 @@ class MemberAccessTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response.status_code, 403)
                 self.assertEqual(response.json()["detail"]["code"], "ORIGIN_REJECTED")
         self.assertEqual((await self.member.get("/v1/member/me")).json()["key_status"], "AVAILABLE")
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://participants.test") as anonymous:
+        async with keyed_client(transport=httpx.ASGITransport(app=app), base_url="http://participants.test") as anonymous:
             self.assertEqual((await anonymous.get("/v1/member/me")).status_code, 401)
             response = await anonymous.post("/v1/member/private-key", headers={"Origin": "http://portal.test"})
             self.assertEqual(response.status_code, 401)

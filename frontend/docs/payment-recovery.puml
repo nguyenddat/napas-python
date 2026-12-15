@@ -16,9 +16,9 @@ end note
 opt Mất phản hồi khi tạo lệnh, chưa biết payment_id
   B --> U: Giữ receipt_id, không tự gửi lại
   U -> B: Thử lại với cùng mã tiếp nhận
-  B -> N: POST /api/operator/payments\n{receipt_id, local_demo_authorized: true}
-  N -> S: POST /v1/payments
-  S -> D: Tra theo receipt_id trước khi tạo lệnh
+  B -> N: POST /api/operator/payments\n{receipt_id, local_demo_authorized: true}\ncùng Idempotency-Key (giữ tới khi nhận HTTP < 500)
+  N -> S: POST /v1/payments + Idempotency-Key
+  S -> D: Khóa đã lưu thì phát lại (Idempotent-Replayed);\nchưa có thì tra theo receipt_id trước khi tạo lệnh
   S --> N: Trả lệnh đã có hoặc xử lý theo luồng tạo mới
   N --> B: 200 Payment nếu có kết quả, kể cả UNKNOWN
 end
@@ -40,13 +40,14 @@ loop Mỗi lần người dùng tra cứu hoặc cập nhật
 end
 opt Lệnh đang PROCESSING hoặc UNKNOWN
   U -> B: Đối soát lại với ngân hàng
-  B -> N: POST /api/operator/payments/{id}/reconcile\nKhông body
-  N -> S: POST /v1/payments/{id}/reconcile
+  B -> N: POST /api/operator/payments/{id}/reconcile\nKhông body; Idempotency-Key theo payments:reconcile:<id>
+  N -> S: POST /v1/payments/{id}/reconcile + Idempotency-Key
+  note right of S: Khóa đã lưu: phát lại kết quả, không gọi ngân hàng
   S -> D: Đọc lại lệnh và kết thúc transaction đọc
   alt Đã có ACCEPTED hoặc REJECTED
     S --> N: 200 Payment, không gửi lại
   else Còn PROCESSING hoặc UNKNOWN
-    S -> A: POST /internal/switch/credits\nkhóa riêng ngân hàng nhận, cùng payment_id và chỉ thị đã lưu
+    S -> A: POST /internal/switch/credits\nkhóa riêng ngân hàng nhận, cùng payment_id và chỉ thị đã lưu\nIdempotency-Key = uuid5("bank-credit:<payment_id>")
     A -> L: Tra bằng chứng chống trùng\nChỉ thực hiện nếu chưa ghi nhận
     L --> A: Bằng chứng cũ hoặc COMMIT riêng
     alt Bằng chứng hợp lệ

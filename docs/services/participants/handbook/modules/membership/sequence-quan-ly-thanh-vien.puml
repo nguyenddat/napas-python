@@ -10,13 +10,22 @@ participant "MembershipService\n+ repository / crypto" as S
 database "DB toàn cục PostgreSQL\nbảng membership" as D
 participant "OpenBao Transit local\n(nếu cấu hình)" as K
 
-A -> P: POST /v1/membership-applications
-P -> P: X-Admin-Key + validation
-break Thiếu/sai quyền hoặc dữ liệu
-  P --> A: 503 thiếu cấu hình / 401 / 422; không ghi DB
+note over A,D: Mọi mutation dưới đây bắt buộc Idempotency-Key (principal participants.admin);\ntra và lưu idempotency_records trong cùng transaction nghiệp vụ.
+A -> P: POST /v1/membership-applications + Idempotency-Key
+P -> P: X-Admin-Key + validation + khóa UUID
+break Thiếu/sai quyền, dữ liệu hoặc khóa
+  P --> A: 503 thiếu cấu hình / 401 / 400 IDEMPOTENCY_KEY_* / 422; không ghi DB
 end
-P -> S: submit_application(data, actor)
-S -> D: BEGIN; INSERT hồ sơ PENDING; flush
+P -> S: submit_application(data, actor, key)
+S -> D: BEGIN; khóa idempotency; tra idempotency_records
+alt Đã lưu cho khóa
+  S -> D: COMMIT
+  P --> A: 201 hồ sơ cũ + Idempotent-Replayed: true
+else Cùng khóa, body khác
+  S -> D: ROLLBACK
+  P --> A: 422 IDEMPOTENCY_KEY_REUSED
+end
+S -> D: INSERT hồ sơ PENDING + idempotency_records; flush
 alt Ghi hoặc commit lỗi
   S -> D: ROLLBACK
   P <-- S: Lỗi lưu trữ an toàn
@@ -28,10 +37,18 @@ else Commit thành công
 end
 
 == Phê duyệt là request quản trị riêng ==
-A -> P: POST /v1/membership-applications/{id}/approve
-P -> P: Kiểm tra quyền + schema
-P -> S: approve_application(id, code, reason)
-S -> D: BEGIN; đọc hồ sơ; UPDATE nếu còn PENDING
+A -> P: POST /v1/membership-applications/{id}/approve + Idempotency-Key
+P -> P: Kiểm tra quyền + schema + khóa
+P -> S: approve_application(id, code, reason, key)
+S -> D: BEGIN; khóa idempotency; tra idempotency_records
+alt Đã lưu, phát lại được (private_key=null)
+  S -> D: COMMIT
+  P --> A: 201 kết quả cũ + Idempotent-Replayed: true; không sinh khóa
+else Đã lưu nhưng kết quả từng chứa private_key
+  S -> D: ROLLBACK
+  P --> A: 409 IDEMPOTENCY_RESPONSE_NOT_REPLAYABLE
+end
+S -> D: đọc hồ sơ; UPDATE nếu còn PENDING
 break Không tồn tại / đã review
   S -> D: ROLLBACK
   P <-- S: MEMBERSHIP_NOT_FOUND / MEMBERSHIP_CONFLICT
@@ -59,7 +76,7 @@ alt Sinh khóa / mã hóa / KMS / ghi / commit lỗi
   P <-- S: Lỗi an toàn
   P --> A: 503; không trả PEM
 else Thành công
-  S -> D: Lưu public key + envelope nếu có; INSERT lịch sử
+  S -> D: Lưu public key + envelope nếu có; INSERT lịch sử;\nlưu idempotency_records (replayable=false nếu trả PEM)
   S -> D: COMMIT
   P <-- S: ApprovalResult
   P --> A: 201 INACTIVE; private_key=null khi có escrow
@@ -67,7 +84,7 @@ else Thành công
 end
 
 == Từ chối / đổi trạng thái là mutation khác ==
-A -> P: POST .../{id}/reject hoặc PATCH /v1/participants/{code}/status
+A -> P: POST .../{id}/reject hoặc PATCH /v1/participants/{code}/status\n+ Idempotency-Key (đã lưu thì phát lại, khác body 422)
 P -> S: Quyền quản trị; quyết định + lý do
 S -> D: BEGIN; kiểm tra trạng thái và bảng chuyển trạng thái
 opt Chuyển sang ACTIVE
@@ -79,7 +96,7 @@ alt Điều kiện sai / chưa chứng minh khóa / thua cạnh tranh / storage 
   P <-- S: Lỗi an toàn
   P --> A: 404 / 409 / 503
 else Hợp lệ
-  S -> D: Lưu quyết định hoặc lịch sử đổi trạng thái; COMMIT
+  S -> D: Lưu quyết định hoặc lịch sử đổi trạng thái + idempotency_records; COMMIT
   P <-- S: Kết quả đã commit
   P --> A: 200
 end

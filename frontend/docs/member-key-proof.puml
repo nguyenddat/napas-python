@@ -17,16 +17,16 @@ B -> B: Tách PEM PKCS#8, importKey(Ed25519, chỉ sign)
 break Tệp sai hoặc trình duyệt không hỗ trợ Ed25519
   B -> U: Báo lỗi, không gọi máy chủ
 end
-B -> N: POST /api/member/key-challenge\nKhông body, không query
+B -> N: POST /api/member/key-challenge\nKhông body, không query; Idempotency-Key
 break Sai Origin, cross-site hoặc có dữ liệu đích
   N --> B: 403 hoặc 422, không chuyển tiếp
 end
-N -> S: POST /v1/member/key-registration/challenge\nOrigin và napas_member_session
+N -> S: POST /v1/member/key-registration/challenge\nOrigin, napas_member_session và Idempotency-Key
 S -> D: Kiểm tra phiên, đã claim, chưa đăng ký; lưu challenge 5 phút
 S --> N: 200 challenge, expires_at hoặc 401/409
 N --> B: Chuyển nguyên trạng thái, no-store
 B -> B: sign(Ed25519, byte ASCII của challenge)
-B -> N: POST /api/member/key-registration\n{challenge, signature base64}
+B -> N: POST /api/member/key-registration\n{challenge, signature base64}\nIdempotency-Key theo key-registration:<challenge>
 break Sai Origin hoặc cross-site
   N --> B: 403
 end

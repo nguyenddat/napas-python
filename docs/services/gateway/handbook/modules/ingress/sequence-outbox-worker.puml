@@ -11,10 +11,16 @@ participant "Switching payment service" as S
 actor "Vận hành backend có quyền" as O
 
 note over W,G: Poll nền độc lập với response ingress; không có broker.\nMọi mũi tên HTTP là request đồng bộ, không giữ DB transaction xuyên HTTP.
-loop Mỗi vòng tối đa một claim, chờ 1 giây sau vòng
-  W -> G: POST /v1/gateway/handoffs/claim + X-Internal-Key
-  G -> G: Xác thực key; 503 thiếu cấu hình / 401 sai key
-  G -> D: BEGIN; khóa ghi gateway; tìm PENDING đến hạn hoặc LEASED hết hạn
+note over W: HANDOFF_WORKER_CONCURRENCY luồng (mặc định 1) chạy cùng vòng lặp dưới đây;\nmỗi luồng giữ lease riêng, SKIP LOCKED nên không hai luồng nhận cùng receipt.
+loop Mỗi luồng một claim mỗi vòng; còn việc thì claim tiếp ngay, outbox rỗng/lỗi thì chờ idle (mặc định 1 giây)
+  W -> G: POST /v1/gateway/handoffs/claim + X-Internal-Key\n+ Idempotency-Key ngẫu nhiên mỗi lần claim
+  G -> G: Xác thực key; 503 thiếu cấu hình / 401 sai key; 400 thiếu Idempotency-Key
+  G -> D: BEGIN; khóa + đọc idempotency_records
+  alt Khóa đã có kết quả (worker gửi lại sau mất phản hồi)
+    G -> D: COMMIT
+    G --> W: 200 đúng lease đã cấp + Idempotent-Replayed
+  end
+  G -> D: SELECT PENDING đến hạn hoặc LEASED hết hạn\nFOR UPDATE SKIP LOCKED (bỏ qua dòng worker khác đang giữ)
   alt Không có việc
     G -> D: COMMIT
     G --> W: 200 null
@@ -22,15 +28,23 @@ loop Mỗi vòng tối đa một claim, chờ 1 giây sau vòng
     G -> D: FAILED + mã hết lượt; COMMIT
     G --> W: 200 null; giữ receipt/payment để đối soát
   else Còn lượt
-    G -> D: LEASED; attempts += 1; token mới; expiry +120 giây; COMMIT
+    G -> D: LEASED; attempts += 1; token mới; expiry +120 giây;\nlưu idempotency_records; COMMIT
     G --> W: Receipt ID + lease token
     W -> S: Tìm payment theo receipt; tạo mới hoặc reconcile cùng ID
     ref over W,S: Xem sequence-thanh-toan.puml; commit ý định/bằng chứng,\nUNKNOWN không bỏ hold; không tạo lệnh khác khi retry
     S --> W: ACCEPTED / REJECTED / UNKNOWN / PROCESSING hoặc lỗi
-    W -> G: POST .../{receipt_id}/result + key + lease token
-    G -> D: BEGIN; khóa ghi gateway; đọc job và kiểm tra fencing
+    W -> G: POST .../{receipt_id}/result + key + lease token\n+ Idempotency-Key = uuid5("handoff-result:" + lease_token)
+    G -> D: BEGIN; khóa + đọc idempotency_records
+    alt Cùng khóa, cùng nội dung đã lưu
+      G -> D: COMMIT
+      G --> W: 200 kết quả đã lưu + Idempotent-Replayed
+    else Cùng khóa, nội dung khác
+      G -> D: ROLLBACK
+      G --> W: 422 IDEMPOTENCY_KEY_REUSED
+    end
+    G -> D: SELECT job FOR UPDATE; kiểm tra fencing
     alt Ack DELIVERED lặp cùng token/payment/bằng chứng đã ghi
-      G -> D: COMMIT không ghi thêm
+      G -> D: lưu idempotency_records; COMMIT, không đổi outbox
       G --> W: 200 kết quả cũ
     else Token cũ / lease hết hạn / không còn LEASED
       G -> D: ROLLBACK
@@ -46,7 +60,7 @@ loop Mỗi vòng tối đa một claim, chờ 1 giây sau vòng
       else Lỗi xử lý 400/404/422 hoặc hết lượt
         G -> D: FAILED + last_error; giữ IDs đã biết
       end
-      G -> D: COMMIT
+      G -> D: lưu idempotency_records; COMMIT
       G --> W: 200 delivery state
     end
   end
@@ -56,13 +70,13 @@ O -> G: GET /v1/gateway/handoffs/{receipt_id} + key
 G -> D: BEGIN đọc trạng thái; COMMIT
 G --> O: Delivery, attempts, lỗi và payment ID nếu có
 O -> O: Đối soát payment/adapter; sửa nguyên nhân
-O -> G: POST .../{receipt_id}/retry + key
-G -> D: BEGIN; khóa ghi gateway; chỉ cho FAILED
+O -> G: POST .../{receipt_id}/retry + key + Idempotency-Key
+G -> D: BEGIN; SELECT job FOR UPDATE; chỉ cho FAILED
 alt Job không có / chưa FAILED
   G -> D: ROLLBACK
   G --> O: 404 / 409
 else Cho requeue
-  G -> D: PENDING, attempts=0, đến hạn ngay, bỏ token; COMMIT
+  G -> D: PENDING, attempts=0, đến hạn ngay, bỏ token;\nlưu idempotency_records; COMMIT
   G --> O: 200; giữ receipt/payment ID
 end
 note over W,D: Lỗi storage/commit rollback và trả 503; lỗi mạng/ack có thể xảy ra sau commit.\nFAILED delivery không phải payment REJECTED, không bỏ hold. DELIVERED không phải settlement.

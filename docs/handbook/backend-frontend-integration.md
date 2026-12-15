@@ -75,7 +75,8 @@ Không tự động xử lý backlog gateway legacy chưa ký. Worker opt-in ch�
 
 Tất cả số tiền là **integer VND**, không dùng float hay chuỗi số; số tiền mỗi lệnh/nạp trong `1..999999999999`.
 Mã ngân hàng khớp `^[A-Z0-9][A-Z0-9_-]{0,63}$`. ID là UUID.
-Mọi POST thành công trả HTTP **200**, bao gồm retry; phải đọc state.
+Mọi POST thành công trả HTTP **200**, bao gồm retry; phải đọc state. POST ghi bắt buộc header `Idempotency-Key`;
+phát lại kèm `Idempotent-Replayed: true`, cùng khóa khác body 422 `IDEMPOTENCY_KEY_REUSED`.
 Danh sách trả mảng, dùng `limit=1..100` (mặc định 50), `offset>=0`; không có tổng số.
 
 | Endpoint | Request / response |
@@ -91,8 +92,8 @@ API settlement (cổng 8003, cùng quy ước số tiền/ID/phân trang; proxy 
 
 | Endpoint | Request / response |
 | --- | --- |
-| `GET /health`, `GET /ready` | Liveness; readiness kiểm tra bảng settlement, feed switching và lookup participants bằng khóa riêng |
-| `POST /v1/clearing/batches` | `{ "request_id":"UUID" }` → Batch; `business_date` do hệ thống gán, gửi kèm bị 422 |
+| `GET /health`, `GET /ready`, `GET /ready/dependencies` | Liveness; `/ready` chỉ bảng settlement; `/ready/dependencies` thêm feed switching và lookup participants |
+| `POST /v1/clearing/batches` | Không body; header `Idempotency-Key` là `request_id` của kỳ → Batch; `business_date` do hệ thống gán |
 | `GET /v1/clearing/payments/{payment_id}` | `{"payment_id","settlement_state":"PENDING|BATCHED|SETTLED_LOCAL","batch_id"}`; 404 khi chưa nhận từ feed |
 | `GET /v1/clearing/batches?limit=50&offset=0` | `Batch[]`, mới nhất trước |
 | `GET /v1/clearing/batches/{id}` | Batch |
@@ -154,7 +155,8 @@ vì vậy không cộng tổng tiền hệ thống bằng `Number` trong fronten
 
 - Payment nhận lại cùng receipt trả kết quả hiện tại, không gọi lại ngân hàng; cùng ngân hàng gửi/MsgId và cùng nội dung trả Payment gốc.
   Khác nội dung trả 409 `PAYMENT_IDEMPOTENCY_CONFLICT`.
-- `request_id` kỳ/nạp phải giữ nguyên khi retry. Retry kỳ trả kỳ cũ, không kéo feed lại; đổi ngân hàng/số tiền nạp cùng ID trả 409.
+- `Idempotency-Key` (là `request_id` kỳ/nạp) phải giữ nguyên khi retry. Retry kỳ trả kỳ cũ, không kéo feed lại;
+  đổi ngân hàng/số tiền nạp cùng khóa trả 422 `IDEMPOTENCY_KEY_REUSED` khi bản ghi còn hạn, 409 `FUNDING_IDEMPOTENCY_CONFLICT` sau khi hết hạn.
 - Reconcile chỉ có ý nghĩa với adapter demo đã triển khai chống trùng bền vững; không áp dụng cơ chế gửi lại này cho ngân hàng thật chưa có hợp đồng.
   Có thể xử lý PROCESSING còn lại sau crash. Không tự retry bằng payment_id mới.
 - Timeout/5xx/response sai từ ngân hàng để lại UNKNOWN; ngân hàng có thể đã ghi tiền.
@@ -184,7 +186,8 @@ không trả chữ ký đã cung cấp. Nội dung XML nhạy cảm chỉ dành 
 401 sai khóa; 503 `INTERNAL_ACCESS_NOT_CONFIGURED`; 404 `RECEIPT_NOT_FOUND`.
 
 Mỗi ngân hàng demo có adapter `POST /internal/switch/credits`, cần `X-Switch-Key` khớp `BANK_DEMO_SWITCH_KEY` của chính ngân hàng đó.
-Body gồm `payment_id`, `message_id`, `source_bank`, `source_number`, `destination_bank` (phải là ngân hàng này), `destination_number`,
+Bắt buộc header `Idempotency-Key` (switching dùng `uuid5("bank-credit:<payment_id>")`; cùng khóa cùng nội dung phát lại,
+khác nội dung 422). Body gồm `payment_id`, `message_id`, `source_bank`, `source_number`, `destination_bank` (phải là ngân hàng này), `destination_number`,
 `amount`, `currency:"VND"`, `memo`, `debtor_name`. Trả `payment_id`, `message_id`, `status:ACCEPTED|REJECTED`, `reference`, `reason`
 (`CREDITED_LOCAL`, `ACCOUNT_NOT_FOUND`, `ACCOUNT_LIMIT_EXCEEDED`). Cùng payment ID hoặc cùng ngân hàng gửi/MsgId với nội dung khác trả 409;
 switching giữ UNKNOWN để đối soát. Sai ngân hàng nhận trả 422.

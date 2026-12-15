@@ -3,7 +3,7 @@ import unittest
 from hashlib import sha256
 from pathlib import Path
 from unittest.mock import patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 from fastapi import HTTPException
@@ -70,10 +70,14 @@ class ClientTests(unittest.TestCase):
             ok = httpx.Response(200, json=accepted, request=httpx.Request("POST", "http://bank-b.test"))
             with patch("modules.payments.services.clients.request", return_value=ok) as request:
                 self.assertEqual(clients.credit_receiver(identifier, "BANK_B", {"message_id": "demo"})["status"], "ACCEPTED")
-            method, url, header, key = request.call_args.args
+            method, url, header, key, idempotency_key = request.call_args.args
             self.assertEqual(
                 (method, url, header, key.get_secret_value()), ("POST", "http://bank-b.test/internal/switch/credits", "X-Switch-Key", "b" * 32)
             )
+            # Khóa idempotency chặng switching → ngân hàng nhận suy ra cố định từ payment_id: gửi lại cùng lệnh dùng cùng khóa.
+            self.assertEqual(idempotency_key, str(UUID(idempotency_key)))
+            self.assertEqual(idempotency_key, clients.derived_key("bank-credit", identifier))
+            self.assertNotEqual(idempotency_key, clients.derived_key("bank-credit", uuid4()))
             for result in [{**accepted, "reference": None}, {**accepted, "payment_id": str(uuid4())}, {**accepted, "status": "DONE"}]:
                 response = httpx.Response(200, json=result, request=httpx.Request("POST", "http://bank-b.test"))
                 with patch("modules.payments.services.clients.request", return_value=response):

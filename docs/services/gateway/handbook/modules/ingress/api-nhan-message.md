@@ -36,6 +36,7 @@ Chưa hỗ trợ BAH `head.001`, body nén hoặc các phiên bản message khá
 | `X-Nonce` | Có | Profile ký: ASCII `[A-Za-z0-9_-]{16,128}`, binding sender+nonce bền vững |
 | `X-Timestamp` | Có | Số nguyên dương ms không vượt bigint64; profile ký kiểm tra ±300 giây |
 | `X-Signature` | Có trong default ký | Base64 chuẩn của Ed25519 64 byte; optional chỉ khi opt-out legacy UNSIGNED rõ ràng |
+| `Idempotency-Key` | Có (cả legacy) | UUID chuẩn chữ thường, cho phép dạng có ngoặc kép; nằm trong envelope ký V2; xem [Idempotency-Key](../../../../../handbook/idempotency.md) |
 
 Header không phân biệt hoa thường. Cho phép các header HTTP khác.
 Header chưa verify vẫn chỉ là tự khai; sau verify phải khớp sender ACTIVE/public key ở lần lookup.
@@ -53,15 +54,17 @@ curl.exe -X POST http://127.0.0.1:8000/v1/gateway/message `
   -H "X-Participant-ID: DEMO-BANK-A" `
   -H "X-Nonce: demo-nonce-001" `
   -H "X-Timestamp: 1796860800000" `
+  -H "Idempotency-Key: 3b9a7c2e-0f4d-4a51-9c6e-2d8b1f7a6e40" `
   --data-binary "@docs/services/gateway/handbook/modules/ingress/examples/pacs.008.001.08.xml"
 ```
 
-Default gateway sẽ từ chối request mẫu unsigned/cũ này. Luồng thật local cần ký bytes/nonce/timestamp mới theo
+Default gateway sẽ từ chối request mẫu unsigned/cũ này. Luồng thật local cần ký bytes/nonce/timestamp/Idempotency-Key theo
 [profile ký](profile-local-ed25519.md); không đưa private key vào shell/browser chỉ để chạy ví dụ.
 
 ## Đầu ra
 
-HTTP 201, JSON, chỉ trả sau khi transaction ghi hồ sơ đã commit:
+HTTP 201, JSON, chỉ trả sau khi transaction ghi hồ sơ đã commit. Gửi lại cùng `Idempotency-Key` và cùng bytes
+(ký lại với nonce mới) nhận lại đúng body này, HTTP 201 kèm header `Idempotent-Replayed: true`:
 
 ```json
 {
@@ -89,11 +92,12 @@ Không trả `ACCEPTED`, không cấp mã lệnh chuyển tiền.
 2. Mặc định ký: kiểm tra header/freshness, tra cứu sender qua credential chỉ đọc
    ([tra cứu nội bộ](../../../../participants/handbook/modules/membership/api-tra-cuu-noi-bo.md)), yêu cầu ACTIVE,
    verify Ed25519 bằng public key hiện hành.
-3. Kiểm tra profile local một giao dịch BANK_DEMO nguyên VND.
+3. Kiểm tra profile local một giao dịch BANK_DEMO nguyên VND, `PmtId/UETR` UUIDv4 chữ thường.
 4. Tra cứu mọi ngân hàng nhận; khác ACTIVE trả một lỗi chung. Legacy opt-out bỏ bước 2–3 và chỉ yêu cầu mọi mã ACTIVE.
-5. `create_receipt` mở transaction giữ khóa ghi gateway (`pg_advisory_xact_lock`, PostgreSQL), kiểm tra nonce/MsgId và ghi receipt/XML nguyên bytes/hash,
-   authorization, nonce, handoff trong cùng commit. Repository add/flush, không tự commit.
-   Retry trùng trả receipt cũ; conflict rollback; response sau commit.
+5. `create_receipt` mở transaction, khóa advisory PostgreSQL theo thứ tự cố định Idempotency-Key → sender+nonce →
+   sender+MsgId → UETR. Khóa đã có kết quả: ghi nonce mới vào receipt cũ và phát lại; nonce đã dùng luôn bị từ chối;
+   MsgId/UETR đã có với khóa mới là trùng lệnh. Lệnh mới ghi receipt/XML nguyên bytes/hash, authorization (kèm UETR), nonce,
+   handoff và bản ghi idempotency trong cùng commit. Repository add/flush, không tự commit; response sau commit.
 
 Phần validation và ghi DB chạy trong thread pool để không chặn event loop.
 Comment pipeline phân biệt validation, xác thực trước HTTP/transaction và ghi receipt.
@@ -104,8 +108,9 @@ Không trả exception XML, đường dẫn file hoặc dữ liệu tài khoản
 ## Transaction và tính nhất quán
 
 Service tiếp nhận sở hữu transaction; lỗi ghi/commit làm rollback toàn bộ hồ sơ.
-Không publish broker hoặc tác động tiền trong request ingress. Default ký retry cùng envelope/bytes trả cùng receipt;
-legacy UNSIGNED opt-out vẫn tạo receipt mới mỗi lần và không có auth/replay proof.
+Không publish broker hoặc tác động tiền trong request ingress. Default ký: gửi lại cùng Idempotency-Key/bytes với nonce mới
+trả cùng receipt; gửi lại nguyên request cũ (nonce cũ) bị từ chối. Legacy UNSIGNED opt-out cũng dùng lớp Idempotency-Key
+(principal là mã tự khai) nhưng không có auth/nonce/MsgId/UETR proof; khóa mới luôn tạo receipt mới.
 Thiếu cấu hình, bảng chưa migrate hoặc DB không truy cập được không được báo nhận thành công.
 Xem [dữ liệu hồ sơ và migration](du-lieu.md).
 
@@ -117,6 +122,7 @@ Không dùng readiness để suy ra worker đang chạy, thanh toán hoặc đ�
 | Tình huống | HTTP | Nội dung lỗi | Trạng thái dữ liệu |
 | --- | --- | --- | --- |
 | Header thiếu hoặc sai ràng buộc | 422 | `detail` dạng danh sách lỗi mặc định FastAPI/Pydantic | Không thay đổi |
+| Thiếu/sai định dạng `Idempotency-Key` | 400 | `IDEMPOTENCY_KEY_REQUIRED` / `IDEMPOTENCY_KEY_INVALID` | Không thay đổi |
 | Thiếu/sai content type | 415 | `detail.code = UNSUPPORTED_MEDIA_TYPE` | Không thay đổi |
 | Body vượt giới hạn | 413 | `detail.code = MESSAGE_TOO_LARGE` | Không thay đổi |
 | Body rỗng hoặc XML không parse được | 422 | `detail.code = INVALID_XML` | Không thay đổi |
@@ -125,11 +131,14 @@ Không dùng readiness để suy ra worker đang chạy, thanh toán hoặc đ�
 | XML không hợp XSD | 422 | `detail.code = INVALID_MESSAGE_SCHEMA` | Không thay đổi |
 | `X-Participant-ID` lặp/sai định dạng, agent ngoài profile, `DbtrAgt` khác sender | 422 | `detail.code = PARTICIPANT_UNACCEPTABLE` | Không tra cứu, không thay đổi |
 | Thiếu/sai header ký, chữ ký, timestamp ngoài ±300 giây; sender khác ACTIVE/UNKNOWN | 401 | `INGRESS_AUTHENTICATION_FAILED` / `INGRESS_TIMESTAMP_EXPIRED` | Không thay đổi |
-| Nội dung ngoài profile local | 422 | `detail.code = UNSUPPORTED_LOCAL_PROFILE` | Không thay đổi |
+| Nội dung ngoài profile local (kể cả thiếu/sai UETR) | 422 | `detail.code = UNSUPPORTED_LOCAL_PROFILE` | Không thay đổi |
 | Ngân hàng nhận khác ACTIVE (hoặc mọi mã ở legacy) | 422 | `detail.code = PARTICIPANT_UNACCEPTABLE`, không nêu bên nào | Không thay đổi |
 | Thiếu URL/lookup key participants | 503 | `detail.code = PARTICIPANT_LOOKUP_NOT_CONFIGURED` | Không thay đổi |
 | Participants lỗi/timeout/sai hợp đồng, public key thiếu/hỏng | 503 | `detail.code = PARTICIPANT_LOOKUP_UNAVAILABLE` | Không thay đổi |
-| Nonce dùng lại với envelope khác / MsgId dùng lại với bytes khác | 409 | `INGRESS_NONCE_CONFLICT` / `INGRESS_MESSAGE_CONFLICT` | Rollback |
+| `Idempotency-Key` đã dùng với bytes XML khác | 422 | `IDEMPOTENCY_KEY_REUSED` | Rollback |
+| Nonce đã dùng (kể cả request giống hệt) | 409 | `INGRESS_NONCE_REPLAYED` | Rollback |
+| MsgId của ngân hàng gửi đã được tiếp nhận dưới khóa khác | 409 | `INGRESS_DUPLICATE_MESSAGE`, kèm `detail.receipt_id` của receipt cũ | Rollback |
+| UETR đã dùng cho lệnh khác | 409 | `INGRESS_DUPLICATE_UETR`, không kèm receipt | Rollback |
 | Không cấu hình DB hoặc lỗi lưu/commit | 503 | `detail.code = RECEIPT_STORAGE_UNAVAILABLE` | Không có hồ sơ được commit |
 
 Các lỗi của route có `detail.message` ngắn gọn bằng tiếng Việt.
@@ -150,13 +159,13 @@ Chưa kiểm tra hạn mức nghĩa vụ, điều kiện tài khoản hoặc pro
 
 ## Chưa quyết định
 
-Đã triển khai profile ký local, nonce/MsgId và outbox local. Chưa quyết định: profile kết nối/ký được NAPAS/ngân hàng phê duyệt,
+Đã triển khai profile ký local (envelope V2), Idempotency-Key, nonce chống replay, chống trùng MsgId/UETR và outbox local. Chưa quyết định: profile kết nối/ký được NAPAS/ngân hàng phê duyệt,
 chứng thư/mTLS, key ID/version và xoay/thu hồi khóa, broker, mã hóa payload và chính sách lưu/xóa.
 
 ## Kiểm chứng
 
 Kiểm thử tại [test_ingress.py](../../../../../../services/gateway/tests/test_ingress.py) (validation, legacy, client tra cứu)
-và [test_local_auth.py](../../../../../../services/gateway/tests/test_local_auth.py) (chữ ký, ACTIVE bên gửi/nhận, replay, rollback, readiness).
+và [test_local_auth.py](../../../../../../services/gateway/tests/test_local_auth.py) (chữ ký, ACTIVE bên gửi/nhận, Idempotency-Key, nonce replay, trùng MsgId/UETR, rollback, readiness).
 
 ```powershell
 uv run --locked --directory services/gateway python -m unittest discover -s tests -v

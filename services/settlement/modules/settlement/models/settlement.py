@@ -30,3 +30,4 @@ class LedgerEntry(BaseModel):
     reference: Mapped[str] = mapped_column(String(64))
     bank: Mapped[str] = mapped_column(String(64))
     amount: Mapped[int] = mapped_column(BigInteger)
+

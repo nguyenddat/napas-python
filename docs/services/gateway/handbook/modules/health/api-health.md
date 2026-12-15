@@ -32,9 +32,11 @@ Hai endpoint không trả cấu hình kết nối, secret hoặc thông tin giao
 {"ready": true, "timestamp": "2026-12-10T00:00:00+00:00"}
 ```
 
-**Cập nhật 13/12/2026:** readiness kiểm tra đọc bảng `ingress_receipts`;
-khi bật profile ký local còn kiểm tra bảng proof/nonce/handoff và key nội bộ; mọi chế độ đều tra cứu participants
-bằng mã thăm dò `READINESS-PROBE` qua lookup key chỉ đọc (kết quả `UNKNOWN` là bình thường).
+**Cập nhật 14/12/2026:** tách hai mức readiness. `GET /ready` (Kubernetes/nginx dùng) chỉ đọc bảng `ingress_receipts`,
+khi bật profile ký local thêm bảng proof/nonce/handoff và key nội bộ; **không** gọi participants, để participants chậm
+không kéo mọi bản gateway ra khỏi load balancer (request cần participants tự trả 503).
+`GET /ready/dependencies` (giám sát, khởi động có thứ tự) làm như trên rồi tra cứu participants bằng mã thăm dò
+`READINESS-PROBE` qua lookup key chỉ đọc (kết quả `UNKNOWN` là bình thường). nginx chặn `/ready*` từ bên ngoài cụm.
 Lỗi DB, thiếu key hoặc upstream unavailable trả HTTP 503 `{"ready":false}`, không lộ exception/URL/key.
 Kết quả không xác nhận khả năng tiếp nhận hoặc thực hiện một lệnh chuyển tiền.
 

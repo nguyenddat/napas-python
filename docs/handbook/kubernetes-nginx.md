@@ -202,6 +202,12 @@ done
   mặc định 40–50 giây; k3s một node không có node khác để chuyển sang), endpoint của pod trên node đó bị gỡ ngay. Pod không trạng thái có toleration `not-ready/unreachable`
   30 giây (mặc định 300) nên bản thay thế được tạo trên node còn sống sau khoảng 50 giây thay vì hơn 5 phút.
   Rút ngắn grace period đổi lại nguy cơ báo nhầm khi kubelet chậm gia hạn lease (10 giây/lần); production chọn theo mạng thật.
+- **Probe dưới tải (sửa 15/12/2026):** `/health` của cả bốn service là hàm `async`, chạy trên event loop. Trước đó participants,
+  switching và settlement khai báo `/health` đồng bộ, tức là xếp hàng chung với các handler đồng bộ đang chờ DB/HTTP (thread pool
+  40 luồng, pool DB 9 kết nối). Khi tải cao, probe quá hạn 3 giây: readiness gỡ pod khỏi Service, các pod còn lại gánh thêm tải,
+  liveness giết pod (mã 137), gateway tra cứu participants quá hạn và trả 503. Trên cụm k3s đã thấy sự kiện
+  `Readiness probe failed ... /health: context deadline exceeded` ở switching/settlement; lần đo k3d của nhóm có participants 1/6 pod sẵn sàng.
+  Kiểm thử `tests/test_health.py` của từng service giữ hành vi: chiếm hết luồng handler, `/health` vẫn trả 200 trong 2 giây.
 - **Dừng êm:** `preStop` chờ 6 giây (lớn hơn chu kỳ phân giải 5 giây của nginx) rồi mới gửi SIGTERM; uvicorn hoàn tất request
   đang xử lý. Worker có 150 giây (lớn hơn lease 120 giây) để xong việc đang giữ; nếu bị giết, lease hết hạn và worker khác nhận lại.
 
@@ -222,7 +228,7 @@ H -> Dep: tăng replicas (≤ maxReplicas)
 K -> D: SELECT count(*) việc outbox đến hạn (vai trò chỉ đọc)
 K -> Dep: switching-worker = ceil(backlog / 20)
 Dep -> New: tạo pod (rải theo zone/node)
-New -> New: startupProbe /health; readinessProbe /ready (DB + cấu hình)
+New -> New: startupProbe /ready (DB + cấu hình); sau đó readiness/liveness /health\n(async, trả lời ngay cả khi mọi luồng handler đang bận)
 N -> N: phân giải lại headless Service (≤ 5 s) → thêm pod mới
 == Giảm tải / rolling update / drain ==
 Dep -> Old: xóa pod (PDB: còn ≥ 1 bản)

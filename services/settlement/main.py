@@ -45,8 +45,9 @@ app.add_exception_handler(SQLAlchemyError, storage_error)
 app.add_exception_handler(DatabaseNotConfiguredError, storage_error)
 
 
+# Probe chạy trên event loop (async), không chờ luồng xử lý handler đồng bộ đang bận DB/HTTP khi tải cao.
 @app.get("/health")
-def health() -> dict:
+async def health() -> dict:
     return {"status": "ok", "mode": "LOCAL_DEMO"}
 
 

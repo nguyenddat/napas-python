@@ -11,8 +11,9 @@ from database.settings import DatabaseNotConfiguredError
 router = APIRouter(tags=["health"])
 
 
+# Probe chạy trên event loop (async), không chờ luồng xử lý handler đồng bộ đang bận DB/HTTP khi tải cao.
 @router.get("/health")
-def health() -> dict[str, str]:
+async def health() -> dict[str, str]:
     return {"status": "healthy", "service": "napas-participants", "timestamp": format_datetime(utc_now())}
 
 

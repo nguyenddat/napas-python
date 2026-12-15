@@ -1,0 +1,37 @@
+@startuml boi-canh-chuyen-tien-lien-ngan-hang
+' Hình 1.1 — Mô hình nghiệp vụ tham chiếu của chuyển tiền liên ngân hàng tại Việt Nam (mức khái niệm, không phải kiến trúc hệ thống).
+skinparam defaultFontName "Segoe UI"
+skinparam shadowing false
+skinparam roundCorner 10
+skinparam ArrowColor #444444
+skinparam rectangle {
+  BorderColor #555555
+  FontSize 13
+}
+left to right direction
+
+actor "Người chuyển" as Payer
+actor "Người nhận" as Payee
+
+rectangle "Ngân hàng gửi\n(core banking, kênh số)" as BankA #E8F1FC
+rectangle "Ngân hàng nhận\n(core banking)" as BankB #E8F1FC
+
+rectangle "Trung tâm chuyển mạch\nvà bù trừ điện tử\n(ví dụ: NAPAS)" as Switch #FFF3E8 {
+  rectangle "(1) Chuyển mạch\nxác thực thành viên,\nkiểm tra, định tuyến lệnh" as S1 #FFFFFF
+  rectangle "(2) Bù trừ\nchốt kỳ, tính nghĩa vụ ròng\ncủa từng thành viên" as S2 #FFFFFF
+}
+
+rectangle "Hệ thống thanh toán\nđiện tử liên ngân hàng\n(NHNN — IBPS)" as Sbv #EAF7EF {
+  rectangle "(3) Quyết toán\nghi nợ/ghi có tài khoản\nthanh toán của thành viên" as S3 #FFFFFF
+}
+
+Payer --> BankA : lệnh chuyển tiền
+BankA --> S1 : lệnh thanh toán\n(thông điệp chuẩn)
+S1 --> BankB : chuyển lệnh
+BankB --> Payee : ghi có
+BankB ..> S1 : kết quả xử lý
+S1 ..> BankA : kết quả cho\nngân hàng gửi
+S1 --> S2 : giao dịch thành công\ntrong kỳ
+S2 --> S3 : kết quả bù trừ ròng
+
+@enduml

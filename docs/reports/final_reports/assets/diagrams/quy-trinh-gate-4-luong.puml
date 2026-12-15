@@ -1,0 +1,30 @@
+@startuml quy-trinh-gate-4-luong
+' Hình 1.6 — Quy trình hoàn thiện theo luồng nghiệp vụ: mỗi luồng phải qua gate trước khi sang luồng sau.
+skinparam defaultFontName "Segoe UI"
+skinparam shadowing false
+skinparam roundCorner 10
+skinparam ActivityBorderColor #555555
+skinparam ActivityBackgroundColor #FFFFFF
+skinparam ArrowColor #444444
+
+start
+:Phân tích nghiệp vụ toàn cục
+(tác nhân, ba bước, ngoại lệ, chuẩn thông điệp);
+repeat
+  :Chọn luồng kế tiếp theo thứ tự
+  L1 xác thực → L2 chuyển mạch → L3 bù trừ → L4 quyết toán;
+  :Triển khai code qua các service liên quan;
+  :Kiểm thử hành vi thành công và lỗi
+  (unit test trên PostgreSQL, E2E trên cụm);
+  :Giao diện nếu nghiệp vụ cần;
+  :Tài liệu API và sơ đồ tuần tự PlantUML
+  khớp với code;
+  :Báo cáo phạm vi, bằng chứng và giới hạn;
+  while (Người duyệt chấp nhận gate?) is (chưa)
+    :Sửa theo nhận xét, chạy lại bằng chứng trên HEAD;
+  endwhile (duyệt)
+repeat while (Còn luồng chưa duyệt?) is (còn)
+->hết;
+:Kiểm thử chịu lỗi và đồng thời xuyên các luồng;
+stop
+@enduml

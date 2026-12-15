@@ -4,7 +4,41 @@ Tài liệu cho người soạn báo cáo tại [final_reports](final_reports/ma
 nên **không** đưa vào báo cáo đường dẫn file, liên kết tới mã nguồn/tài liệu trong repository hay định danh code;
 các liên kết nội bộ dưới đây chỉ để người soạn tra cứu tư liệu.
 
+## Nguồn nội dung và xuất PDF
+
+- Soạn và sửa trực tiếp trong [contents/](final_reports/contents/). Các tệp Markdown tại đây là nguồn nội dung duy nhất của báo cáo.
+- [Phần đầu](final_reports/contents/phan_dau.md) đặt trước Chương 1. Giữ thứ tự bốn tiêu đề cấp 1 và cập nhật bảng viết tắt khi có thuật ngữ mới.
+  Khi xuất PDF, công cụ tạo mục lục từ tiêu đề, danh mục hình và bảng từ chú thích in nghiêng dạng `*Hình 1.1. …*`, `*Bảng 2.1. …*`.
+  Số trang và liên kết được cập nhật theo bản in.
+- [main_reports.md](final_reports/main_reports.md) quản lý đề cương và tiến độ. Không đưa đề cương hay ghi chú nội bộ vào PDF.
+- Ngay sau khi hoàn thành từng chương hoặc mỗi lần sửa, xóa nội dung báo cáo, xuất lại [toàn bộ PDF](final_reports/bao-cao.pdf)
+  từ các tệp Markdown còn lại theo thứ tự số chương. Kiểm tra dấu tiếng Việt, ngắt trang, hình, bảng và liên kết trước khi gửi bản mới.
+
+- Từ gốc repository, chạy `uv run --no-project docs/reports/final_reports/xuat_pdf.py` trên máy có Microsoft Edge và phông Times New Roman.
+
+## Định dạng báo cáo
+
+- Dùng Times New Roman cỡ 13 pt cho văn bản, tiêu đề, chú thích, bảng và số trang.
+- Căn đều hai lề (Justify) cho toàn bộ đoạn văn, kể cả đoạn có chữ in nghiêng. Thụt đầu dòng 1,27 cm và căn trái dòng cuối.
+  Tiêu đề, chú thích, ô bảng và danh mục tham khảo có cách căn riêng.
+- Đánh số tiêu đề theo cấp như `1.`, `2.`, `2.1.`, `2.2.`, `2.2.1.` ngay trong Markdown.
+- Đặt số trang ở góc dưới bên phải, đánh liên tục trên toàn báo cáo.
+- Trích dẫn theo IEEE bằng [1], [2], … theo thứ tự xuất hiện lần đầu trong toàn báo cáo. Khi trích lại, giữ nguyên số của nguồn.
+  Gộp các nguồn theo thứ tự số vào [Tài liệu tham khảo](final_reports/contents/tai_lieu_tham_khao.md) ở cuối báo cáo, sau các phụ lục.
+
+## Cách viết phần giới thiệu
+
+- Mục 1.1 trả lời ngắn gọn câu hỏi “Đề tài là gì?”. Tập trung vào quá trình chuyển tiền giữa hai khách hàng ở hai ngân hàng khác nhau.
+- Mục 1.2 nêu nhu cầu thực tế và lý do bài toán phù hợp với học phần *Các hệ thống phân tán*.
+  Dùng tình huống cụ thể như mất phản hồi sau khi ghi có để giải thích yêu cầu bảo mật, xác thực, toàn vẹn dữ liệu,
+  nhất quán giữa các sổ, chống ghi trùng và phục hồi sau sự cố.
+- Mục 1.3 xác định phạm vi đề tài, các tình huống khảo sát và giới hạn của mô hình. Giữ phần phân tích nghiệp vụ chi tiết ở Chương 2.
+- Mục 1.4 dùng gạch đầu dòng, mỗi ý in đậm tên mục tiêu học tập và mô tả ngắn kỹ năng cần đạt.
+  Dành yêu cầu hệ thống cho Chương 3 và các tiêu chí kiểm thử cho Chương 10.
+
 ## Nguyên tắc viết
+
+- Dùng Đạt (ngân hàng A) và Hiếu (ngân hàng B) xuyên suốt các ví dụ. Trong bảng phân tích tác nhân, ghi vai trò chung, không gắn với tên người hoặc ngân hàng cụ thể.
 
 - Trình bày theo mạch bài toán → yêu cầu → thiết kế → hiện thực → kiểm chứng → hạn chế; mỗi khẳng định dựa trên kết quả kiểm thử hoặc nguồn bên ngoài.
 - Phân biệt **đã triển khai**, **dự kiến** và **ngoài phạm vi**. Hệ thống là mô phỏng: không kết nối NAPAS/NHNN thật,
@@ -14,14 +48,14 @@ các liên kết nội bộ dưới đây chỉ để người soạn tra cứu 
 - Viết khái niệm bằng lời thay cho tên biến, tên bảng, tên file, mã revision; trạng thái nghiệp vụ (ACTIVE, ACCEPTED…) viết thường, không đặt trong khối code.
 - Sơ đồ dùng lại nội dung PlantUML đã có trong `docs/` nhưng vẽ lại/copy vào `final_reports/assets/diagrams/`;
   ảnh từ nguồn ngoài lưu `final_reports/assets/figures/`, ghi nguồn và giấy phép trong `final_reports/assets/README.md`.
-- Trích nguồn bên ngoài bằng số [n] và danh mục tham khảo cuối chương; chỉ dùng số liệu đã kiểm tra trên trang gốc.
+- Chỉ dùng số liệu đã kiểm tra trên trang gốc.
 
 ## Dự kiến độ dài
 
 | Chương | Trang |
 | --- | --- |
-| 1 Giới thiệu | 6–7 (đã viết) |
-| 2 Phân tích nghiệp vụ | 6 |
+| 1 Giới thiệu | 3 (đã viết) |
+| 2 Phân tích nghiệp vụ | 10 (đã viết) |
 | 3 Yêu cầu | 5 |
 | 4 Kiến trúc | 7 |
 | 5–8 Bốn luồng | 4–5 mỗi chương |
@@ -48,3 +82,31 @@ các liên kết nội bộ dưới đây chỉ để người soạn tra cứu 
 Số liệu kiểm thử tại thời điểm lập dàn ý (HEAD 9e36a5e): unit test gateway 43, participants 53, switching 21, settlement 15,
 ngân hàng demo 25, database 14; E2E luồng 1 49/49, luồng 2 23, luồng 3 26, luồng 4 45, chịu lỗi 23 kiểm tra đạt.
 Chạy lại trên phiên bản chốt trước khi đưa vào chương 10.
+
+## Tư liệu kiểm thử cho Chương 10
+
+Các tiêu chí dưới đây là gợi ý để xây dựng ma trận kiểm thử. L1–L4 lần lượt là xác thực thành viên, chuyển mạch, bù trừ và quyết toán.
+
+| Mã | Luồng | Điều kiện cần đạt | Cách kiểm chứng |
+| --- | --- | --- | --- |
+| TC-01 | L1 | Chỉ thành viên đang hoạt động và đã chứng minh quyền sở hữu khóa mới được gửi lệnh | Gửi lệnh trước và sau kích hoạt, khi bị đình chỉ và sau chấm dứt tư cách thành viên |
+| TC-02 | L1 | Cổng vào từ chối lệnh giả mạo, bị sửa đổi, quá hạn hoặc phát lại | Ký sai khóa, sửa số tiền, đổi mã ngân hàng gửi, dùng thời điểm ngoài khoảng cho phép hoặc dùng lại mã chống phát lại (nonce). Kiểm tra không phát sinh hồ sơ tiếp nhận mới |
+| TC-03 | L1 | Phiên cổng thành viên, chữ ký của ngân hàng và phiên vận hành có phạm vi quyền riêng | Thử dùng từng loại thông tin xác thực để thực hiện thao tác thuộc quyền khác |
+| TC-04 | L2 | Lệnh được chấp nhận tạo một lần ghi nợ và một lần ghi có cùng giá trị. Lệnh bị từ chối không làm thay đổi số dư cuối cùng | Đối chiếu kết quả có chữ ký, số dư và khoản giữ của hai bên với lệnh hợp lệ và lệnh sai tài khoản nhận |
+| TC-05 | L2 | Mất phản hồi không dẫn đến giải phóng tiền sớm hoặc ghi có trùng | Trì hoãn phản hồi sau khi B ghi sổ, quan sát khoản giữ tại A, khôi phục liên lạc và đếm bút toán theo mã lệnh |
+| TC-06 | L3 | Mỗi giao dịch đủ điều kiện thuộc đúng một kỳ. Tổng vị thế ròng trong kỳ bằng 0 | Chốt hai kỳ liên tiếp khi có lệnh chưa rõ kết quả. So sánh danh sách mã lệnh và tính lại số phải thu, phải trả của từng thành viên |
+| TC-07 | L3 | Mỗi ngân hàng chỉ đọc được báo cáo của chính mình | Lần lượt ký yêu cầu bằng khóa của A và B, kiểm tra phạm vi giao dịch trả về và thử truy cập chéo |
+| TC-08 | L4 | Kỳ thiếu nguồn phải nêu số tiền thiếu, giữ nguyên số dư và chặn kỳ sau | Tạo hai kỳ, cấp thiếu nguồn cho kỳ đầu, thử quyết toán cả hai rồi bổ sung phần thiếu và thử lại |
+| TC-09 | L4 | Mỗi kỳ chỉ được quyết toán một lần, các lần thử có lịch sử và tổng ghi nợ bằng tổng ghi có | Gửi đồng thời các yêu cầu cho cùng kỳ, đối chiếu người thực hiện, kết quả từng lần thử, số dư và bút toán |
+
+### Tiêu chí phi chức năng
+
+| Mã | Thuộc tính | Điều kiện cần đạt và cách kiểm chứng |
+| --- | --- | --- |
+| TC-10 | Tính lũy đẳng | Gửi đồng thời cùng yêu cầu với cùng khóa chống trùng, kiểm tra chỉ có một tác động nghiệp vụ. Đổi nội dung nhưng giữ khóa phải gây xung đột. Đổi khóa nhưng giữ mã lệnh không được tạo khoản chuyển thứ hai |
+| TC-11 | Bảo mật | Kiểm tra khóa riêng được mã hóa trong thời gian chờ giao và không thể tải lần hai. Rà soát mã nguồn và mã gửi tới trình duyệt để phát hiện bí mật cấu hình bị lộ |
+| TC-12 | Khả năng phục hồi | Dừng bản chính PostgreSQL khi đang nhận lệnh, đo thời gian gián đoạn và kiểm tra mọi mã tiếp nhận đã xác nhận đều còn tồn tại sau chuyển đổi |
+| TC-13 | Khả năng mở rộng | Tăng tải rồi giảm tải, ghi lại số bản sao dịch vụ và tiến trình nền, thông lượng, độ dài hàng đợi và thời gian xử lý hết lệnh tồn. Kiểm tra số bản sao thay đổi theo tải và hàng đợi giảm sau đỉnh tải |
+| TC-14 | Khả năng truy vết | Từ mã tiếp nhận, xác định kết quả chuyển mạch và lần theo giao dịch đã quyết toán đến kỳ bù trừ cùng các bút toán tương ứng |
+| TC-15 | Khả năng bảo trì | Đối chiếu API và sơ đồ tuần tự của từng luồng với mã nguồn, kiểm tra liên kết tài liệu, định dạng và biên dịch mã |
+| TC-16 | Khả năng tái lập | Cài đặt từ mã nguồn theo Phụ lục A và chạy lại các kịch bản với cùng dữ liệu đầu vào để đối chiếu kết quả nghiệp vụ |

@@ -1,0 +1,34 @@
+@startuml chuyen-tien-co-ban
+hide footbox
+skinparam shadowing false
+skinparam defaultFontName "DejaVu Sans"
+skinparam defaultFontSize 16
+skinparam sequence {
+  ArrowColor #254762
+  LifeLineBorderColor #869DAE
+  ParticipantBorderColor #35627B
+  ParticipantBackgroundColor #EAF3F7
+  ParticipantFontStyle bold
+  GroupBackgroundColor #F1F6F8
+}
+participant "Ngân hàng A" as A
+participant "Trung tâm" as N
+participant "Ngân hàng B" as B
+A -> A : Giữ 500.000 đồng
+A -> N : Gửi lệnh đã ký
+N -> N : Xác thực và lưu lệnh
+N --> A : Biên nhận, chờ xử lý
+N -> B : Ghi có 500.000 đồng
+B -> B : Ghi có và lưu kết quả
+alt Phản hồi đến đúng hạn
+  B --> N : Chấp nhận
+else Mất phản hồi sau khi B ghi sổ
+  N -> N : Chưa rõ kết quả
+  N -> B : Gửi lại cùng lệnh
+  B --> N : Trả kết quả đã lưu
+end
+N -> N : Lưu kết quả chấp nhận
+A -> N : Tra cứu theo biên nhận
+N --> A : Đã chấp nhận
+A -> A : Ghi nợ và xóa khoản giữ
+@enduml

@@ -1,5 +1,5 @@
 @startuml pham-vi-de-tai
-' Hình 1.3 — Phạm vi đề tài: các thành phần đã triển khai và bốn luồng nghiệp vụ đi qua chúng (mức tổng quan, không vẽ mọi lời gọi nội bộ).
+' Hình 1.2 — Phạm vi đề tài: các thành phần đã triển khai và bốn luồng nghiệp vụ đi qua chúng (mức tổng quan, không vẽ mọi lời gọi nội bộ).
 skinparam defaultFontName "Segoe UI"
 skinparam shadowing false
 skinparam roundCorner 10

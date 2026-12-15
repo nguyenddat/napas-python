@@ -1,5 +1,5 @@
 @startuml quy-trinh-gate-4-luong
-' Hình 1.6 — Quy trình hoàn thiện theo luồng nghiệp vụ: mỗi luồng phải qua gate trước khi sang luồng sau.
+' Hình 1.4 — Quy trình hoàn thiện theo luồng nghiệp vụ: mỗi luồng phải qua gate trước khi sang luồng sau.
 skinparam defaultFontName "Segoe UI"
 skinparam shadowing false
 skinparam roundCorner 10

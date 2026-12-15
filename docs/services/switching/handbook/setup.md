@@ -13,7 +13,7 @@ uv run --locked alembic -c database/alembic.ini upgrade head
 ```
 
 Các tiến trình gateway, participants, switching, settlement dùng cùng NAPAS_DATABASE_URL PostgreSQL.
-`src_demo` dùng BANK_DEMO_DATABASE_PATH riêng, chạy seed lặp không reset dữ liệu.
+`src_demo` dùng BANK_DEMO_DATABASE_URL riêng, chạy seed lặp không reset dữ liệu.
 Chọn các khóa ngẫu nhiên khác nhau ở server, không đưa vào frontend:
 
 | Cặp cấu hình phải khớp | Mục đích |
@@ -77,7 +77,7 @@ uv run --locked python -m compileall -q database services src_demo
 ```
 
 Unit test dùng database PostgreSQL tạm qua `NAPAS_TEST_DATABASE_URL`. Integration khởi động năm HTTP process (gateway, participants, switching, BANK_A, BANK_B) với cổng động,
-vô hiệu .env của service, khóa ngẫu nhiên, một DB PostgreSQL trung tâm tạm và một kho SQLite riêng cho mỗi ngân hàng.
+vô hiệu .env của service, khóa ngẫu nhiên, một DB PostgreSQL trung tâm tạm và một kho PostgreSQL riêng cho mỗi ngân hàng.
 Tạo thành viên thật qua HTTP với AES escrow tạm, không chạm OpenBao; tạo lệnh qua XML/XSD gateway,
 kiểm tra ngân hàng nhận ghi có đúng một lần, ngân hàng gửi (chế độ ký, có reconciler) trừ sổ đúng một lần,
 tổng tiền hai kho bảo toàn, rollback thiếu nguồn, ledger cân bằng và operator login/logout.

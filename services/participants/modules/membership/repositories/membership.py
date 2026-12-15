@@ -28,6 +28,10 @@ class ApplicationRepository(BaseRepository[MembershipApplication]):
 
 
 class ParticipantRepository(BaseRepository[Participant]):
+    def active_directory(self) -> dict[str, str]:
+        query = select(Participant.code, Participant.legal_name).where(Participant.status == "ACTIVE").order_by(Participant.code)
+        return dict(self.session.execute(query).tuples().all())
+
     def __init__(self, session: Session) -> None:
         super().__init__(session, Participant)
 

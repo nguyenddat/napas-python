@@ -17,6 +17,17 @@ PAYLOAD = EXAMPLE.replace(b"SIMULATOR", b"BANK_DEMO")
 
 
 class ClientTests(unittest.TestCase):
+    def test_directory_only_includes_connected_active_banks(self) -> None:
+        settings = Settings(_env_file=None, bank_endpoints={"A": "http://a", "B": "http://b"}, bank_keys={"A": "a" * 32, "B": "b" * 32})
+        with patch.object(clients, "get_settings", return_value=settings), patch.object(clients, "request") as request:
+            request.return_value = httpx.Response(200, json={"B": "Bank B", "C": "Bank C"}, request=httpx.Request("GET", "http://test"))
+            self.assertEqual(clients.receiver_directory(), {"B": "Bank B"})
+            self.assertEqual(request.call_args.args[2], "X-Switching-Key")
+            request.side_effect = httpx.ReadTimeout("timeout")
+            with self.assertRaises(HTTPException) as error:
+                clients.receiver_directory()
+            self.assertEqual(error.exception.status_code, 503)
+
     def test_receipt_hash_identity_profile_money_and_required_signature(self) -> None:
         identifier = uuid4()
         settings = Settings(_env_file=None)

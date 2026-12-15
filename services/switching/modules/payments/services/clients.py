@@ -7,13 +7,13 @@ from uuid import UUID, uuid5
 import httpx
 from fastapi import HTTPException
 from lxml import etree
-from pydantic import SecretStr, ValidationError
+from pydantic import SecretStr, TypeAdapter, ValidationError
 
 from core.settings import get_settings
 from services.switching.common.http_client import tls_context
 
 from ..exceptions import failure
-from ..schemas.payments import Instruction
+from ..schemas.payments import BankCode, Instruction
 
 NAMESPACE = "urn:iso:std:iso:20022:tech:xsd:pacs.008.001.08"
 # V1: lệnh ký trước khi có Idempotency-Key/UETR còn trong outbox; V2: envelope ký cả Idempotency-Key, UETR bắt buộc.
@@ -105,6 +105,21 @@ def load_instruction(receipt_id: UUID) -> tuple[Instruction, str]:
         raise failure(
             422, "UNSUPPORTED_DEMO_PROFILE", "Chỉ nhận profile BANK_DEMO, một giao dịch VND nguyên và mã ngân hàng/tài khoản dạng Othr/Id."
         ) from error
+
+
+def receiver_directory() -> dict[str, str]:
+    # 1. Đọc toàn bộ thành viên đang hoạt động bằng khóa tra cứu của switching.
+    settings = get_settings()
+    try:
+        response = request(
+            "GET", settings.participants_url.rstrip("/") + "/internal/v1/participants", "X-Switching-Key", settings.participants_lookup_key
+        )
+        response.raise_for_status()
+        active = TypeAdapter(dict[BankCode, str]).validate_json(response.content)
+    except (httpx.HTTPError, ValueError) as error:
+        raise failure(503, "PARTICIPANTS_UNAVAILABLE", "Không đọc được danh bạ thành viên.") from error
+    # 2. Chỉ công bố nơi đã cấu hình tuyến nhận tiền và khóa kết nối.
+    return {code: name for code, name in active.items() if code in settings.bank_endpoints and code in settings.bank_keys}
 
 
 def participant_status(bank: str) -> str:

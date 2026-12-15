@@ -161,6 +161,11 @@ def get_participant(code: str) -> ParticipantResult:
     return result
 
 
+def active_directory() -> dict[str, str]:
+    with transaction(write=False) as session:
+        return ParticipantRepository(session).active_directory()
+
+
 def lookup_participant(code: str) -> ParticipantLookupResult:
     # 1. Chỉ đọc trạng thái và public key hiện hành; không đọc escrow, mật khẩu hoặc phiên.
     with transaction(write=False) as session:

@@ -368,11 +368,16 @@ class MembershipTests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.get(path, headers=headers)
         self.assertEqual(response.json(), {"status": "INACTIVE", "public_key": public_key})
         self.assertEqual(response.headers["Cache-Control"], "no-store")
+        directory = "/internal/v1/participants"
+        self.assertEqual((await self.client.get(directory)).status_code, 401)
+        self.assertEqual((await self.client.get(directory, headers=headers)).status_code, 403)
         for state in ["ACTIVE", "SUSPENDED", "TERMINATED"]:
             # Dữ liệu giả cho từng trạng thái lookup; luồng kích hoạt có proof được kiểm tra riêng.
             with Session(self.engine) as session, session.begin():
                 session.scalar(select(Participant)).status = state
             self.assertEqual((await self.client.get(path, headers=headers)).json(), {"status": state, "public_key": public_key})
+            listing = await self.client.get(directory, headers={"X-Switching-Key": SWITCHING_KEY})
+            self.assertEqual(listing.json(), {"BANK-A": APPLICATION["legal_name"]} if state == "ACTIVE" else {})
         unknown = await self.client.get("/internal/v1/participants/UNKNOWN", headers=headers)
         self.assertEqual(unknown.json(), {"status": "UNKNOWN", "public_key": None})
         self.assertEqual((await self.client.get(path)).status_code, 401)

@@ -1,5 +1,7 @@
 # Module ingress
 
+- [Đồng bộ danh bạ ngân hàng nhận qua Gateway](api-danh-ba-ngan-hang.md).
+
 **Trạng thái:** nhận XML V08, xác thực signature/ACTIVE/current key local mặc định, chống replay/idempotency và transaction lưu DB;
 chưa xác nhận profile ngân hàng/NAPAS thật.
 **Ngày cập nhật:** 10/12/2026.

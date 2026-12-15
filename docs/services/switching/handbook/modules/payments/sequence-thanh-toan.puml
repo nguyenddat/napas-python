@@ -55,7 +55,7 @@ else Chưa có
   else Ý định mới
     S -> D: INSERT PROCESSING + instruction; COMMIT trước HTTP
     S -> R: POST {bank_endpoints[nhận]}/internal/switch/credits\nX-Switch-Key riêng của ngân hàng nhận + payment ID + instruction\nIdempotency-Key = uuid5("bank-credit:<payment_id>")
-    R -> RK: BEGIN IMMEDIATE; tra Idempotency-Key (cùng nội dung: phát lại; khác: 422)\nrồi payment_id hoặc sender+MsgId
+    R -> RK: khóa dòng bank_meta; tra Idempotency-Key (cùng nội dung: phát lại; khác: 422)\nrồi payment_id hoặc sender+MsgId
     alt Đã có cùng fingerprint
       RK --> R: Bằng chứng cũ; không ghi có thêm
     else Đã có, nội dung khác
@@ -96,9 +96,9 @@ loop Mỗi vài giây, lệnh RECEIVED chưa có kết quả cuối
   S --> G: processing_state, payment_id
   G --> A: Trạng thái
   alt ACCEPTED
-    A -> AK: BEGIN IMMEDIATE; trừ sổ đúng số đã giữ chỗ + transfer_outcomes; COMMIT
+    A -> AK: khóa dòng bank_meta; trừ sổ đúng số đã giữ chỗ + transfer_outcomes; COMMIT
   else REJECTED
-    A -> AK: BEGIN IMMEDIATE; transfer_outcomes REJECTED (giải phóng giữ chỗ); COMMIT
+    A -> AK: khóa dòng bank_meta; transfer_outcomes REJECTED (giải phóng giữ chỗ); COMMIT
   else PROCESSING / UNKNOWN / chưa có payment / lỗi mạng
     A -> A: Giữ nguyên giữ chỗ, tra cứu lại vòng sau
   end

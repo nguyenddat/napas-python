@@ -5,18 +5,18 @@ import json
 import os
 import secrets
 import socket
-import sqlite3
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-from contextlib import ExitStack, closing
+from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from uuid import uuid4
 
 import httpx
+import psycopg
 from cryptography.hazmat.primitives import serialization
 from sqlalchemy import text
 
@@ -26,6 +26,9 @@ from database.testing import temporary_database
 
 def add_idempotency_key(request: httpx.Request) -> None:
     # Mỗi lệnh ghi không đặt khóa tường minh là một thao tác mới; kiểm tra phát lại đặt khóa cố định.
+    # Các truy vấn chỉ đọc đã ký với dòng Idempotency-Key rỗng.
+    if request.url.path in {"/v1/gateway/status", "/v1/gateway/clearing-report", "/v1/gateway/participants"}:
+        return
     if request.method in {"POST", "PATCH"} and "idempotency-key" not in request.headers:
         request.headers["Idempotency-Key"] = str(uuid4())
 
@@ -180,9 +183,15 @@ def run(
             code: {
                 "BANK_DEMO_BANK_CODE": code,
                 "BANK_DEMO_PORT": url.rsplit(":", 1)[1],
-                "BANK_DEMO_DATABASE_PATH": str(directory / f"{code.lower()}.db"),
+                "BANK_DEMO_DATABASE_URL": stack.enter_context(temporary_database())
+                .set(drivername="postgresql")
+                .render_as_string(hide_password=False),
                 "BANK_DEMO_SWITCH_KEY": key,
-                **({"BANK_DEMO_SIGNING_KEY_FILE": str(private / (code + ".pem"))} if signed else {}),
+                **(
+                    {"BANK_DEMO_SIGNING_KEY_FILE": str(private / (code + ".pem"))}
+                    if signed
+                    else {"BANK_DEMO_COUNTERPARTY_BANKS": '["BANK_A","BANK_B"]'}
+                ),
             }
             for code, url, key in [("BANK_A", bank_a, bank_a_key), ("BANK_B", bank_b, bank_b_key)]
         }
@@ -207,7 +216,11 @@ def run(
                         self.command,
                         bank_b + self.path,
                         content=self.rfile.read(size),
-                        headers={"X-Switch-Key": self.headers.get("X-Switch-Key", ""), "Content-Type": "application/json"},
+                        headers={
+                            "X-Switch-Key": self.headers.get("X-Switch-Key", ""),
+                            "Idempotency-Key": self.headers.get("Idempotency-Key", ""),
+                            "Content-Type": "application/json",
+                        },
                         timeout=10,
                         trust_env=False,
                     )
@@ -381,7 +394,35 @@ def run(
                         ).status_code
                         == 200
                     )
-                login = client.post(bank + "/api/login", json={"username": "alice", "password": "Demo@12345"})
+
+                def total_balance() -> int:
+                    total = 0
+                    for env in bank_environments.values():
+                        with psycopg.connect(env["BANK_DEMO_DATABASE_URL"]) as connection:
+                            total += connection.execute("SELECT SUM(balance) FROM accounts").fetchone()[0]
+                    return total
+
+                if signed:
+                    initial_total = total_balance()
+                    deadline = time.monotonic() + 20
+                    while client.get(bank + "/api/bank").json()["counterparties"] != ["BANK_B"]:
+                        assert time.monotonic() < deadline, "Ngân hàng A chưa đồng bộ danh bạ"
+                        time.sleep(0.25)
+                    # 2.1. Đình chỉ có hiệu lực ở trung tâm ngay cả khi A đang giữ danh bạ cũ.
+                    for state in ("SUSPENDED", "ACTIVE"):
+                        changed = client.patch(
+                            participants + "/v1/participants/BANK_B/status",
+                            headers={"X-Admin-Key": participants_key},
+                            json={"status": state, "reason": "Kiểm tra danh bạ"},
+                        )
+                        assert changed.status_code == 200, changed.text
+                        listing = signed_post("/v1/gateway/participants", {})
+                        assert listing.status_code == 200, listing.text
+                        expected = [{"code": "BANK_B", "name": "BANK_B", "status": "ACTIVE"}] if state == "ACTIVE" else []
+                        assert listing.json()["participants"] == expected
+                        if state == "SUSPENDED":
+                            assert signed_post("/v1/gateway/participants", {}, "BANK_B").status_code == 401
+                login = client.post(bank + "/api/login", json={"username": "0967231469", "password": "1"})
                 assert client.get(gateway + "/ready").status_code == 200
                 assert client.get(switch + "/ready").status_code == 200
                 assert client.get(settlement + "/ready").status_code == 200, client.get(settlement + "/ready").text
@@ -394,8 +435,8 @@ def run(
                         "request_id": str(uuid4()),
                         "account_id": 1,
                         "destination_bank": "BANK_B",
-                        "destination_number": "200001",
-                        "recipient_name": "Trần Bình",
+                        "destination_number": "0867226364",
+                        "recipient_name": "NGUYEN DINH DAT",
                         "amount": 250000,
                         "memo": "Kiểm thử thanh toán local",
                     },
@@ -403,7 +444,7 @@ def run(
                 assert transfer["status"] == "RECEIVED"
                 if signed:
                     receipt = client.get(gateway + f"/v1/gateway/receipts/{transfer['receipt_id']}", headers={"X-Internal-Key": gateway_key})
-                    assert receipt.status_code == 200 and receipt.json()["local_security_profile"] == "LOCAL_ED25519_V1"
+                    assert receipt.status_code == 200 and receipt.json()["local_security_profile"] == "LOCAL_ED25519_V2"
                 assert client.get(bank + "/api/accounts").json()[0]["held"] == 250000
                 # 3. Operator cookie có Origin; xử lý thật và retry không ghi nợ lần hai.
                 operator.headers["Origin"] = environment["NAPAS_SWITCHING_OPERATOR_ORIGIN"]
@@ -418,9 +459,9 @@ def run(
                         first_payment = operator.get("/v1/payments").json()[0]
                         assert first_payment["processing_state"] == "UNKNOWN"
                         # Ngân hàng nhận đã commit ghi có dù response bị mất; switching giữ UNKNOWN chờ retry cùng payment_id.
-                        with closing(sqlite3.connect(directory / "bank_b.db")) as connection:
+                        with psycopg.connect(bank_environments["BANK_B"]["BANK_DEMO_DATABASE_URL"]) as connection:
                             assert connection.execute("SELECT COUNT(*) FROM incoming_credits").fetchone()[0] == 1
-                            assert connection.execute("SELECT balance FROM accounts WHERE number='200001'").fetchone()[0] == 5250000
+                            assert connection.execute("SELECT balance FROM accounts WHERE number='0867226364'").fetchone()[0] == 100250000
                         start_worker()
                     else:
                         start_worker()
@@ -452,24 +493,20 @@ def run(
                 assert operator.post("/v1/payments", json=data).json()["id"] == payment["id"]
                 assert operator.post(f"/v1/payments/{payment['id']}/reconcile").json()["processing_state"] == "ACCEPTED"
                 # 3.1. Ngân hàng nhận ghi có đúng một lần trên kho riêng.
-                with closing(sqlite3.connect(directory / "bank_b.db")) as connection:
-                    assert connection.execute("SELECT balance FROM accounts WHERE number='200001'").fetchone()[0] == 5250000
+                with psycopg.connect(bank_environments["BANK_B"]["BANK_DEMO_DATABASE_URL"]) as connection:
+                    assert connection.execute("SELECT balance FROM accounts WHERE number='0867226364'").fetchone()[0] == 100250000
                     assert connection.execute("SELECT COUNT(*) FROM incoming_credits").fetchone()[0] == 1
                 if signed:
                     # 3.2. Ngân hàng gửi đọc status ký, trừ sổ đúng một lần và giải phóng giữ chỗ.
                     deadline = time.monotonic() + 20
                     while (account := client.get(bank + "/api/accounts").json()[0])["held"] and time.monotonic() < deadline:
                         time.sleep(0.2)
-                    assert (account["balance"], account["held"]) == (9750000, 0), account
-                    totals = 0
-                    for code in ["bank_a", "bank_b"]:
-                        with closing(sqlite3.connect(directory / f"{code}.db")) as connection:
-                            totals += connection.execute("SELECT SUM(balance) FROM accounts").fetchone()[0]
-                    assert totals == 20000000
+                    assert (account["balance"], account["held"]) == (99750000, 0), account
+                    assert total_balance() == initial_total
                 else:
                     # Legacy unsigned không có status ký: ngân hàng gửi giữ chỗ, chưa trừ sổ cho tới khi đối soát ngoài hệ thống.
                     account = client.get(bank + "/api/accounts").json()[0]
-                    assert (account["balance"], account["held"]) == (10000000, 250000), account
+                    assert (account["balance"], account["held"]) == (100000000, 250000), account
                 batch = None
                 if not switching_only:
                     # 4. Chốt phiên tại service settlement: kéo feed switching, hệ thống gán ngày làm việc/số phiên, nghĩa vụ cân bằng.
@@ -531,8 +568,8 @@ def run(
                             "request_id": str(uuid4()),
                             "account_id": 1,
                             "destination_bank": "BANK_B",
-                            "destination_number": "200001",
-                            "recipient_name": "Trần Bình",
+                            "destination_number": "0867226364",
+                            "recipient_name": "NGUYEN DINH DAT",
                             "amount": 120000,
                             "memo": "UNKNOWN local fixture",
                         },
@@ -554,7 +591,7 @@ def run(
                     if switching_only
                     else "PASS: 6 HTTP services (2 banks); credit once, settlement-service clearing, member report, settlement rollback, logout."
                 )
-                print(f"SIGNATURE_PROFILE={'LOCAL_ED25519_V1' if signed else 'LEGACY_MANUAL'}", flush=True)
+                print(f"SIGNATURE_PROFILE={'LOCAL_ED25519_V2' if signed else 'LEGACY_MANUAL'}", flush=True)
                 if automatic:
                     print(f"AUTO_HANDOFF=PASS; POST_COMMIT_RESPONSE_LOSS_RESTART={'PASS' if response_loss else 'not_requested'}", flush=True)
                 if serve:
@@ -569,8 +606,8 @@ def run(
                                 "request_id": str(uuid4()),
                                 "account_id": 1,
                                 "destination_bank": "BANK_B",
-                                "destination_number": "200001",
-                                "recipient_name": "Trần Bình",
+                                "destination_number": "0867226364",
+                                "recipient_name": "NGUYEN DINH DAT",
                                 "amount": 90000,
                                 "memo": "Fresh stage2 receipt",
                             },

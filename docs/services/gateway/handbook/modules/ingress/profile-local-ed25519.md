@@ -46,7 +46,7 @@ POST
 <SHA-256 hex chữ thường của nguyên bytes HTTP XML>
 ```
 
-Cùng envelope dùng cho các API chỉ đọc có ký (`/v1/gateway/status`, `/v1/gateway/account-inquiry`,
+Cùng envelope dùng cho các API chỉ đọc có ký (`/v1/gateway/status`, `/v1/gateway/account-inquiry`, `/v1/gateway/participants`,
 `/v1/gateway/clearing-report`) với path tương ứng và dòng khóa rỗng. Đổi khóa sau khi ký làm hỏng chữ ký.
 Envelope V1 (bảy dòng, không có dòng khóa) không còn được nhận.
 

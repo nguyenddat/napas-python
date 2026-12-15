@@ -8,7 +8,7 @@ from core.security import require_admin, require_gateway, require_settlement
 
 from ..schemas.payments import AccountInquiryRequest, AccountInquiryResult, ClearingFeed, PaymentResult, ProcessReceipt
 from ..services import clearing_feed as clearing
-from ..services import inquiry, payments
+from ..services import clients, inquiry, payments
 
 # X-Admin-Key và phiên operator cùng là vai trò vận hành local duy nhất của bài tập.
 OPERATOR = "switching.operator"
@@ -28,6 +28,12 @@ def payment_by_receipt(receipt_id: UUID) -> PaymentResult:
 @internal_router.post("/account-inquiries", response_model=AccountInquiryResult)
 def account_inquiry(data: AccountInquiryRequest) -> AccountInquiryResult:
     return inquiry.inquire(data)
+
+
+@internal_router.get("/participants")
+def receiver_directory(response: Response) -> dict[str, str]:
+    response.headers["Cache-Control"] = "no-store"
+    return clients.receiver_directory()
 
 
 @router.post("/payments", response_model=PaymentResult)

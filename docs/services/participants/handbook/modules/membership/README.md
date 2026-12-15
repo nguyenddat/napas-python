@@ -9,6 +9,7 @@ Kích hoạt, tạm khóa, mở lại và chấm dứt tham gia là các thao t�
 Kích hoạt `ACTIVE` yêu cầu thành viên đã chứng minh sở hữu khóa hiện hành; gateway đọc trạng thái/public key qua credential tra cứu riêng.
 
 - [Luồng API](api-quan-ly-thanh-vien.md).
+- [Danh bạ thành viên đang hoạt động](../../../../gateway/handbook/modules/ingress/api-danh-ba-ngan-hang.md) qua `GET /internal/v1/participants`, chỉ dành cho Switching.
 - [Cổng thành viên, cấp tài khoản, giao khóa và chứng minh sở hữu khóa](api-cong-thanh-vien.md).
 - [Tra cứu nội bộ cho gateway](api-tra-cuu-noi-bo.md).
 - [Dữ liệu và transaction](du-lieu.md).

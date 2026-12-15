@@ -28,6 +28,7 @@ from modules.ingress.routes.account_inquiry import inquire
 from modules.ingress.routes.clearing_report import report
 from modules.ingress.routes.status import lookup
 from modules.ingress.schemas.messages import IngressHeaders
+from modules.ingress.services.directory import PATH, directory
 from modules.ingress.services.local_auth import authenticate, signed_bytes, validate_profile
 from modules.ingress.services.messages import accept_message
 from modules.ingress.services.validation import validate_message
@@ -388,6 +389,22 @@ class LocalIngressTests(unittest.TestCase):
             with self.assertRaises(HTTPException) as caught:
                 report(payload, signed, self.now)
             self.assertEqual(caught.exception.detail["code"], "CLEARING_REPORT_UNAVAILABLE")
+
+    def test_directory_binds_signature_to_path_and_excludes_caller(self) -> None:
+        with patch("modules.ingress.services.directory.get_settings", return_value=self.settings):
+            signed = self.sign(b"{}", idempotency_key=None)
+            with self.assertRaises(HTTPException) as wrong_path:
+                directory(b"{}", signed, self.now)
+            self.assertEqual(wrong_path.exception.status_code, 401)
+            signed.x_signature = base64.b64encode(self.key.sign(signed_bytes(b"{}", signed, PATH))).decode()
+            self.switch_response = httpx.Response(200, json={"DEMO-BANK-A": "A", "BANK_B": "B"})
+            result = directory(b"{}", signed, self.now)
+            self.assertEqual(result["participants"], [{"code": "BANK_B", "name": "B", "status": "ACTIVE"}])
+            self.assertEqual(self.requests[-1].url.path, "/internal/payments/participants")
+            self.switch_response = httpx.Response(200, json={"BANK_B": {"secret": "invalid"}})
+            with self.assertRaises(HTTPException) as malformed:
+                directory(b"{}", signed, self.now)
+            self.assertEqual(malformed.exception.status_code, 503)
 
     def test_signed_account_inquiry_routes_through_switching_with_signed_identity(self) -> None:
         path = "/v1/gateway/account-inquiry"

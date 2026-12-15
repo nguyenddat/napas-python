@@ -7,6 +7,6 @@
 **/*.db
 frontend
 docs
-src_demo
-!src_demo/pyproject.toml
-!src_demo/README.md
+demo/src_bank
+!demo/src_bank/pyproject.toml
+!demo/src_bank/README.md

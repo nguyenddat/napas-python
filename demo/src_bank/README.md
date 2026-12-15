@@ -1,6 +1,6 @@
 # Ngân hàng thành viên mô phỏng
 
-**Đã triển khai**, cập nhật 13/12/2026. Ứng dụng web FastAPI tại `src_demo/`, project uv `napas-bank-demo`.
+**Đã triển khai**, cập nhật 13/12/2026. Ứng dụng web FastAPI tại `demo/src_bank/`, project uv `napas-bank-demo`.
 Đây là hệ thống của **một ngân hàng thành viên** gửi/nhận lệnh qua NAPAS; **không phải** service `participants` quản lý thành viên tại trung tâm.
 Chỉ dùng tài khoản và tiền giả. Không kết nối ngân hàng thật. Không import code gateway/participants/switching; chỉ gọi NAPAS qua HTTP.
 
@@ -18,8 +18,8 @@ Mỗi ngân hàng có container PostgreSQL riêng. Không dùng chung DB với N
 | Onboarding | `onboard.py` | Đăng nhập cổng thành viên NAPAS, nhận khóa một lần, chứng minh sở hữu khóa |
 | Vận hành ngân hàng | `main.py` (`/api/clearing`), người dùng `ops` | Xem nghĩa vụ bù trừ của ngân hàng theo kỳ qua `POST /v1/gateway/clearing-report` có chữ ký (luồng 3) |
 
-Biểu đồ đầy đủ: [sequence thanh toán](../docs/services/switching/handbook/modules/payments/sequence-thanh-toan.puml),
-[báo cáo bù trừ](../docs/services/gateway/handbook/modules/ingress/sequence-bao-cao-bu-tru.puml).
+Biểu đồ đầy đủ: [sequence thanh toán](../../docs/services/switching/handbook/modules/payments/sequence-thanh-toan.puml),
+[báo cáo bù trừ](../../docs/services/gateway/handbook/modules/ingress/sequence-bao-cao-bu-tru.puml).
 
 Mỗi kho seed thêm nhân viên vận hành `ops` (bảng `staff`, không có tài khoản khách hàng). Seed lặp tạo bảng `staff`
 cho kho cũ mà không đổi dữ liệu khác. Giao diện của `ops` chỉ hiện bảng “Báo cáo bù trừ NAPAS”; khách hàng gọi `/api/clearing` bị 403.
@@ -50,7 +50,7 @@ các giao dịch ghi trong một ngân hàng phải chờ nhau. Khi mã ngân h�
 ```plantuml
 @startuml
 actor "Người vận hành" as Op
-participant "src_demo --seed" as Seed
+participant "demo/src_bank --seed" as Seed
 participant Alembic
 database "PostgreSQL ngân hàng" as DB
 Op -> Seed : Khởi tạo một ngân hàng từ BANK_A đến BANK_E
@@ -83,7 +83,7 @@ end
 
 ## Thao tác hai ngân hàng trên một trang
 
-Sau khi khởi động các ngân hàng bằng [Docker Compose](../docs/handbook/docker-local.md), chạy từ gốc dự án:
+Sau khi khởi động các ngân hàng bằng [Docker Compose](../../docs/handbook/docker-local.md), chạy từ gốc dự án:
 
 ```bash
 docker compose -f deploy/bank/demo.yaml up -d
@@ -101,7 +101,7 @@ Dừng riêng trang xem bằng `docker compose -f deploy/bank/demo.yaml down`.
 
 ## Chạy demo
 
-Cách nhanh nhất là Docker, mỗi ngân hàng một deployment: [môi trường Docker dev](../docs/handbook/docker-local.md).
+Cách nhanh nhất là Docker, mỗi ngân hàng một deployment: [môi trường Docker dev](../../docs/handbook/docker-local.md).
 Chạy tay từ gốc repository, Python 3.12, mỗi ngân hàng một bộ biến môi trường:
 
 ```powershell
@@ -109,10 +109,10 @@ uv sync --locked --all-packages
 $env:BANK_DEMO_BANK_CODE = 'BANK_A'; $env:BANK_DEMO_PORT = '8010'
 # PostgreSQL riêng đã tạo trước, tài khoản có quyền tạo bảng. Thay các giá trị mẫu.
 $env:BANK_DEMO_DATABASE_URL = "postgresql://user:password@127.0.0.1:5432/bank_a"
-# Build giao diện một lần (Node 22+); bản build ghi vào src_demo/web, FastAPI phục vụ tại "/" và "/static".
-npm ci --prefix src_demo/ui; npm run build --prefix src_demo/ui
-uv run --locked --directory src_demo python main.py --seed
-uv run --locked --directory src_demo python main.py
+# Build giao diện một lần (Node 22+); bản build ghi vào demo/src_bank/web, FastAPI phục vụ tại "/" và "/static".
+npm ci --prefix demo/src_bank/ui; npm run build --prefix demo/src_bank/ui
+uv run --locked --directory demo/src_bank python main.py --seed
+uv run --locked --directory demo/src_bank python main.py
 ```
 
 Chưa build giao diện thì `GET /` trả 503 kèm hướng dẫn; API và adapter NAPAS vẫn chạy. Image Docker tự build giao diện trong stage Node riêng.
@@ -149,7 +149,7 @@ Ngân hàng phải được NAPAS phê duyệt, nhận khóa, chứng minh sở 
    `BANK_DEMO_SIGNING_KEY_FILE` (quyền 0600, lần chạy lại dùng tệp đã có), ký challenge chứng minh sở hữu.
 3. NAPAS kích hoạt ACTIVE. Từ đây gateway chấp nhận lệnh ký của ngân hàng.
 
-Khi có cấu hình tệp ký, tiến trình HTTP tự [đồng bộ danh bạ](../docs/services/gateway/handbook/modules/ingress/api-danh-ba-ngan-hang.md)
+Khi có cấu hình tệp ký, tiến trình HTTP tự [đồng bộ danh bạ](../../docs/services/gateway/handbook/modules/ingress/api-danh-ba-ngan-hang.md)
 ngay khi khởi động và mỗi 5 phút sau lần thành công. Nếu chưa nhận khóa, chưa kích hoạt hoặc lỗi mạng, thử lại sau 10 giây.
 Danh bạ lưu dưới khóa `receiver_directory` trong `bank_meta` của ngân hàng, dạng JSON ánh xạ mã sang tên.
 Không cần migration hoặc seed lại. Lần đầu chưa đồng bộ thì danh sách trống. Kiểm tra bằng `GET /api/bank`.
@@ -179,7 +179,7 @@ Legacy unsigned không có status ký nên reconciler không chạy được; l�
 
 ## Chức năng và trạng thái tiền
 
-Đăng nhập → xem tài khoản → chọn ngân hàng nhận → nhập số tài khoản, tên người nhận tự hiện sau khi [tra cứu qua NAPAS](../docs/services/gateway/handbook/modules/ingress/api-tra-cuu-nguoi-nhan.md)
+Đăng nhập → xem tài khoản → chọn ngân hàng nhận → nhập số tài khoản, tên người nhận tự hiện sau khi [tra cứu qua NAPAS](../../docs/services/gateway/handbook/modules/ingress/api-tra-cuu-nguoi-nhan.md)
 → nhập số tiền nguyên VND và lời nhắn → [xác thực OTP](#xác-thực-otp-khi-chuyển-tiền) → gửi → theo dõi lịch sử và tiền đến.
 Ngân hàng gửi không biết sổ của ngân hàng nhận; tài khoản nhận sai bị ngân hàng nhận từ chối (`ACCOUNT_NOT_FOUND`) và tiền được giải phóng.
 Không hỗ trợ chuyển nội bộ ngân hàng. Lịch sử và tiền đến gồm tối đa 100 mục gần nhất; giao diện tự làm mới mỗi 5 giây.
@@ -218,7 +218,7 @@ Component Hairline dùng thêm: `liquid-tabs` (thanh điều hướng dưới), 
 
 Trạng thái cho khách hàng: `ACCEPTED` → Thành công; `RECEIVED`/`SUBMITTING` → Đang xử lý; `UNKNOWN` → Đang xác minh (tiền vẫn tạm giữ,
 không thực hiện lại); `REJECTED` → Không thành công (đã hoàn tiền giữ). "Đang xử lý" không phải chuyển thành công.
-Giao diện tự làm mới mỗi 5 giây. Phát triển bằng `npm run dev --prefix src_demo/ui` (proxy `/api` tới `127.0.0.1:8010`).
+Giao diện tự làm mới mỗi 5 giây. Phát triển bằng `npm run dev --prefix demo/src_bank/ui` (proxy `/api` tới `127.0.0.1:8010`).
 
 ## Xác thực OTP khi chuyển tiền
 
@@ -303,7 +303,7 @@ Gửi lệnh:
    Lưu kết quả bằng transaction riêng, chỉ cập nhật lệnh còn `SUBMITTING`/`UNKNOWN` chưa có receipt.
 6. Không gửi lại trong request của khách hàng. `reconciler.resubmit_once` (mỗi vòng tối đa 20 lệnh, chờ 10 giây) gửi lại lệnh
    `SUBMITTING`/`UNKNOWN` chưa có receipt với đúng bytes và khóa cũ, nonce mới: NAPAS phát lại receipt nếu lần trước đã commit,
-   hoặc tiếp nhận lần đầu; không thể tạo lệnh thứ hai. Xem [Idempotency-Key](../docs/handbook/idempotency.md).
+   hoặc tiếp nhận lần đầu; không thể tạo lệnh thứ hai. Xem [Idempotency-Key](../../docs/handbook/idempotency.md).
 
 Nhận lệnh ghi có (`POST /internal/switch/credits`):
 
@@ -317,7 +317,7 @@ Chốt kết quả (reconciler): chỉ lấy lệnh `RECEIVED` có receipt chưa
 chạy đồng thời vẫn chốt đúng một lần. Trạng thái khác hoặc lỗi mạng giữ nguyên.
 
 Kho có `bank_meta`, `users`, `accounts`, `sessions`, `transfers`, `transfer_outcomes`, `incoming_credits`, `otp_challenges`; khóa ngoại bật mỗi connection.
-Kiểm tra revision sau khi cấu hình URL bằng `uv run --locked --directory src_demo alembic -c database/alembic.ini current`.
+Kiểm tra revision sau khi cấu hình URL bằng `uv run --locked --directory demo/src_bank alembic -c database/alembic.ini current`.
 Chạy lại `--seed` giữ nguyên số dư và lịch sử.
 
 Tiền lưu nguyên theo VND. Browser giữ mã ý định trong sessionStorage, tái dùng khi nội dung không đổi.
@@ -359,9 +359,9 @@ Browser không giữ private key hoặc khóa NAPAS. Không dùng ứng dụng n
 và trung tâm có database thử riêng, tự dọn sau khi chạy.
 
 ```powershell
-uv run --locked --directory src_demo python -m unittest discover -s tests -v
-uv run --locked --directory src_demo python tests/integration_local.py
-uv run --locked python -m compileall -q database services src_demo ops
+uv run --locked --directory demo/src_bank python -m unittest discover -s tests -v
+uv run --locked --directory demo/src_bank python tests/integration_local.py
+uv run --locked python -m compileall -q database services demo/src_bank ops
 ```
 
 `test_demo.py`: auth chỉ trong ngân hàng này, hết hạn/đăng xuất, CSRF/Origin, ownership, đầu vào, retry/conflict,

@@ -70,7 +70,7 @@ Các image/source đều không có secret hoặc dữ liệu thật.
 
 Kiểm tra cuối: bốn SVG parse XML hợp lệ, không có trang lỗi PlantUML và mới hơn source;
 ingress 999×1939, claim key 1475×1443, member session 1128×1998, membership 1232×2357 px.
-Ruff check đạt, 182 tệp Python đúng format, compileall database/services/src_demo đạt,
+Ruff check đạt, 182 tệp Python đúng format, compileall database/services/demo/src_bank đạt,
 git diff check đạt; 131 Python/Markdown backend dirty/untracked đọc UTF-8 nghiêm ngặt, không link nội bộ hỏng.
 Không rerun các business flow 2–4. Code fix default luồng 1 và bằng chứng 21+2 test/HTTP riêng được ghi tại checklist.
 

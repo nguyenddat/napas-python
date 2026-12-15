@@ -162,10 +162,13 @@ Không thêm lại lớp package `gateway/` hoặc `src/` khi chưa có yêu c�
 
 ## Ngân hàng participant demo
 
-`src_demo/` là project uv `napas-bank-demo` do người dùng yêu cầu, không phải service participants của trung tâm.
-Đọc `src_demo/README.md` trước khi sửa. Kho PostgreSQL của từng ngân hàng chỉ dành cho dữ liệu giả, tách khỏi database toàn cục NAPAS;
-`--seed` chạy migration riêng tại `src_demo/database/` và không reset dữ liệu cũ, không áp dụng Alembic trung tâm vào kho này.
+Hai hệ thống mô phỏng nằm trong `demo/`. `demo/src_NHNN/` dành cho NHNN mô phỏng, hiện chỉ có tài liệu phạm vi.
+Nghiệp vụ quyết toán hiện tại vẫn chạy trong `services/settlement/`.
+
+`demo/src_bank/` là project uv `napas-bank-demo` do người dùng yêu cầu, không phải service participants của trung tâm.
+Đọc `demo/src_bank/README.md` trước khi sửa. Kho PostgreSQL của từng ngân hàng chỉ dành cho dữ liệu giả, tách khỏi database toàn cục NAPAS;
+`--seed` chạy migration riêng tại `demo/src_bank/database/` và không reset dữ liệu cũ, không áp dụng Alembic trung tâm vào kho này.
 Giữ đúng ngữ nghĩa gateway hiện có: `RECEIVED/PENDING` là tiếp nhận/chờ xử lý, không phải chuyển thành công.
 Tiền nguyên VND được giữ chỗ trước khi gửi; UNKNOWN/SUBMITTING không tự giải phóng; reconciler chỉ gửi lại cùng bytes/Idempotency-Key, không tạo lệnh mới.
 Mỗi tiến trình demo là một ngân hàng (`BANK_DEMO_BANK_CODE`), kho/khóa riêng; chỉ trừ sổ khi reconciler đọc status ký ACCEPTED.
-Giao diện demo là React/Vite/shadcn tại `src_demo/ui`, build vào `src_demo/web` (không commit). Không import code gateway/participants vào demo. Mở rộng compileall thành `database services src_demo ops` và chạy tests demo trong tiến trình riêng.
+Giao diện demo là React/Vite/shadcn tại `demo/src_bank/ui`, build vào `demo/src_bank/web` (không commit). Không import code gateway/participants vào demo. Mở rộng compileall thành `database services demo/src_bank ops` và chạy tests demo trong tiến trình riêng.

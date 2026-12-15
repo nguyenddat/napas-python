@@ -11,7 +11,7 @@
 - **Endpoint:** `POST /v1/gateway/clearing-report`.
 - **Mã nguồn liên quan:** [route gateway](../../../../../../services/gateway/modules/ingress/routes/clearing_report.py),
   [báo cáo settlement](../../../../../../services/settlement/modules/clearing/services/reports.py),
-  [client demo](../../../../../../src_demo/gateway.py).
+  [client demo](../../../../../../demo/src_bank/gateway.py).
 
 ## Đầu vào và điều kiện gọi
 

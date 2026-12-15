@@ -20,7 +20,7 @@ NTFS ACL root đã tắt inheritance và chỉ cấp FullControl cho tài khoả
 | `tracked-dirty.patch` | Diff binary tracked để hỗ trợ đối chiếu; không thay archive đầy đủ | `4EE983FCB69557F4BBA37D25FAB25BB5586CEEBB6F8C9FC036B4696B7F1367DE` |
 | `secret-state/manifest.json` | 8 archive volume; đọc lại từng file so SHA-256/size/uid/gid/mode với volume đã dừng | `F75FC561AEBF31263DABFEF8BD52D91A9765473BD2824D07749E1283CE264072` |
 
-Nguồn archive gồm toàn bộ thay đổi đang dở và thay đổi cũ, không chỉ git diff: frontend 39 file, src_demo 14,
+Nguồn archive gồm toàn bộ thay đổi đang dở và thay đổi cũ, không chỉ git diff: frontend 39 file, demo/src_bank 14,
 ops 4, docs 45, services 60, database 17 và 12 file còn lại ở root/cấu hình.
 Có các tệp untracked, hình/bằng chứng portal cũ, lockfile và `.env.example`.
 `git-status.txt`, `container-state.txt`, script backup và manifest nằm cạnh archive để đối chiếu.

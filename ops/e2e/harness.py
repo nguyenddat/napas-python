@@ -16,7 +16,7 @@ BANK_B = os.environ.get("NAPAS_E2E_BANK_B_URL", "http://localhost:38120")
 FRONTEND = os.environ.get("NAPAS_E2E_FRONTEND_URL", "http://localhost:38030")
 KUBECONFIG = os.path.expanduser(os.environ.get("NAPAS_E2E_KUBECONFIG", "~/.kube/k3s-napas.yaml"))
 KUBECTL = ["kubectl", "--kubeconfig", KUBECONFIG, "-n", os.environ.get("NAPAS_E2E_NAMESPACE", "napas")]
-# Mật khẩu dữ liệu giả của ngân hàng demo (src_demo/README.md) và operator dev (deploy/k8s/base/secrets.dev.yaml).
+# Mật khẩu dữ liệu giả của ngân hàng demo (demo/src_bank/README.md) và operator dev (deploy/k8s/base/secrets.dev.yaml).
 CUSTOMER_PASSWORD = os.environ.get("NAPAS_E2E_CUSTOMER_PASSWORD", "1")
 OPERATOR_PASSWORD = os.environ.get("NAPAS_E2E_OPERATOR_PASSWORD", "Operator@12345")
 

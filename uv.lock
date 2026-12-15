@@ -539,7 +539,7 @@ wheels = [
 [[package]]
 name = "napas-bank-demo"
 version = "0.1.0"
-source = { virtual = "src_demo" }
+source = { virtual = "demo/src_bank" }
 dependencies = [
     { name = "alembic" },
     { name = "cryptography" },

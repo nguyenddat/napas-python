@@ -140,10 +140,10 @@ type User = Annotated[dict, Depends(current_user)]
 
 @app.get("/", response_model=None)
 def index() -> FileResponse | JSONResponse:
-    # Giao diện React được build từ src_demo/ui vào web/; thiếu bản build thì báo rõ thay vì lỗi 500.
+    # Giao diện React được build từ demo/src_bank/ui vào web/; thiếu bản build thì báo rõ thay vì lỗi 500.
     page = Path(DIRECTORY / "web/index.html")
     if not page.is_file():
-        return JSONResponse(status_code=503, content={"detail": "Giao diện chưa được build: chạy npm ci && npm run build trong src_demo/ui."})
+        return JSONResponse(status_code=503, content={"detail": "Giao diện chưa được build: chạy npm ci && npm run build trong demo/src_bank/ui."})
     return FileResponse(page)
 
 

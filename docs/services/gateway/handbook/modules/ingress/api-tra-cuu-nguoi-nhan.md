@@ -16,8 +16,8 @@
   [route gateway](../../../../../../services/gateway/modules/ingress/routes/account_inquiry.py),
   [service switching](../../../../../../services/switching/modules/payments/services/inquiry.py),
   [schema switching](../../../../../../services/switching/modules/payments/schemas/payments.py),
-  [adapter ngân hàng demo](../../../../../../src_demo/switching.py),
-  [client ký phía ngân hàng gửi](../../../../../../src_demo/gateway.py).
+  [adapter ngân hàng demo](../../../../../../demo/src_bank/switching.py),
+  [client ký phía ngân hàng gửi](../../../../../../demo/src_bank/gateway.py).
 
 NAPAS không giữ danh bạ chủ tài khoản. Gateway và switching chỉ xác thực, kiểm tra tư cách thành viên và định tuyến.
 Tên người nhận luôn do ngân hàng giữ tài khoản trả lời. Ngân hàng gửi không gọi thẳng ngân hàng nhận.
@@ -104,7 +104,7 @@ Giao diện tra cứu khi khách hàng ngừng gõ 600 ms hoặc khi rời ô nh
 @startuml
 title Tra cứu tên người nhận qua NAPAS (LOCAL_ED25519 envelope V2, đã triển khai)
 actor "Khách hàng" as C
-participant "Ngân hàng gửi\n(src_demo)" as A
+participant "Ngân hàng gửi\n(demo/src_bank)" as A
 participant "Gateway\n/v1/gateway/account-inquiry" as G
 participant "Participants" as P
 participant "Switching\n/internal/payments/account-inquiries" as S

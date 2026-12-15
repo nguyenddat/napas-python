@@ -40,9 +40,9 @@ Bằng chứng Windows ở các mục dưới được tạo trên working tree 
 | Kiểm chứng sau sửa | Kết quả |
 | --- | --- |
 | Unit test từng service (tiến trình riêng) | gateway 37, participants 51, switching 15, demo 12, database 10: tất cả đạt |
-| `ruff check`, `ruff format --check`, `compileall database services src_demo`, `git diff --check` | Đạt |
+| `ruff check`, `ruff format --check`, `compileall database services demo/src_bank`, `git diff --check` | Đạt |
 | Harness HTTP luồng 1 ngoài source (participants + gateway thật, DB tạm head `.10`, default ký) | 40/40 ca đạt, xem [handbook luồng 1](../handbook/luong-1-xac-thuc-thanh-vien.md#kiểm-chứng-riêng-luồng-1) |
-| `src_demo/tests/integration_local.py` (legacy UNSIGNED có chủ ý + participants thật) | 4/4 PASS, gồm receiver SUSPENDED 422 và participants offline 503 |
+| `demo/src_bank/tests/integration_local.py` (legacy UNSIGNED có chủ ý + participants thật) | 4/4 PASS, gồm receiver SUSPENDED 422 và participants offline 503 |
 | `services/switching/tests/integration_local.py` không cờ và `--signed` | PASS cả hai (chạy để kiểm tra tương thích; **không** dùng làm nghiệm thu luồng 2–4) |
 | Frontend: `typecheck`, `lint`, `build` (Node 22) | Đạt |
 | `tests/member.integration.mjs` với fixture backend thật qua Next dev | 1/1 đạt, gồm 403/422/404 và proof 200/409 qua proxy |
@@ -58,7 +58,7 @@ Giới hạn lookup-time, chưa có xoay/thu hồi khóa có version và chưa c
 
 | Phát hiện | Bằng chứng | Hệ quả |
 | --- | --- | --- |
-| Hai ngân hàng demo dùng chung một kho, switching gọi một adapter ghi nợ + ghi có cùng transaction | `src_demo/switching.py` `/internal/switch/executions` | Không mô phỏng được hai hệ thống ngân hàng độc lập, không triển khai tách được |
+| Hai ngân hàng demo dùng chung một kho, switching gọi một adapter ghi nợ + ghi có cùng transaction | `demo/src_bank/switching.py` `/internal/switch/executions` | Không mô phỏng được hai hệ thống ngân hàng độc lập, không triển khai tách được |
 | Switching giữ admin key participants để kiểm tra ACTIVE và readiness | `clients.require_active`, `main.ready` dùng `X-Admin-Key` | Thừa quyền: switching có thể phê duyệt/đổi trạng thái thành viên |
 | Receipt bị từ chối trước khi tạo payment (bên nhận hết ACTIVE) không có trạng thái cuối | 409 → worker RETRY tới FAILED, không có payment | Tiền ngân hàng gửi bị giữ vô thời hạn |
 | Readiness switching phụ thuộc ngân hàng demo | `main.ready` gọi `/internal/switch/ready` | Một ngân hàng sập làm NAPAS mất sẵn sàng |
@@ -77,9 +77,9 @@ Giới hạn lookup-time, chưa có xoay/thu hồi khóa có version và chưa c
 | Kiểm chứng sau sửa | Kết quả |
 | --- | --- |
 | Unit test từng service (tiến trình riêng) | gateway 38, participants 52, switching 19, demo 17, database 10: tất cả đạt |
-| `ruff check`, `ruff format --check`, `compileall database services src_demo ops`, `git diff --check` | Đạt |
+| `ruff check`, `ruff format --check`, `compileall database services demo/src_bank ops`, `git diff --check` | Đạt |
 | `services/switching/tests/integration_local.py`: không cờ, `--signed`, `--signed --automatic --response-loss`, `--signed --unknown`, `--signed --switching-only` | 5/5 PASS với năm tiến trình HTTP (BANK_A, BANK_B riêng) |
-| `src_demo/tests/integration_local.py` | 4/4 PASS |
+| `demo/src_bank/tests/integration_local.py` | 4/4 PASS |
 | Docker ba deployment (`deploy/up.sh`), kịch bản E2E ngoài source | 14/14 đạt: A→B, B→A, tài khoản nhận sai, bên nhận SUSPENDED sau tiếp nhận, ngân hàng nhận sập rồi phục hồi (ghi có một lần), operator thấy lý do |
 | PlantUML `sequence-thanh-toan`, `sequence-phuc-hoi-worker`, `payment-submit`, `payment-recovery`, docker-local | `-checkonly` đạt, SVG render lại offline |
 
@@ -118,9 +118,9 @@ tách service `settlement` riêng (cổng 8003), kéo feed HTTP từ switching.
 | Kiểm chứng | Kết quả |
 | --- | --- |
 | Unit test từng service (tiến trình riêng) | gateway 39, participants 52, switching 18, settlement 11, demo 18, database 11: tất cả đạt |
-| `ruff check`, `ruff format --check` (223 tệp), `compileall database services src_demo ops`, `git diff --check`, liên kết nội bộ Markdown | Đạt |
+| `ruff check`, `ruff format --check` (223 tệp), `compileall database services demo/src_bank ops`, `git diff --check`, liên kết nội bộ Markdown | Đạt |
 | `services/switching/tests/integration_local.py` năm biến thể | 5/5 PASS với sáu tiến trình HTTP (thêm settlement): chốt qua settlement, báo cáo thành viên, rollback quyết toán |
-| `src_demo/tests/integration_local.py` | PASS |
+| `demo/src_bank/tests/integration_local.py` | PASS |
 | Docker: `deploy/up.sh` trên volume dev cũ | Migration lên `a10d00000012`, bảng `switch_clearing*` đã bỏ; DB cũ không có kỳ legacy nên chưa thấy bản sao LEGACY thật (đã có unit test migration) |
 | Docker E2E bù trừ ngoài source (`/tmp/napas-audit/docker_e2e_clearing.py`) | 25/25 đạt: 401/403 chốt phiên, A→B/B→A, item chưa nhập feed 404 (UI hiển thị PENDING), ngân hàng B sập → chốt thủ công ghi nhận UNKNOWN vào `carry_over`, bất biến, retry cùng kỳ, 409 phiên rỗng, BATCHED, báo cáo ops A/B chỉ nghĩa vụ của mình, khách hàng 403, B phục hồi → worker AUTO chốt kỳ kế tiếp chứa lệnh chuyển kỳ |
 | Docker E2E luồng 2 chạy lại trên image mới | 14/14 đạt (hồi quy) |
@@ -147,14 +147,14 @@ Kho ngân hàng demo vẫn là SQLite riêng, ngoài phạm vi database NAPAS.
 | --- | --- |
 | Unit test (mỗi test một database PostgreSQL tạm qua `NAPAS_TEST_DATABASE_URL`) | gateway 40, participants 52, switching 19, settlement 11, database 12 (gồm upgrade/downgrade, `alembic check`, chép kỳ legacy qua `.12`): tất cả đạt; demo 22 đạt |
 | `services/switching/tests/integration_local.py` (DB trung tâm PostgreSQL tạm) | 5/5 biến thể PASS: mặc định, `--signed`, `--signed --automatic --response-loss`, `--signed --unknown`, `--switching-only --signed --unknown` |
-| `src_demo/tests/integration_local.py` | 4/4 PASS (gửi lệnh qua OTP) |
+| `demo/src_bank/tests/integration_local.py` | 4/4 PASS (gửi lệnh qua OTP) |
 | Docker `deploy/up.sh` với service `postgres` mới | Migration lên `a10d00000012`; BANK_A/BANK_B onboarding lại và ACTIVE (volume khóa ngân hàng tạo lại; volume SQLite cũ `napas_central-data` giữ làm bản đối chiếu, không mount) |
 | Luồng 1 runtime (`/tmp/napas-audit/flow1_runtime_pg.py`) | 40/40 đạt |
 | Luồng 2 Docker E2E (`/tmp/napas-audit/docker_e2e_otp.py`) | 14/14 đạt |
 | Luồng 3 Docker E2E (`/tmp/napas-audit/docker_e2e_clearing_otp.py`) | 25/25 đạt, `E2E_CLEARING=PASS` |
 | Stack KMS local (`compose.kms-local.yaml`, PostgreSQL riêng) | provision, credentials, unavailable, rotation, snapshot, export, restore ở project tách biệt, claim: tất cả PASS |
 | Trình duyệt (Playwright) chuyển tiền DAT A → B | Biên nhận chuyển trạng thái cuối sau ~2,3 s, không lỗi |
-| `ruff check`, `ruff format --check` (229 tệp), `compileall database services src_demo ops`, `git diff --check`, liên kết nội bộ | Đạt |
+| `ruff check`, `ruff format --check` (229 tệp), `compileall database services demo/src_bank ops`, `git diff --check`, liên kết nội bộ | Đạt |
 | PlantUML đổi nhãn khóa/DB | SVG render lại bằng image `plantuml/plantuml`, không lỗi cú pháp |
 
 **Giới hạn còn lại:** lịch cut-off thật của NAPAS chưa xác nhận (interval cố định, mặc định 300 s, Docker 120 s);
@@ -175,7 +175,7 @@ Thay đổi chạm luồng đã duyệt, theo quyết định của người dù
 | Kiểm tra (PostgreSQL) | Kết quả |
 | --- | --- |
 | Unit test | gateway 41, participants 52, switching 20, settlement 11, database 12, demo 22: đạt (thêm claim song song SKIP LOCKED, sequence 1..N khi song song, readiness hai mức) |
-| `integration_local.py` switching 5 biến thể, `src_demo` integration | Tất cả PASS |
+| `integration_local.py` switching 5 biến thể, `demo/src_bank` integration | Tất cả PASS |
 | Docker `deploy/up.sh` (code mới) | Migration lên `a10d00000013`, hai chỉ mục outbox có mặt; BANK_A/BANK_B ACTIVE |
 | Luồng 1 runtime | 42/42 (harness cập nhật hợp đồng readiness: participants offline thì `/ready` 200, `/ready/dependencies` 503) |
 | Luồng 2 Docker E2E | 14/14 |
@@ -298,7 +298,7 @@ Chưa chạy bước quyết toán trên Docker dev (chỉ k3s); chưa click gia
 Hai kịch bản còn thiếu khi rà soát phạm vi trước báo cáo cuối, chạy trên k3s + PostgreSQL HA, ngân hàng là deployment Docker riêng
 (`/tmp/napas-audit/k8s_e2e_resilience.py`, nay là `ops/e2e/resilience.py`). Để tái lập mất phản hồi, ngân hàng demo có thêm cấu hình chỉ dùng cho kiểm thử
 `BANK_DEMO_FAULT_CREDIT_RESPONSE_DELAY` (mặc định 0): ghi có commit xong mới chờ rồi trả lời; lần phát lại không bị trễ
-([README demo](../../src_demo/README.md), unit test `test_fault_delay_answers_after_commit_and_retry_replays_without_second_credit`, demo 25 test đạt).
+([README demo](../../demo/src_bank/README.md), unit test `test_fault_delay_answers_after_commit_and_retry_replays_without_second_credit`, demo 25 test đạt).
 
 | Kịch bản | Kết quả |
 | --- | --- |
@@ -357,7 +357,7 @@ Xem [mô tả nghiệp vụ duy nhất](../handbook/luong-1-xac-thuc-thanh-vien.
 - `services/gateway/core/settings.py`: default ký true; `.env.example` ký true và ghi rõ false là UNSIGNED legacy không an toàn.
 - `services/gateway/tests/test_local_auth.py`: thêm HTTP default fail-closed, missing-config503/no-storage và readiness503.
 - `services/gateway/tests/test_ingress.py`: legacy validation tests chọn false rõ ràng, không phụ thuộc default cũ.
-- `src_demo/tests/integration_local.py` và nhánh non-signed của `services/switching/tests/integration_local.py`:
+- `demo/src_bank/tests/integration_local.py` và nhánh non-signed của `services/switching/tests/integration_local.py`:
   fixture giả chủ động chọn false; **không chạy các business flow switching/clearing/settlement trong lượt này**.
 - Setup/caller docs gateway và demo cập nhật tương thích: caller unsigned cũ cần signer/ACTIVE/key hoặc opt-out demo có chủ ý.
 - Không đổi schema, dependency ứng dụng, dữ liệu/khóa thật, code xử lý luồng 2–4; không commit/push.
@@ -370,7 +370,7 @@ Lệnh thực tế dùng `uv` từ gốc, `UV_CACHE_DIR` chọn cache local vì 
 ```powershell
 $env:UV_CACHE_DIR = "$env:LOCALAPPDATA/uv/cache"
 uv run --locked --directory services/gateway python -c "import sys,unittest; sys.path.insert(0,'tests'); import test_common,test_ingress; from test_local_auth import LocalIngressTests; names=['test_signature_exact_bytes_identity_freshness_and_profile','test_durable_nonce_and_message_idempotency_conflicts_and_concurrency','test_commit_failure_rolls_back_receipt_nonce_and_authorization','test_readiness_checks_schema_and_signed_participants_dependency','test_default_entrypoint_fails_closed_without_signature_or_auth_configuration']; suite=unittest.TestSuite([unittest.defaultTestLoader.loadTestsFromModule(test_common),unittest.defaultTestLoader.loadTestsFromModule(test_ingress),unittest.TestSuite(LocalIngressTests(name) for name in names)]); result=unittest.TextTestRunner(verbosity=2).run(suite); sys.exit(not result.wasSuccessful())"
-uv run --locked --directory src_demo python -c "import sys,unittest; sys.path.insert(0,'tests'); from test_demo import DemoTests; from test_switching import ExecutionTests; suite=unittest.TestSuite([DemoTests('test_gateway_http_contract_timeout_error_and_xml_escaping'),ExecutionTests('test_configured_signer_failure_does_not_send_unsigned')]); result=unittest.TextTestRunner(verbosity=2).run(suite); sys.exit(not result.wasSuccessful())"
+uv run --locked --directory demo/src_bank python -c "import sys,unittest; sys.path.insert(0,'tests'); from test_demo import DemoTests; from test_switching import ExecutionTests; suite=unittest.TestSuite([DemoTests('test_gateway_http_contract_timeout_error_and_xml_escaping'),ExecutionTests('test_configured_signer_failure_does_not_send_unsigned')]); result=unittest.TextTestRunner(verbosity=2).run(suite); sys.exit(not result.wasSuccessful())"
 ```
 
 Runtime harness tạm nằm ngoài source tại `C:/Users/dinhd/AppData/Local/Temp/napas-stage1-auth-check.py`;

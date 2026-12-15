@@ -3,7 +3,7 @@ import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
-// Bản build ghi vào src_demo/web; FastAPI phục vụ index.html tại "/" và tài nguyên tại "/static".
+// Bản build ghi vào demo/src_bank/web; FastAPI phục vụ index.html tại "/" và tài nguyên tại "/static".
 export default defineConfig({
   base: '/static/',
   plugins: [react(), tailwindcss()],

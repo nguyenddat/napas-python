@@ -2,7 +2,7 @@
 
 **Trạng thái:** đã có Alembic tập trung tại `database/`, cấu hình kết nối riêng và baseline `a10d00000001`.
 Đã có ORM và migration bảng `ingress_receipts`. **Đã chốt 14/12/2026:** database toàn cục NAPAS chỉ chạy PostgreSQL (driver psycopg 3);
-không còn hỗ trợ SQLite cho gateway/participants/switching/settlement. Kho PostgreSQL của ngân hàng demo `src_demo/` nằm ngoài phạm vi này.
+không còn hỗ trợ SQLite cho gateway/participants/switching/settlement. Kho PostgreSQL của ngân hàng demo `demo/src_bank/` nằm ngoài phạm vi này.
 Revision `a10d00000003` thêm `membership_applications`, `participants`, `participant_status_events` do service participants sở hữu.
 Revision `a10d00000005` nối `.04`, thêm bản mã chờ giao, hash mật khẩu, khóa tạm và phiên đăng nhập thành viên.
 `.06` thêm [payment/bù trừ/sổ giả](../services/switching/handbook/modules/payments/du-lieu.md),

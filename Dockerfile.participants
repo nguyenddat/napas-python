@@ -6,7 +6,7 @@ COPY pyproject.toml uv.lock ./
 COPY database ./database
 COPY services ./services
 COPY ops ./ops
-COPY src_demo/pyproject.toml src_demo/README.md ./src_demo/
+COPY demo/src_bank/pyproject.toml demo/src_bank/README.md ./demo/src_bank/
 RUN uv sync --locked --package napas-participants --group database --no-dev
 RUN useradd --create-home napas && mkdir /data && chown napas /data
 USER napas

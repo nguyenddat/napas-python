@@ -56,7 +56,7 @@ ACCEPTED/PENDING, sau funded settlement là SETTLED_LOCAL; tổng tiền khách 
 bốn entries đối ứng cân bằng và reconciliation true. Không có fault route trong sản phẩm.
 Các fixture manual/signed UNKNOWN phục vụ frontend cũng đã đạt HTTP; frontend acceptance được coordinator xác nhận riêng.
 
-Đã chạy Ruff check/format, compileall `database services src_demo`, git diff check và kiểm tra UTF-8/link nội bộ.
+Đã chạy Ruff check/format, compileall `database services demo/src_bank`, git diff check và kiểm tra UTF-8/link nội bộ.
 Không còn worker/fixture HTTP do tác vụ này tạo chạy nền. Các process fixture chỉ được dừng theo PID tree đã xác minh,
 không dừng stack không liên quan. Evidence frontend được giữ tại frontend/report của worker frontend.
 
@@ -69,8 +69,8 @@ không dừng stack không liên quan. Evidence frontend được giữ tại fr
 | Operator | `services/switching/modules/operator/models/access.py`, `repositories/access.py`, `services/access.py`, `routes/access.py` |
 | Gateway | `services/gateway/main.py`, `core/settings.py`, `core/security.py`, `.env.example`, `pyproject.toml`, `modules/health/routes.py`, ingress `models/local_auth.py`, `repositories/receipts.py`, `repositories/handoffs.py`, `schemas/handoffs.py`, `services/receipts.py`, `services/local_auth.py`, `services/handoffs.py`, `routes/messages.py`, `routes/handoffs.py`, `routes/status.py` |
 | Migration | `database/alembic.ini`, `metadata.py`, `tests/test_migrations.py`; revisions `.06` switching/payments, `.07` switching/operator, `.08`/`.09` gateway/ingress |
-| Demo bank | `src_demo/switching.py`, `gateway.py`, `config.py`, `store.py`, `banking.py`, `main.py`, `pyproject.toml`, `.env.example`, `README.md` |
-| Test | `services/gateway/tests/test_local_auth.py`, `test_handoffs.py`; `services/switching/tests/test_payments.py`, `test_operator.py`, `test_clients.py`, `integration_local.py`; `src_demo/tests/test_switching.py` và regression hiện có |
+| Demo bank | `demo/src_bank/switching.py`, `gateway.py`, `config.py`, `store.py`, `banking.py`, `main.py`, `pyproject.toml`, `.env.example`, `README.md` |
+| Test | `services/gateway/tests/test_local_auth.py`, `test_handoffs.py`; `services/switching/tests/test_payments.py`, `test_operator.py`, `test_clients.py`, `integration_local.py`; `demo/src_bank/tests/test_switching.py` và regression hiện có |
 | Workspace/docs | `pyproject.toml`, `uv.lock`, `AGENTS.md`, README/index/data/architecture chung; handbook switching, profile/receipt/delivery/status/readiness gateway, report này |
 
 Danh sách bao gồm code dirty đã có được tiếp tục/kiểm chứng; không coi toàn bộ dirty tree là thay đổi mới của tác vụ.
@@ -89,8 +89,8 @@ uv run --locked alembic -c database/alembic.ini upgrade head
 # Các lệnh sau chạy ở terminal riêng, dùng cùng URL DB trung tâm:
 uv run --locked --directory services/gateway python main.py
 uv run --locked --directory services/participants python main.py
-uv run --locked --directory src_demo python main.py --seed
-uv run --locked --directory src_demo python main.py
+uv run --locked --directory demo/src_bank python main.py --seed
+uv run --locked --directory demo/src_bank python main.py
 uv run --locked --directory services/switching python main.py
 uv run --locked --directory services/switching python worker.py
 ```

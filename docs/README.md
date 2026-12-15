@@ -14,7 +14,8 @@
 | [PostgreSQL HA](handbook/postgresql-ha.md) | Tầng dữ liệu dùng chung, 1 primary + 2 standby đồng bộ, failover tự động và kết quả thử dưới tải |
 | [Idempotency-Key](handbook/idempotency.md) | Khóa idempotency cho mọi API ghi, lớp chống trùng nghiệp vụ MsgId/UETR, nonce chỉ chống replay |
 | [Service](services/README.md) | Handbook, setup, dữ liệu, module và từng luồng API của mỗi service |
-| [Ngân hàng demo](../src_demo/README.md) | Ứng dụng participant giả lập, cách seed/chạy, API và giới hạn giữ tiền/chờ xử lý |
+| [Ngân hàng demo](../demo/src_bank/README.md) | Ứng dụng participant giả lập, cách seed/chạy, API và giới hạn giữ tiền/chờ xử lý |
+| [NHNN mô phỏng](../demo/src_NHNN/README.md) | Phạm vi dự kiến của hệ thống quyết toán độc lập |
 | [Cổng thành viên](../frontend/README.md) | Frontend Next.js, đăng nhập thật, nhận khóa riêng một lần và kiểm tra Docker cô lập |
 | [KMS dev](services/participants/handbook/kms-local.md) | OpenBao Transit, token hữu hạn, escrow tương thích, backup/restore và kiểm tra local |
 

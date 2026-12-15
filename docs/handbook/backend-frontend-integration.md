@@ -62,7 +62,7 @@ Login lỗi không tiết lộ username có tồn tại; logout lặp hợp lệ
 ## Luồng local có tác động tiền thật trong kho giả
 
 1. Khách hàng ngân hàng gửi chọn ngân hàng nhận, nhập số tài khoản (tên người nhận lấy qua [tra cứu NAPAS](../services/gateway/handbook/modules/ingress/api-tra-cuu-nguoi-nhan.md)),
-   số tiền, rồi xác thực OTP của ngân hàng gửi trước khi tạo lệnh ở `POST /api/transfers` ([OTP](../../src_demo/README.md#xác-thực-otp-khi-chuyển-tiền)).
+   số tiền, rồi xác thực OTP của ngân hàng gửi trước khi tạo lệnh ở `POST /api/transfers` ([OTP](../../demo/src_bank/README.md#xác-thực-otp-khi-chuyển-tiền)).
    Ngân hàng gửi giữ chỗ tiền; gateway lưu XML V08 và trả `RECEIVED/PENDING`.
 2. Quản trị gọi `POST /v1/payments` ở switching, chỉ rõ quyền xử lý local; hoặc worker opt-in lấy receipt ký từ outbox.
    Switching đọc hồ sơ gateway qua HTTP, kiểm tra profile local và hai thành viên qua lookup chỉ đọc của participants.

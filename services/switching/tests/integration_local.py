@@ -255,7 +255,7 @@ def run(
         for overrides in bank_environments.values():
             subprocess.run(
                 [sys.executable, "main.py", "--seed"],
-                cwd=ROOT / "src_demo",
+                cwd=ROOT / "demo/src_bank",
                 env={**environment, **overrides},
                 check=True,
                 capture_output=True,
@@ -268,7 +268,7 @@ def run(
         def start_server(folder: str, url: str, probe: str, overrides: dict | None = None):
             name = overrides["BANK_DEMO_BANK_CODE"].lower() if overrides else Path(folder).name
             log = stack.enter_context((directory / (name + ".log")).open("a", encoding="utf-8"))
-            config_module = "config" if folder == "src_demo" else "core.settings"
+            config_module = "config" if folder == "demo/src_bank" else "core.settings"
             command = (
                 f"import {config_module} as config; config.get_settings=lambda: config.Settings(_env_file=None); "
                 "import main, uvicorn; settings=config.get_settings(); uvicorn.run(main.app, host=settings.host, port=settings.port)"
@@ -284,7 +284,7 @@ def run(
             log = stack.enter_context((directory / "bank_a-reconciler.log").open("a", encoding="utf-8"))
             command = "import config; config.get_settings=lambda: config.Settings(_env_file=None); import reconciler; reconciler.main()"
             env = {**environment, **bank_environments["BANK_A"]}
-            processes.append(subprocess.Popen([sys.executable, "-c", command], cwd=ROOT / "src_demo", env=env, stdout=log, stderr=log))
+            processes.append(subprocess.Popen([sys.executable, "-c", command], cwd=ROOT / "demo/src_bank", env=env, stdout=log, stderr=log))
 
         def start_worker(*, once: bool = False):
             log = stack.enter_context((directory / "worker.log").open("a", encoding="utf-8"))
@@ -303,7 +303,7 @@ def run(
             ]:
                 start_server(folder, url, probe)
             bank_processes = {
-                code: start_server("src_demo", url, "/", bank_environments[code]) for code, url in [("BANK_A", bank_a), ("BANK_B", bank_b)]
+                code: start_server("demo/src_bank", url, "/", bank_environments[code]) for code, url in [("BANK_A", bank_a), ("BANK_B", bank_b)]
             }
             if signed:
                 # Ngân hàng gửi chốt ghi nợ/giải phóng giữ chỗ bằng status ký qua gateway; legacy unsigned không có kênh này.
@@ -578,7 +578,7 @@ def run(
                     stop_server(bank_processes["BANK_B"])
                     pending = operator.post("/v1/payments", json={"receipt_id": second["receipt_id"], "local_demo_authorized": True}).json()
                     assert pending["processing_state"] == "UNKNOWN"
-                    bank_processes["BANK_B"] = start_server("src_demo", bank_b, "/", bank_environments["BANK_B"])
+                    bank_processes["BANK_B"] = start_server("demo/src_bank", bank_b, "/", bank_environments["BANK_B"])
                     unknown_state = {"unknown_receipt_id": second["receipt_id"], "unknown_payment_id": pending["id"]}
                     print(f"UNKNOWN_RECEIPT_ID={second['receipt_id']}; UNKNOWN_PAYMENT_ID={pending['id']}", flush=True)
                 if switching_only:

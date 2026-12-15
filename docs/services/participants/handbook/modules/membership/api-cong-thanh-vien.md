@@ -1,6 +1,6 @@
 # Cổng thành viên và bàn giao khóa
 
-**Đã triển khai, cập nhật 13/12/2026.** Frontend Next.js App Router đặt tại `frontend/`, ngang cấp `services/` và `src_demo/`.
+**Đã triển khai, cập nhật 13/12/2026.** Frontend Next.js App Router đặt tại `frontend/`, ngang cấp `services/` và `demo/src_bank/`.
 Frontend chỉ chuyển tiếp các endpoint thành viên trong allowlist qua `/api/member/*`; không nhận hoặc sử dụng `X-Admin-Key`.
 
 ## Biểu đồ tuần tự — phiên thành viên và nhận khóa

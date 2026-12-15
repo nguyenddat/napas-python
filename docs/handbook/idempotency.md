@@ -107,7 +107,7 @@ Lệnh của khách hàng trên ngân hàng demo (`/api/transfers`) giữ `reque
 | Frontend → proxy → backend | [`frontend/lib/idempotency.ts`](../../frontend/lib/idempotency.ts) giữ khóa theo thao tác tới khi có phản hồi < 500 | Mất phản hồi/5xx thử lại cùng khóa |
 
 Proxy Next.js chỉ chuyển tiếp khóa UUID hợp lệ (sai định dạng trả 400 ngay), thiếu khóa thì backend trả 400; proxy trả lại
-`Idempotent-Replayed`. Công cụ `ops/napas/admin.py`, `ops/napas/loadtest.py` và `src_demo/onboard.py` sinh khóa mới cho mỗi lệnh ghi.
+`Idempotent-Replayed`. Công cụ `ops/napas/admin.py`, `ops/napas/loadtest.py` và `demo/src_bank/onboard.py` sinh khóa mới cho mỗi lệnh ghi.
 
 ## Gateway: envelope V2, nonce, MsgId và UETR
 
@@ -209,7 +209,7 @@ Crash giữa bước 2 và 3: lần gửi lại chạy lại thao tác; lớp ng
 
 Mỗi lệnh chuyển (`transfers`) có `uetr` và `idempotency_key` cố định, sinh lúc ghi `SUBMITTING`; bytes XML dựng lại xác định
 từ dữ liệu đã lưu. Bộ đối soát (`reconciler.resubmit_once`) gửi lại lệnh `SUBMITTING`/`UNKNOWN` chưa có receipt sau 10 giây,
-tối đa 20 lệnh mỗi vòng. Mỗi ngân hàng dùng lịch sử Alembic riêng trong `src_demo/database/`.
+tối đa 20 lệnh mỗi vòng. Mỗi ngân hàng dùng lịch sử Alembic riêng trong `demo/src_bank/database/`.
 
 ```plantuml
 @startuml

@@ -48,8 +48,8 @@ Chọn Ed25519 và định dạng theo [tài liệu thư viện](https://cryptog
 - Báo cáo này.
 
 Đã tìm tất cả nơi gọi phê duyệt/response trong repository; caller chạy thực tế là route và tests,
-ví dụ PowerShell được sửa để không in private key. `src_demo` không gọi đăng ký hoặc phê duyệt nên không cần đổi UI/demo.
-Giữ các thay đổi có sẵn trong `AGENTS.md`, `README.md`, `docs/README.md`, `pyproject.toml` gốc và toàn bộ `src_demo/`;
+ví dụ PowerShell được sửa để không in private key. `demo/src_bank` không gọi đăng ký hoặc phê duyệt nên không cần đổi UI/demo.
+Giữ các thay đổi có sẵn trong `AGENTS.md`, `README.md`, `docs/README.md`, `pyproject.toml` gốc và toàn bộ `demo/src_bank/`;
 `uv.lock` giữ member demo đã tồn tại trước thay đổi và bổ sung dependency mật mã bằng uv.
 
 ## Lệnh và kết quả kiểm tra
@@ -63,10 +63,10 @@ uv add --package napas-participants cryptography
 uv run --locked --directory services/participants python -m unittest discover -s tests -v
 uv run --locked --only-group database python -m unittest discover -s database/tests -v
 uv run --locked --directory services/gateway python -m unittest discover -s tests -v
-uv run --locked --directory src_demo python -m unittest discover -s tests -v
+uv run --locked --directory demo/src_bank python -m unittest discover -s tests -v
 uv run --locked ruff check .
 uv run --locked ruff format --check .
-uv run --locked python -m compileall -q database services src_demo
+uv run --locked python -m compileall -q database services demo/src_bank
 uv run --locked alembic -c database/alembic.ini heads
 git diff --check
 ```

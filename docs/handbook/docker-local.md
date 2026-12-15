@@ -22,11 +22,11 @@ Participants, switching, worker và settlement của NAPAS **không publish cổ
 Database toàn cục là service `postgres` (PostgreSQL 18, volume `postgres-data`, chỉ trên network `core`, không publish cổng);
 `migrate` chờ `postgres` healthy rồi chạy Alembic tới head. Mật khẩu PostgreSQL trong compose là secret dev cố định.
 Volume `napas_central-data` của bản SQLite cũ không còn được mount; có thể xóa thủ công khi không cần đối chiếu nữa.
-Mỗi ngân hàng có PostgreSQL 18 riêng trong volume `bank-postgres`. [Khởi tạo và kiểm tra kho ngân hàng](../../src_demo/README.md#dữ-liệu-mẫu-của-ngân-hàng).
+Mỗi ngân hàng có PostgreSQL 18 riêng trong volume `bank-postgres`. [Khởi tạo và kiểm tra kho ngân hàng](../../demo/src_bank/README.md#dữ-liệu-mẫu-của-ngân-hàng).
 Image NAPAS ([deploy/napas/Dockerfile](../../deploy/napas/Dockerfile)) không chứa mã ngân hàng;
-image ngân hàng ([deploy/bank/Dockerfile](../../deploy/bank/Dockerfile)) chỉ chứa `src_demo`; giao diện React `src_demo/ui` được build trong stage Node riêng, image chạy không chứa Node.
+image ngân hàng ([deploy/bank/Dockerfile](../../deploy/bank/Dockerfile)) chỉ chứa `demo/src_bank`; giao diện React `demo/src_bank/ui` được build trong stage Node riêng, image chạy không chứa Node.
 
-Để thao tác hai ngân hàng cùng lúc, xem [hướng dẫn trang demo cổng 38100](../../src_demo/README.md#thao-tác-hai-ngân-hàng-trên-một-trang).
+Để thao tác hai ngân hàng cùng lúc, xem [hướng dẫn trang demo cổng 38100](../../demo/src_bank/README.md#thao-tác-hai-ngân-hàng-trên-một-trang).
 
 ## Chỉ chạy năm ngân hàng bên ngoài k3s
 

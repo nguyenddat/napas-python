@@ -5,12 +5,12 @@
 **/.env.*
 !**/.env.example
 **/*.db
-src_demo/tests
+demo/src_bank/tests
 frontend
 docs
 deploy
 database
 ops
 napas-clone
-src_demo/ui/node_modules
-src_demo/web
+demo/src_bank/ui/node_modules
+demo/src_bank/web

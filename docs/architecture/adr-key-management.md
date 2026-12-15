@@ -23,7 +23,7 @@ trung tâm không mặc định được gọi API ghi nợ/ghi có của ngân 
 | Portal đăng nhập, phiên digest/scrypt, tải PEM một lần | `services/member_access.py`, `repositories/member_access.py`, `routes/member_access.py`, `tests/test_member_access.py` | GET me hiện giải mã để xác định AVAILABLE; commit trước trả PEM; mất response sau commit không tải lại |
 | Proxy/UX thành viên | `frontend/app/api/member/[action]/route.ts`, `frontend/components/member-portal.tsx` | Allowlist bốn endpoint, no-store, không admin secret; B đang xác minh image dựng lại; không đổi UI trong ADR này |
 | Ingress XML pacs.008.001.08, XSD/header và lưu receipt | `services/gateway/modules/ingress/routes/messages.py`, `services/receipts.py`, `models/receipt.py` trong ingress | Nguồn tự khai, chữ ký chỉ được lưu; `RECEIVED/PENDING`, chưa xác thực thành viên hoặc chuyển tiền |
-| Ngân hàng giả lập | `src_demo/gateway.py`, `banking.py`, `store.py`, `README.md` | SQLite riêng, giữ tiền SUBMITTING/RECEIVED/UNKNOWN; chưa signer, không ghi có người nhận hay quyết toán |
+| Ngân hàng giả lập | `demo/src_bank/gateway.py`, `banking.py`, `store.py`, `README.md` | SQLite riêng, giữ tiền SUBMITTING/RECEIVED/UNKNOWN; chưa signer, không ghi có người nhận hay quyết toán |
 | DB chung và migration | `database/settings.py`, `session.py`, `metadata.py`, revisions `.01`–`.05` | Một head toàn cục, DBMS production chưa chọn; `.05` giữ envelope Text nullable; downgrade mất dữ liệu giao khóa |
 | Chuyển mạch, clearing, settlement, HSM | Không có package nghiệp vụ triển khai tương ứng trong workspace | `napas-clone` chỉ tham khảo, không được coi năng lực Go/Java đó là code Python đã chạy |
 
@@ -36,7 +36,7 @@ giai đoạn khảo sát này chưa chạy lại kiểm thử hoặc khẳng đ�
 - Chủ bài toán/giảng viên cần mô hình có thể giải thích và chạy tại local; người vận hành chịu trách nhiệm init/unseal/backup,
   cấp danh tính app và khôi phục. Supervisor điều phối review và lượt build; B sở hữu frontend và kiểm tra trình duyệt.
 - Admin participants duyệt hồ sơ/cấp mật khẩu. Thành viên đăng nhập chỉ thấy hồ sơ/khóa của mình; người dùng chuyển tiền
-  ở `src_demo` là danh tính khác, không dùng cookie portal và chưa dùng private key được giao.
+  ở `demo/src_bank` là danh tính khác, không dùng cookie portal và chưa dùng private key được giao.
 - Participants sinh PEM trong bộ nhớ, gửi qua TLS tới Transit để mã hóa; DB chỉ lưu public key và ciphertext.
   Khi claim, phiên xác định UUID → Transit giải mã với AAD UUID → UPDATE có điều kiện → commit → Next proxy → browser tải PEM.
   OpenBao giữ khóa AES bảo vệ; thành viên giữ PEM sau giao. Private Ed25519 không phải khóa Transit và không được dẫn xuất từ AES.

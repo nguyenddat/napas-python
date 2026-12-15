@@ -18,7 +18,7 @@ from sqlalchemy import text as sql
 from database.session import create_database_engine
 from database.testing import temporary_database
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 
 
 def add_idempotency_key(request: httpx.Request) -> None:
@@ -102,10 +102,12 @@ def run(*, serve: bool = False) -> None:
             capture_output=True,
             timeout=30,
         )
-        subprocess.run([sys.executable, "main.py", "--seed"], cwd=ROOT / "src_demo", env=environment, check=True, capture_output=True, timeout=15)
+        subprocess.run(
+            [sys.executable, "main.py", "--seed"], cwd=ROOT / "demo/src_bank", env=environment, check=True, capture_output=True, timeout=15
+        )
         processes = []
         try:
-            for folder in [ROOT / "services/gateway", ROOT / "src_demo", ROOT / "services/participants"]:
+            for folder in [ROOT / "services/gateway", ROOT / "demo/src_bank", ROOT / "services/participants"]:
                 log = stack.enter_context((directory / (folder.name + ".log")).open("w", encoding="utf-8"))
                 processes.append(subprocess.Popen([sys.executable, "main.py"], cwd=folder, env=environment, stdout=log, stderr=log))
             wait_for_server(f"http://127.0.0.1:{gateway_port}/health", processes[0])

@@ -93,7 +93,7 @@ uv run --locked --directory services/participants python -m unittest discover -s
 uv run --locked --only-group database python -m unittest discover -s database/tests -v
 uv run --locked ruff check .
 uv run --locked ruff format --check .
-uv run --locked python -m compileall -q database services src_demo
+uv run --locked python -m compileall -q database services demo/src_bank
 ```
 
 Chạy kiểm thử từng service bằng tiến trình riêng vì các ứng dụng phẳng đều dùng tên module `main`, `core`, `modules`, `common`.

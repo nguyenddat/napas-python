@@ -8,8 +8,8 @@ COPY pyproject.toml uv.lock ./
 COPY database ./database
 COPY services ./services
 COPY ops/napas ./ops/napas
-COPY src_demo/pyproject.toml ./src_demo/
-# Workspace cài đủ dependency của bốn service NAPAS; src_demo chỉ có pyproject để uv đọc workspace, không có mã nguồn.
+COPY demo/src_bank/pyproject.toml ./demo/src_bank/
+# Workspace cài đủ dependency của bốn service NAPAS; demo/src_bank chỉ có pyproject để uv đọc workspace, không có mã nguồn.
 RUN uv sync --locked --all-packages --group database --no-dev
 RUN useradd --create-home napas && mkdir /data && chown napas /data
 USER napas

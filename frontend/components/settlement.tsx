@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { reconciliationSummary } from "@/lib/reconciliation";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { idempotencyKey, settleIdempotency } from "@/lib/idempotency";
+import { type Shortfall, settlementRejection, shortfallText } from "@/lib/settlement";
 
 type Total = { count: number; amount: number };
 type Obligation = { payable: number; receivable: number; net: number; sent_count: number; received_count: number };
@@ -21,12 +22,30 @@ type Batch = {
   obligations: Record<string, Obligation>;
   carry_over: { processing: Total; unknown: Total; accepted_remaining: Total } | null;
 };
+type Attempt = {
+  id: string;
+  batch_id: string;
+  trigger: "MANUAL" | "AUTO" | "LEGACY";
+  outcome: "SETTLED" | "REJECTED";
+  reason: string | null;
+  shortfalls: Shortfall[];
+  actor: string | null;
+  attempted_at: string;
+};
+type Queue = {
+  size: number;
+  batches: { id: string; business_date: string; cycle_number: number; transaction_count: number; gross_amount: number }[];
+  head_last_attempt: Attempt | null;
+};
 const vnd = (value: number) => value.toLocaleString("vi-VN");
 const triggers = { MANUAL: "Chốt thủ công", AUTO: "Chốt tự động", LEGACY: "Kỳ trước khi tách service" };
+const attemptTriggers = { MANUAL: "Operator", AUTO: "Worker tự động", LEGACY: "Trước khi có lịch sử" };
 
 export function Settlement({ onExpired }: { onExpired: () => void }) {
   const [batches, setBatches] = useState<Batch[]>([]);
   const [accounts, setAccounts] = useState<{ bank: string; balance: number }[]>([]);
+  const [queue, setQueue] = useState<Queue | null>(null);
+  const [attempts, setAttempts] = useState<Attempt[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -40,7 +59,7 @@ export function Settlement({ onExpired }: { onExpired: () => void }) {
     if (data && !key) settleIdempotency(path, response.status);
     if (response.status === 401) onExpired();
     if (response.status === 409) {
-      if (path.endsWith("settle-local")) setError("Chưa quyết toán được. Kiểm tra nguồn tiền của từng ngân hàng.");
+      if (path.endsWith("settle-local")) setError(settlementRejection((await response.json().catch(() => ({}))).detail));
       else setError("Không có giao dịch ACCEPTED mới trước điểm chốt, hoặc feed switching lệch dữ liệu đã nhận. Kiểm tra lại trước khi thử lại.");
     }
     if (response.status === 503 && path === "clearing/batches") {
@@ -74,9 +93,13 @@ export function Settlement({ onExpired }: { onExpired: () => void }) {
           ? `Đã nạp ${result.amount.toLocaleString("vi-VN")} VND cho ${result.bank}. Mã nạp ${result.id}`
           : `Kỳ ${result.business_date} phiên ${result.cycle_number} · ${result.transaction_count} lệnh · ${result.state === "SETTLED_LOCAL" ? "Đã quyết toán mô phỏng" : "Đã bù trừ"}`);
       }
-      const [list, balances] = await Promise.all([request("clearing/batches"), request("settlement/accounts")]);
+      const [list, balances, waiting, history] = await Promise.all([
+        request("clearing/batches"), request("settlement/accounts"), request("settlement/queue"), request("settlement/attempts?limit=20"),
+      ]);
       setBatches(list);
       setAccounts(balances);
+      setQueue(waiting);
+      setAttempts(history);
       if (!path && !list.length && !balances.length) setNotice("Chưa có kỳ hoặc số dư.");
     } catch {
       setError((current) => current || "Chưa cập nhật được dữ liệu. Kiểm tra lại trạng thái trước khi gửi tiếp.");
@@ -123,6 +146,17 @@ export function Settlement({ onExpired }: { onExpired: () => void }) {
           <Button disabled={busy} type="submit">Nạp tiền mô phỏng</Button>
         </form>
       </div>
+      {queue && <div className="mt-6 grid gap-2 text-sm" aria-labelledby="queue-heading">
+        <h3 className="font-semibold" id="queue-heading">Hàng đợi quyết toán (FIFO)</h3>
+        {queue.batches[0]
+          ? <p>{queue.size} kỳ chờ. Đến lượt: {queue.batches[0].business_date} · Phiên {queue.batches[0].cycle_number} ·{" "}
+              {queue.batches[0].transaction_count} lệnh · Tổng gộp {vnd(queue.batches[0].gross_amount)} VND</p>
+          : <p>Không có kỳ chờ quyết toán.</p>}
+        {queue.head_last_attempt?.outcome === "REJECTED" && <p role="note" className="wrap-anywhere text-amber-700">
+          Lần thử gần nhất ({attemptTriggers[queue.head_last_attempt.trigger]}, {new Date(queue.head_last_attempt.attempted_at).toLocaleString("vi-VN")})
+          bị từ chối: {queue.head_last_attempt.shortfalls.length ? shortfallText(queue.head_last_attempt.shortfalls) : queue.head_last_attempt.reason}
+        </p>}
+      </div>}
       {accounts.length > 0 && <dl className="mt-6 divide-y text-sm">
         {accounts.map(({ bank, balance }) => <div className="flex flex-wrap justify-between gap-2 py-3" key={bank}>
           <dt className="wrap-anywhere">Số dư {bank}</dt><dd className="tabular-nums">{balance.toLocaleString("vi-VN")} VND</dd>
@@ -139,9 +173,11 @@ export function Settlement({ onExpired }: { onExpired: () => void }) {
               </p>
               <p className="wrap-anywhere text-muted-foreground">{batch.id}</p>
             </div>
-            <div>{batch.state === "CLEARED"
-              ? <Button disabled={busy} onClick={() => run(`clearing/batches/${batch.id}/settle-local`)}>Quyết toán mô phỏng</Button>
-              : "Đã quyết toán mô phỏng"}</div>
+            <div>{batch.state === "SETTLED_LOCAL"
+              ? "Đã quyết toán mô phỏng"
+              : batch.id === queue?.batches[0]?.id
+                ? <Button disabled={busy} onClick={() => run(`clearing/batches/${batch.id}/settle-local`)}>Quyết toán mô phỏng</Button>
+                : "Chờ kỳ trước quyết toán"}</div>
           </div>
           <table className="w-full text-left tabular-nums">
             <thead className="text-muted-foreground"><tr><th>Ngân hàng</th><th>Phải trả</th><th>Phải nhận</th><th>Ròng</th></tr></thead>
@@ -162,6 +198,22 @@ export function Settlement({ onExpired }: { onExpired: () => void }) {
           )}
         </article>
       ))}
+      {attempts.length > 0 && <>
+        <h3 className="mt-6 font-semibold">20 lần thử quyết toán gần nhất</h3>
+        <table className="w-full text-left text-sm tabular-nums">
+          <thead className="text-muted-foreground"><tr><th>Thời điểm</th><th>Kỳ</th><th>Bên thực hiện</th><th>Kết quả</th></tr></thead>
+          <tbody>{attempts.map((attempt) => (
+            <tr key={attempt.id} className="border-b align-top">
+              <td>{new Date(attempt.attempted_at).toLocaleString("vi-VN")}</td>
+              <td className="wrap-anywhere">{attempt.batch_id}</td>
+              <td className="wrap-anywhere">{attemptTriggers[attempt.trigger]} · {attempt.actor ?? "—"}</td>
+              <td className="wrap-anywhere">{attempt.outcome === "SETTLED"
+                ? "Đã quyết toán"
+                : `Từ chối · ${attempt.shortfalls.length ? shortfallText(attempt.shortfalls) : attempt.reason}`}</td>
+            </tr>
+          ))}</tbody>
+        </table>
+      </>}
     </section>
   );
 }

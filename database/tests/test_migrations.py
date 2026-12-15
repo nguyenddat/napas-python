@@ -81,17 +81,17 @@ class MigrationTests(unittest.TestCase):
     def test_baseline_round_trip_and_offline_sql(self) -> None:
         database_url = self.environment["NAPAS_DATABASE_URL"]
         self.environment["NAPAS_DATABASE_URL"] = ""
-        self.assertIn("a10d00000015 (head)", self.alembic("heads"))
+        self.assertIn("a10d00000016 (head)", self.alembic("heads"))
         self.environment["NAPAS_DATABASE_URL"] = database_url
         self.alembic("upgrade", "head")
-        self.assertIn("a10d00000015", self.alembic("current"))
+        self.assertIn("a10d00000016", self.alembic("current"))
         self.alembic("check")
         self.assertIn("alembic_version", self.alembic("upgrade", "head", "--sql"))
         self.alembic("downgrade", "base")
         self.assertEqual(self.sql("SELECT version_num FROM alembic_version"), [])
 
     def test_revisions_across_services_and_modules_share_one_head(self) -> None:
-        previous = "a10d00000015"
+        previous = "a10d00000016"
         for index, (service, module) in enumerate([("gateway", "security"), ("switching", "transfers")], start=1):
             directory = self.database / "migrations/versions" / service / module
             directory.mkdir(parents=True, exist_ok=True)
@@ -247,6 +247,8 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(items, [(1, 100, True), (2, 70, True), (3, 5, False)])
         self.assertEqual(self.sql("SELECT bank, balance FROM settlement_accounts"), [("BANK_A", 70)])
         self.assertEqual(self.sql("SELECT amount FROM settlement_ledger_entries"), [(-30,)])
+        # Revision .16 bù một lần thử LEGACY cho kỳ đã quyết toán trước khi có lịch sử lần thử.
+        self.assertEqual(self.sql("SELECT trigger, outcome, reason FROM settlement_attempts"), [("LEGACY", "SETTLED", None)])
         columns = {name for (name,) in self.sql("SELECT column_name FROM information_schema.columns WHERE table_name = 'switch_payments'")}
         self.assertNotIn("batch_id", columns)
         self.assertFalse(self.table_exists("switch_clearing_batches"))

@@ -12,6 +12,7 @@ from pydantic import SecretStr
 from sqlalchemy import select
 
 import cutoff_worker
+import settlement_worker
 from core.settings import Settings
 from database.idempotency import IdempotencyBase
 from database.session import create_database_engine
@@ -20,7 +21,7 @@ from main import app
 from modules.clearing.models.clearing import ClearingBatch, ClearingItem
 from modules.clearing.schemas.clearing import CutoffRequest
 from modules.clearing.services import cutoff, feed
-from modules.settlement.models.settlement import LedgerEntry
+from modules.settlement.models.settlement import LedgerEntry, SettlementAttempt
 from modules.settlement.schemas.settlement import FundingRequest
 from modules.settlement.services import settlement
 from services.settlement.common.base_model import Base
@@ -79,10 +80,12 @@ class FakeSwitching:
             return httpx.Response(200, json=body)
         if request.url.path == "/v1/operator/me":
             if request.headers.get("cookie") == "napas_operator_session=good":
-                return httpx.Response(200, json={"role": "LOCAL_OPERATOR"})
+                return httpx.Response(200, json={"role": "LOCAL_OPERATOR", "username": "operator"})
             return httpx.Response(401)
         if request.url.path.startswith("/internal/v1/participants/"):
             assert request.headers["X-Settlement-Key"] == LOOKUP_KEY
+            if request.url.path.endswith("/BANK_UNKNOWN"):
+                return httpx.Response(404, json={"detail": {"code": "PARTICIPANT_NOT_FOUND"}})
             return httpx.Response(200, json={"status": "ACTIVE"})
         return httpx.Response(404)
 
@@ -308,20 +311,38 @@ class ClearingTests(unittest.TestCase):
         self.settings.local_demo_enabled = False
         self.assertEqual(self.client.get("/v1/clearing/batches", headers=self.admin).status_code, 503)
 
+    def fund(self, bank: str, amount: int) -> dict:
+        return settlement.fund(FundingRequest(request_id=uuid4(), bank=bank, amount=amount), "operator:test")
+
+    def rejection(self, identifier: UUID, trigger: str = "MANUAL") -> dict:
+        with self.assertRaises(HTTPException) as caught:
+            settlement.settle(identifier, "operator:test", trigger)
+        self.assertEqual(caught.exception.status_code, 409)
+        return caught.exception.detail
+
+    def balances(self) -> dict[str, int]:
+        return {account["bank"]: account["balance"] for account in settlement.accounts()}
+
     def test_local_settlement_funding_and_ledger_reconciliation(self) -> None:
         self.switching.add("BANK_A", "BANK_B", 100)
         self.switching.add("BANK_B", "BANK_A", 70)
         batch = self.cut()
         identifier = UUID(batch["id"])
-        with self.assertRaises(HTTPException) as caught:
-            settlement.settle(identifier)
-        self.assertEqual(caught.exception.detail["code"], "SETTLEMENT_FUNDS_UNAVAILABLE")
+        # 1. Thiếu nguồn: trả thiếu hụt từng ngân hàng, kỳ vẫn CLEARED, không ghi sổ.
+        detail = self.rejection(identifier)
+        self.assertEqual(detail["code"], "SETTLEMENT_FUNDS_UNAVAILABLE")
+        self.assertEqual(detail["shortfalls"], [{"bank": "BANK_A", "required": 30, "available": 0, "shortfall": 30}])
+        self.assertEqual((cutoff.get_batch(identifier)["state"], settlement.ledger(100, 0), settlement.accounts()), ("CLEARED", [], []))
         funding = FundingRequest(request_id=uuid4(), bank="BANK_A", amount=100)
-        self.assertEqual(settlement.fund(funding)["id"], settlement.fund(funding)["id"])
+        self.assertEqual(settlement.fund(funding, "operator:test")["id"], settlement.fund(funding, "operator:test")["id"])
         # Lớp nghiệp vụ request_id vẫn chặn nạp trùng khi bản ghi idempotency đã hết hạn lưu giữ.
         with self.assertRaises(HTTPException):
-            settlement.fund(funding.model_copy(update={"amount": 101}))
-        # Qua HTTP: cùng khóa phát lại, cùng khóa khác số tiền là 422, không nạp thêm.
+            settlement.fund(funding.model_copy(update={"amount": 101}), "operator:test")
+        # Ngân hàng chưa đăng ký tại participants (404) là 409 nghiệp vụ, không phải 503 hạ tầng.
+        with self.assertRaises(HTTPException) as caught:
+            self.fund("BANK_UNKNOWN", 1)
+        self.assertEqual((caught.exception.status_code, caught.exception.detail["code"]), (409, "PARTICIPANT_NOT_ACTIVE"))
+        # 2. Qua HTTP: cùng khóa phát lại, cùng khóa khác số tiền là 422, không nạp thêm.
         headers = {**self.admin, "Idempotency-Key": str(uuid4())}
         first = self.client.post("/v1/settlement/fundings", headers=headers, json={"bank": "BANK_B", "amount": 30})
         replay = self.client.post("/v1/settlement/fundings", headers=headers, json={"bank": "BANK_B", "amount": 30})
@@ -329,16 +350,117 @@ class ClearingTests(unittest.TestCase):
         self.assertEqual((first.status_code, first.json()["request_id"]), (200, headers["Idempotency-Key"]))
         self.assertEqual((replay.json(), replay.headers["Idempotent-Replayed"]), (first.json(), "true"))
         self.assertEqual((reused.status_code, reused.json()["detail"]["code"]), (422, "IDEMPOTENCY_KEY_REUSED"))
+        # 3. Đủ nguồn: quyết toán, phát lại cùng khóa, khóa mới hoặc gọi trực tiếp đều không ghi sổ lần hai.
         settle_headers = {**self.admin, "Idempotency-Key": str(uuid4())}
         settled = self.client.post(f"/v1/clearing/batches/{identifier}/settle-local", headers=settle_headers).json()
         self.assertEqual(self.client.post(f"/v1/clearing/batches/{identifier}/settle-local", headers=settle_headers).json(), settled)
-        self.assertEqual((settled["state"], settlement.settle(identifier)["state"]), ("SETTLED_LOCAL", "SETTLED_LOCAL"))
-        self.assertEqual({account["bank"]: account["balance"] for account in settlement.accounts()}, {"BANK_A": 70, "BANK_B": 60})
+        fresh = {**self.admin, "Idempotency-Key": str(uuid4())}
+        self.assertEqual(self.client.post(f"/v1/clearing/batches/{identifier}/settle-local", headers=fresh).json()["state"], "SETTLED_LOCAL")
+        self.assertEqual((settled["state"], settlement.settle(identifier, "operator:test")["state"]), ("SETTLED_LOCAL", "SETTLED_LOCAL"))
+        self.assertEqual(self.balances(), {"BANK_A": 70, "BANK_B": 60})
         self.assertEqual(len(settlement.ledger(100, 0)), 6)
+        history = settlement.attempts(identifier, 10, 0)
+        self.assertEqual([(item["outcome"], item["actor"]) for item in history], [("SETTLED", "admin-key"), ("REJECTED", "operator:test")])
         self.assertTrue(settlement.reconcile_ledger()["balanced"])
         with transaction(write=True) as session:
             session.scalar(select(LedgerEntry)).amount += 1
         self.assertFalse(settlement.reconcile_ledger()["balanced"])
+
+    def test_settlement_is_fifo_and_records_attempts_with_operator(self) -> None:
+        self.switching.add("BANK_A", "BANK_B", 100)
+        first = UUID(self.cut()["id"])
+        self.switching.add("BANK_B", "BANK_A", 40)
+        second = UUID(self.cut()["id"])
+        self.fund("BANK_B", 40)
+        # 1. Kỳ sau không được vượt kỳ CLEARED cũ hơn; bị chặn không ghi lần thử.
+        detail = self.rejection(second)
+        self.assertEqual((detail["code"], detail["blocking_batch"]["id"]), ("SETTLEMENT_ORDER_BLOCKED", str(first)))
+        self.assertEqual(settlement.attempts(second, 10, 0), [])
+        # 2. Operator thử kỳ đầu khi thiếu nguồn: 409 kèm thiếu hụt, lần thử được lưu sau commit dù trả lỗi.
+        self.client.cookies.set("napas_operator_session", "good")
+        headers = {"Origin": "http://operator.test", "Idempotency-Key": str(uuid4())}
+        path = f"/v1/clearing/batches/{first}/settle-local"
+        rejected = self.client.post(path, headers=headers)
+        self.assertEqual(rejected.status_code, 409)
+        self.assertEqual(rejected.json()["detail"]["shortfalls"], [{"bank": "BANK_A", "required": 100, "available": 0, "shortfall": 100}])
+        queue = self.client.get("/v1/settlement/queue").json()
+        self.assertEqual([item["id"] for item in queue["batches"]], [str(first), str(second)])
+        self.assertEqual((queue["size"], queue["head_last_attempt"]["actor"]), (2, "operator:operator"))
+        # 3. Nạp chưa đủ rồi thử lại cùng khóa (lỗi không được lưu để phát lại): mỗi lần thử thủ công đều ghi lịch sử.
+        self.fund("BANK_A", 60)
+        self.assertEqual(self.client.post(path, headers=headers).json()["detail"]["shortfalls"][0]["shortfall"], 40)
+        self.fund("BANK_A", 40)
+        self.assertEqual(self.client.post(path, headers=headers).json()["state"], "SETTLED_LOCAL")
+        later = self.client.post(f"/v1/clearing/batches/{second}/settle-local", headers={**headers, "Idempotency-Key": str(uuid4())})
+        self.assertEqual(later.json()["state"], "SETTLED_LOCAL")
+        attempts = self.client.get("/v1/settlement/attempts", params={"batch_id": str(first)}).json()
+        self.assertEqual([item["outcome"] for item in attempts], ["SETTLED", "REJECTED", "REJECTED"])
+        self.assertEqual({item["actor"] for item in attempts}, {"operator:operator"})
+        self.assertEqual(self.balances(), {"BANK_A": 40, "BANK_B": 100})
+        self.assertEqual(self.client.get("/v1/settlement/queue").json()["size"], 0)
+        self.assertEqual(settlement.reconcile_ledger()["checked_attempts"], 4)
+        self.assertTrue(settlement.reconcile_ledger()["balanced"])
+        # 4. Đối chiếu phát hiện kỳ SETTLED_LOCAL mất lần thử SETTLED.
+        with transaction(write=True) as session:
+            session.delete(session.scalar(select(SettlementAttempt).where(SettlementAttempt.batch_id == second)))
+        self.assertEqual(settlement.reconcile_ledger()["issues"], ["SETTLEMENT_ATTEMPT_MISMATCH:" + str(second)])
+
+    def test_reconciliation_detects_settlement_out_of_fifo_order(self) -> None:
+        self.switching.add("BANK_A", "BANK_B", 10)
+        first = UUID(self.cut()["id"])
+        self.switching.add("BANK_A", "BANK_B", 20)
+        second = UUID(self.cut()["id"])
+        self.fund("BANK_A", 30)
+        settlement.settle(first, "operator:test")
+        settlement.settle(second, "operator:test")
+        self.assertTrue(settlement.reconcile_ledger()["balanced"])
+        # Giả lập dữ liệu sai: kỳ đầu bị đưa về CLEARED trong khi kỳ sau đã quyết toán.
+        with transaction(write=True) as session:
+            session.get(ClearingBatch, first).state = "CLEARED"
+        issues = settlement.reconcile_ledger()["issues"]
+        self.assertIn("SETTLEMENT_ORDER_VIOLATION:" + str(second), issues)
+        self.assertIn("SETTLEMENT_ATTEMPT_MISMATCH:" + str(first), issues)
+
+    def test_concurrent_settlement_writes_ledger_once(self) -> None:
+        self.switching.add("BANK_A", "BANK_B", 100)
+        self.switching.add("BANK_C", "BANK_A", 30)
+        identifier = UUID(self.cut()["id"])
+        self.fund("BANK_A", 70)
+        self.fund("BANK_C", 30)
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            results = list(pool.map(lambda _: settlement.settle(identifier, "operator:test")["state"], range(6)))
+        self.assertEqual(set(results), {"SETTLED_LOCAL"})
+        self.assertEqual(self.balances(), {"BANK_A": 0, "BANK_B": 100, "BANK_C": 0})
+        batch_entries = [entry for entry in settlement.ledger(100, 0) if entry["reference"] == "batch:" + str(identifier)]
+        self.assertEqual(sorted(entry["amount"] for entry in batch_entries), [-70, -30, 100])
+        self.assertEqual([item["outcome"] for item in settlement.attempts(identifier, 10, 0)], ["SETTLED"])
+
+    def test_auto_settle_worker_drains_fifo_queue_and_waits_for_funding(self) -> None:
+        self.assertEqual(settlement_worker.run_once(), [])
+        for source, destination, amount in [("BANK_A", "BANK_B", 10), ("BANK_B", "BANK_A", 5), ("BANK_A", "BANK_B", 20)]:
+            self.switching.add(source, destination, amount)
+            self.cut()
+        third = UUID(settlement.queue(5)["batches"][2]["id"])
+        self.fund("BANK_A", 10)
+        # 1. Xả lần lượt theo FIFO, dừng ở kỳ thiếu nguồn; kỳ sau đó (nếu có) không bị thử.
+        expected = ["SETTLED", "SETTLED", "SETTLEMENT_FUNDS_UNAVAILABLE"]
+        self.assertEqual(settlement_worker.run_once(), expected)
+        self.assertEqual(self.balances(), {"BANK_A": 5, "BANK_B": 5})
+        # 2. Thiếu hụt không đổi thì worker không ghi lặp lần thử; thiếu hụt đổi sau khi nạp thêm thì ghi mới.
+        self.assertEqual(settlement_worker.run_once(), ["SETTLEMENT_FUNDS_UNAVAILABLE"])
+        self.assertEqual(len(settlement.attempts(third, 10, 0)), 1)
+        self.fund("BANK_A", 5)
+        settlement_worker.run_once()
+        rejected = settlement.attempts(third, 10, 0)
+        self.assertEqual([item["shortfalls"][0]["shortfall"] for item in rejected], [10, 15])
+        self.fund("BANK_A", 10)
+        self.assertEqual((settlement_worker.run_once(), settlement_worker.run_once()), (["SETTLED"], []))
+        settled = settlement.attempts(third, 1, 0)[0]
+        self.assertEqual((settled["trigger"], settled["actor"]), ("AUTO", settlement_worker.ACTOR))
+        self.assertTrue(settlement.reconcile_ledger()["balanced"])
+        with patch("settlement_worker.get_settings", return_value=Settings(_env_file=None, local_demo_enabled=True)):
+            with self.assertRaises(SystemExit):
+                settlement_worker.main()
 
     def test_auto_cutoff_uses_one_deterministic_request_per_slot(self) -> None:
         now = datetime(2026, 12, 13, 3, 7, tzinfo=UTC)

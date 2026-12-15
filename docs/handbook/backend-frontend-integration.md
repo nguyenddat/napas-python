@@ -41,7 +41,14 @@ Key backend vẫn dùng cho CLI/service, không cần Origin; gửi key sai khô
 Không chuyển tiếp admin key từ browser. Frontend proxy chỉ allowlist các route bên dưới và operator login/me/logout,
 chuyển tiếp Cookie, Origin sau khi tự kiểm tra Origin, Sec-Fetch-Site và Set-Cookie nguyên thuộc tính.
 Frontend env hiện dùng `SWITCHING_URL`, `SETTLEMENT_URL` và `OPERATOR_ORIGIN` (server-only), không cần admin key.
-Proxy chuyển `clearing/*` và `settlement/*` sang settlement; settlement xác minh cùng cookie operator bằng `GET /v1/operator/me` của switching
+**Idempotency-Key (15/12/2026):** proxy operator và member chỉ chuyển tiếp header `Idempotency-Key` dạng UUID chữ thường
+(chấp nhận dạng có ngoặc kép), giá trị khác bị proxy trả 400 trước khi gọi backend, và trả lại header `Idempotent-Replayed`.
+`frontend/lib/idempotency.ts` giữ một khóa cho mỗi thao tác (`payments:process:<id>`, `payments:reconcile:<id>`,
+`key-registration:<challenge>`…) tới khi máy chủ trả kết quả xác định (< 500); biểu mẫu settlement dùng khóa giữ trên form.
+Xem [Idempotency-Key](idempotency.md).
+Proxy chuyển `clearing/*` và `settlement/*` sang settlement (GET `settlement/accounts|entries|reconciliation|queue|attempts`,
+POST `clearing/batches/{uuid}/settle-local`, `settlement/fundings`; query chỉ chuyển `limit`, `offset` và `batch_id` — riêng `batch_id`
+chỉ nhận với `settlement/attempts` và phải là UUID, sai thì proxy trả 400); settlement xác minh cùng cookie operator bằng `GET /v1/operator/me` của switching
 và tự kiểm tra Origin (`NAPAS_SETTLEMENT_OPERATOR_ORIGIN`). Switching lỗi khi xác minh trả 503 `OPERATOR_SESSION_UNAVAILABLE`.
 
 Lỗi: 401 `OPERATOR_AUTHENTICATION_FAILED` hoặc `OPERATOR_SESSION_INVALID`; 403 `ORIGIN_REJECTED`;
@@ -64,7 +71,10 @@ Login lỗi không tiết lộ username có tồn tại; logout lặp hợp lệ
    hệ thống gán ngày làm việc (UTC+7) và số phiên, tính nghĩa vụ phải trả/phải nhận/ròng từng ngân hàng;
    PROCESSING/UNKNOWN và phần vượt 1000 lệnh được ghi nhận, chuyển phiên sau. Kỳ `CLEARED` chưa quyết toán.
    Ngân hàng đọc nghĩa vụ của mình qua [báo cáo bù trừ có ký](../services/gateway/handbook/modules/ingress/api-bao-cao-bu-tru.md).
-6. Nạp tiền giả vào tài khoản quyết toán; gọi `settle-local` ở settlement. Chỉ commit sổ cân bằng và cập nhật kỳ khi đủ nguồn.
+6. Nạp tiền giả vào tài khoản quyết toán; gọi `settle-local` ở settlement (hoặc `settlement_worker.py` opt-in tự gọi).
+   Chỉ kỳ CLEARED cũ nhất được quyết toán (FIFO). Đủ nguồn thì commit sổ cân bằng, lần thử SETTLED và kỳ `SETTLED_LOCAL`;
+   thiếu nguồn thì commit lần thử REJECTED kèm thiếu hụt từng ngân hàng rồi trả 409, kỳ vẫn CLEARED (luồng 4, đã duyệt gate 15/12/2026;
+   [luồng API quyết toán](../services/settlement/handbook/modules/settlement/api-quyet-toan.md)).
    Trạng thái `SETTLED_LOCAL` xác nhận sổ giả local, không phải settlement finality pháp lý.
 
 Gateway giữ nguyên `verification_status=PENDING` kể cả khi switching đã xử lý local.
@@ -97,11 +107,13 @@ API settlement (cổng 8003, cùng quy ước số tiền/ID/phân trang; proxy 
 | `GET /v1/clearing/payments/{payment_id}` | `{"payment_id","settlement_state":"PENDING|BATCHED|SETTLED_LOCAL","batch_id"}`; 404 khi chưa nhận từ feed |
 | `GET /v1/clearing/batches?limit=50&offset=0` | `Batch[]`, mới nhất trước |
 | `GET /v1/clearing/batches/{id}` | Batch |
-| `POST /v1/clearing/batches/{id}/settle-local` | Không body; → Batch |
-| `POST /v1/settlement/fundings` | `{ "request_id":"UUID", "bank":"BANK_A", "amount":1000000 }` → Funding |
+| `POST /v1/clearing/batches/{id}/settle-local` | Không body, `Idempotency-Key` bắt buộc; → Batch `SETTLED_LOCAL`. 409 `SETTLEMENT_ORDER_BLOCKED` + `blocking_batch` khi chưa tới lượt FIFO; 409 thiếu nguồn kèm `batch_id`, `attempt_id`, `shortfalls[{bank,required,available,shortfall}]` |
+| `POST /v1/settlement/fundings` | `{ "bank":"BANK_A", "amount":1000000 }` + header `Idempotency-Key` (là `request_id`) → Funding; body có `request_id` bị 422 |
 | `GET /v1/settlement/accounts` | `[{ "bank":"BANK_A", "balance":750000, "currency":"VND", "mode":"LOCAL_DEMO" }]` |
+| `GET /v1/settlement/queue?limit=20` | `{"size":2,"batches":[{id,business_date,cycle_number,cutoff_at,transaction_count,gross_amount,positions}],"head_last_attempt":Attempt\|null,"mode":"LOCAL_DEMO"}`, FIFO |
+| `GET /v1/settlement/attempts?batch_id=&limit=50&offset=0` | `[{"id","batch_id","trigger":"MANUAL\|AUTO\|LEGACY","outcome":"SETTLED\|REJECTED","reason","shortfalls","actor","attempted_at"}]`, mới nhất trước |
 | `GET /v1/settlement/entries?limit=50&offset=0` | `[{ "id":"UUID", "reference":"batch:UUID", "bank":"BANK_A", "amount":-250000, "currency":"VND" }]` |
-| `GET /v1/settlement/reconciliation` | `{"balanced":true,"issues":[],"checked_entries":4,"checked_accounts":2,"mode":"LOCAL_DEMO"}`; chỉ đọc snapshot, không tự sửa |
+| `GET /v1/settlement/reconciliation` | `{"balanced":true,"issues":[],"checked_entries":4,"checked_accounts":2,"checked_attempts":1,"mode":"LOCAL_DEMO"}`; chỉ đọc snapshot, không tự sửa |
 
 Payment mẫu (UUID thay bằng giá trị thực):
 
@@ -163,13 +175,15 @@ vì vậy không cộng tổng tiền hệ thống bằng `Number` trong fronten
   Reconcile bằng cùng ID lấy lại bằng chứng, không phát sinh debit/credit lần hai.
 - Crash sau ý định trước HTTP: PROCESSING còn bền vững; crash sau bank commit trước switching commit:
   PROCESSING/UNKNOWN còn lại, reconcile đọc lại cùng kết quả từ ngân hàng.
-- Thiếu nguồn quyết toán trả 409, toàn bộ số dư/sổ/kỳ rollback; kỳ vẫn CLEARED. Nạp thêm rồi settle lại cùng kỳ.
+- Thiếu nguồn quyết toán trả 409 sau khi commit lần thử REJECTED; số dư/sổ không đổi, kỳ vẫn CLEARED. Lỗi không được lưu vào
+  `idempotency_records` nên nạp thêm rồi settle lại cùng kỳ (cùng hoặc khác khóa) sẽ chạy lại và ghi thêm lần thử.
 - API nghiệp vụ kiểm tra key hoặc cookie operator; tắt demo trả 503 `LOCAL_DEMO_DISABLED`, sai khóa trả 401 `ADMIN_AUTHENTICATION_FAILED`.
 - 404: `RECEIPT_NOT_FOUND`, `PAYMENT_NOT_FOUND`, `BATCH_NOT_FOUND`.
 - 409: `PARTICIPANT_NOT_ACTIVE`, `PAYMENT_IDEMPOTENCY_CONFLICT`, `CLEARING_FEED_CONFLICT`,
-  `FUNDING_IDEMPOTENCY_CONFLICT`, `NO_ELIGIBLE_PAYMENTS`, `SETTLEMENT_FUNDS_UNAVAILABLE`,
-  `BALANCE_LIMIT_EXCEEDED`, `NETTING_INVARIANT_FAILED`.
-- 422: `VALIDATION_FAILED`, `UNSUPPORTED_DEMO_PROFILE`.
+  `FUNDING_IDEMPOTENCY_CONFLICT`, `NO_ELIGIBLE_PAYMENTS`, `SETTLEMENT_FUNDS_UNAVAILABLE`, `SETTLEMENT_ORDER_BLOCKED`,
+  `SETTLEMENT_BALANCE_LIMIT_EXCEEDED`, `BALANCE_LIMIT_EXCEEDED`, `NETTING_INVARIANT_FAILED`.
+- 400: `IDEMPOTENCY_KEY_REQUIRED`, `IDEMPOTENCY_KEY_INVALID`.
+- 422: `VALIDATION_FAILED`, `UNSUPPORTED_DEMO_PROFILE`, `IDEMPOTENCY_KEY_REUSED`.
 - 503: `STORAGE_UNAVAILABLE`, `GATEWAY_UNAVAILABLE`, `PARTICIPANTS_UNAVAILABLE`,
   `UPSTREAM_NOT_CONFIGURED`; settlement thêm `SWITCHING_FEED_UNAVAILABLE`,
   `CLEARING_FEED_NOT_CONFIGURED`, `OPERATOR_SESSION_UNAVAILABLE`.
@@ -223,12 +237,14 @@ Xem [setup switching](../services/switching/handbook/setup.md).
 Schema `.07` nối `.06`, thêm session/bộ đếm đăng nhập operator; downgrade `.07` thu hồi mọi phiên operator.
 Revision `.08` thêm bằng chứng/nonce ingress, [profile ký local](../services/gateway/handbook/modules/ingress/profile-local-ed25519.md).
 `.09` thêm [outbox và worker opt-in](../services/gateway/handbook/modules/ingress/api-ban-giao-tu-dong.md), receipt/auth/nonce/handoff commit cùng nhau.
-`.11` thêm sequence feed bù trừ cho payment ACCEPTED; `.12` chuyển kỳ/sổ sang bảng `settlement_*` của service settlement.
+`.11` thêm sequence feed bù trừ cho payment ACCEPTED; `.12` chuyển kỳ/sổ sang bảng `settlement_*` của service settlement;
+`.16` thêm lịch sử lần thử quyết toán `settlement_attempts` ([dữ liệu](../services/settlement/handbook/modules/settlement/du-lieu.md)).
 Manual mode vẫn có thể xử lý receipt PENDING chưa ký; secured local mode bật cả gateway ký và switching require proof.
 Switching mở mutation bằng khóa advisory PostgreSQL phạm vi hẹp (`begin_write`: theo lệnh, theo payment, sequence bù trừ, operator); transaction service sở hữu commit/rollback,
 repository chỉ đọc/flush. HTTP nằm ngoài transaction trung tâm.
 Read transaction dùng REPEATABLE READ để có snapshot nhất quán. Reconciliation tái dựng entries từ fundings/kỳ đã settle,
-so vị thế kỳ với payment và so số dư tài khoản với sổ; `balanced:false` kèm issues nếu sai, không tự sửa.
+so vị thế kỳ với payment, so số dư tài khoản với sổ, kiểm tra mỗi kỳ SETTLED_LOCAL có đúng một lần thử SETTLED và không kỳ nào
+quyết toán vượt kỳ CLEARED cũ hơn; `balanced:false` kèm issues nếu sai, không tự sửa.
 Endpoint đọc toàn bộ sổ local, chưa phân trang/stream hoặc thiết kế cho dữ liệu production lớn.
 Ngân hàng demo có DB riêng cho tiền giả, transaction khóa ghi riêng; không có atomic transaction xuyên HTTP.
 Sổ local có cặp đối ứng funding `$FUNDING`; settlement entry theo vị thế kỳ, không ghi thêm giao dịch khách hàng.

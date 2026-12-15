@@ -9,6 +9,8 @@ export HOST_BRIDGE_IP
 # Chốt bù trừ tự động là opt-in: NAPAS_AUTO_CLEARING=1 bật profile auto-clearing (khoảng phiên NAPAS_AUTO_CUTOFF_INTERVAL giây).
 profiles=()
 [[ "${NAPAS_AUTO_CLEARING:-0}" == "1" ]] && profiles=(--profile auto-clearing)
+# Quyết toán tự động cũng opt-in: NAPAS_AUTO_SETTLEMENT=1 bật profile auto-settlement (chu kỳ NAPAS_AUTO_SETTLE_INTERVAL giây).
+[[ "${NAPAS_AUTO_SETTLEMENT:-0}" == "1" ]] && profiles+=(--profile auto-settlement)
 napas() { docker compose -f deploy/napas/compose.yaml "${profiles[@]}" "$@"; }
 bank() { local env="deploy/bank/$1.env"; shift; docker compose -f deploy/bank/compose.yaml --env-file "$env" "$@"; }
 

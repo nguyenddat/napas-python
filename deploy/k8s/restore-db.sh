@@ -12,6 +12,8 @@ WRITERS="participants gateway switching switching-worker settlement settlement-c
 # 1. Dừng mọi tiến trình ghi DB; KEDA tạm dừng để không tự bật lại worker.
 k annotate scaledobject switching-worker autoscaling.keda.sh/paused-replicas="0" --overwrite 2>/dev/null || true
 for name in $WRITERS; do k scale "deployment/$name" --replicas=0 >/dev/null; done
+# Worker quyết toán tự động là opt-in: dừng trong lúc khôi phục và để nguyên 0 bản, bật lại thủ công nếu cần.
+k scale deployment/settlement-autosettle --replicas=0 >/dev/null 2>&1 || true
 k wait --for=delete pod -l "app in (${WRITERS// /,})" --timeout=300s 2>/dev/null || true
 
 # 2. Khôi phục vào primary: xóa đối tượng trùng tên rồi tạo lại; đối tượng thuộc tài khoản ứng dụng napas, không thuộc superuser.

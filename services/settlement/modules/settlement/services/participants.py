@@ -16,8 +16,12 @@ def require_active(bank: str) -> None:
                 settings.participants_url.rstrip("/") + f"/internal/v1/participants/{bank}",
                 headers={"X-Settlement-Key": settings.participants_lookup_key.get_secret_value()},
             )
-        response.raise_for_status()
-        status = response.json()["status"]
+        # Participants trả 404 khi chưa đăng ký: là kết luận nghiệp vụ "không phải thành viên ACTIVE", không phải lỗi hạ tầng.
+        if response.status_code == 404:
+            status = None
+        else:
+            response.raise_for_status()
+            status = response.json()["status"]
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
         raise failure(503, "PARTICIPANTS_UNAVAILABLE", "Không kiểm tra được tư cách thành viên.") from error
     if status != "ACTIVE":

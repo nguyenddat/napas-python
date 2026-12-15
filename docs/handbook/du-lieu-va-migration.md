@@ -15,6 +15,13 @@ Giữ public key và dữ liệu cũ, không backfill hoặc khôi phục khóa.
 `.11` (switching/payments) thêm [sequence feed bù trừ](../services/switching/handbook/modules/payments/api-feed-bu-tru.md) cho payment ACCEPTED;
 `.12` (settlement/clearing) tạo bảng `settlement_*`, chép kỳ/sổ cũ từ switching rồi xóa bảng cũ và `switch_payments.batch_id`;
 xem [dữ liệu clearing](../services/settlement/handbook/modules/clearing/du-lieu.md). Câu lệnh chuyển dữ liệu dùng hàm JSON của PostgreSQL.
+`.13` (gateway/ingress) thêm chỉ mục một phần cho outbox PENDING/LEASED đến hạn; không đổi dữ liệu.
+`.14` (dùng chung, đặt tại `database/migrations/versions/`) tạo bảng `idempotency_records` cho
+[Idempotency-Key](idempotency.md); `.15` (gateway/ingress) thêm cột `ingress_local_authorizations.uetr` nullable,
+unique `uq_ingress_local_uetr`; receipt cũ giữ `uetr=NULL` (profile V1), không backfill.
+Head hiện tại `.16` (settlement/settlement, 15/12/2026) tạo bảng `settlement_attempts` (lịch sử lần thử quyết toán, mỗi kỳ tối đa một lần SETTLED)
+và bù một lần thử `LEGACY`/`SETTLED` cho mỗi kỳ đã `SETTLED_LOCAL`; downgrade xóa bảng, kỳ/sổ giữ nguyên;
+xem [dữ liệu module settlement](../services/settlement/handbook/modules/settlement/du-lieu.md).
 Xem [dữ liệu thành viên](../services/participants/handbook/modules/membership/du-lieu.md).
 **Ngày cập nhật:** 15/12/2026.
 
@@ -157,10 +164,22 @@ migration, ảnh hưởng dữ liệu và phương án khôi phục. Cập nhậ
 
 `database/transactions.py` thay cơ chế `BEGIN IMMEDIATE` của SQLite trước đây:
 
-- `begin_write(session, scope)` chạy `pg_advisory_xact_lock(key)` làm câu lệnh đầu tiên của transaction ghi (READ COMMITTED).
-  Mỗi service có một phạm vi khóa riêng: `gateway`, `participants`, `switching`, `settlement`; khóa tự nhả khi commit/rollback.
-  Ghi trong cùng service được tuần tự hóa, nên thứ tự commit trùng thứ tự `clearing_sequence` của switching và các kiểm tra
-  chống trùng (nonce, MsgId, request_id) không đua nhau. Service khác nhau không chặn lẫn nhau.
+- `begin_write(session, scope)` chạy `pg_advisory_xact_lock(key)` (READ COMMITTED); khóa tự nhả khi commit/rollback.
+  **Cập nhật 14/12/2026 (chuẩn bị autoscale):** phạm vi khóa thu hẹp theo đúng dữ liệu cần chống đua, để nhiều pod ghi song song:
+
+  | Phạm vi | Bảo vệ |
+  | --- | --- |
+  | `idempotency:<scope>:<principal>:<key>` | Một Idempotency-Key chỉ một bên xử lý/lưu; luôn lấy trước khóa nghiệp vụ ([chi tiết](idempotency.md)) |
+  | `gateway:ingress:<sender>:nonce:<nonce>` rồi `…:message:<MsgId>` rồi `gateway:ingress:uetr:<UETR>` | Nonce và MsgId duy nhất theo ngân hàng gửi, UETR duy nhất toàn cục; message khác nonce/MsgId ghi song song, kể cả cùng ngân hàng |
+  | Khóa dòng `FOR UPDATE SKIP LOCKED` (không advisory) | Outbox `ingress_handoffs`: nhiều worker claim song song, fencing khi ghi kết quả |
+  | `switching:payment:<ngân hàng gửi>:<MsgId>` | Chống trùng ý định payment |
+  | `switching:payment-result:<payment id>` | Hai lượt dispatch cùng lệnh ghi kết quả tuần tự |
+  | `switching:clearing-sequence` | Chỉ quanh việc gán `clearing_sequence` tới commit: thứ tự commit trùng thứ tự sequence |
+  | `switching:operator` | Bộ đếm đăng nhập/phiên operator |
+  | `participants`, `settlement` | Giữ phạm vi toàn service (tải thấp); với settlement khóa này tuần tự hóa chốt phiên, nạp tiền, quyết toán thủ công và worker quyết toán tự động (FIFO) |
+
+  Thứ tự lấy khóa cố định (idempotency trước khóa nghiệp vụ; nonce → MsgId → UETR; payment trước `clearing-sequence`),
+  không bên nào lấy ngược lại, nên không deadlock.
 - `begin_read(session)` đặt REPEATABLE READ cho transaction chỉ đọc để có ảnh chụp nhất quán.
 - Ràng buộc unique vẫn là lớp chống trùng cuối cùng; khóa không thay thế ràng buộc dữ liệu.
 

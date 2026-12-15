@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import BigInteger, CheckConstraint, String, UniqueConstraint, Uuid
+from sqlalchemy import JSON, BigInteger, CheckConstraint, ForeignKey, Index, String, UniqueConstraint, Uuid, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from services.settlement.common.base_model import BaseModel
@@ -31,3 +31,18 @@ class LedgerEntry(BaseModel):
     bank: Mapped[str] = mapped_column(String(64))
     amount: Mapped[int] = mapped_column(BigInteger)
 
+
+class SettlementAttempt(BaseModel):
+    # Mỗi lần thử quyết toán một kỳ: thành công hoặc bị từ chối kèm thiếu hụt; người/tiến trình thực hiện lưu ở created_by.
+    __tablename__ = "settlement_attempts"
+    __table_args__ = (
+        CheckConstraint("outcome IN ('SETTLED','REJECTED')", name="ck_settlement_attempt_outcome"),
+        CheckConstraint("trigger IN ('MANUAL','AUTO','LEGACY')", name="ck_settlement_attempt_trigger"),
+        CheckConstraint("(outcome = 'SETTLED') = (reason IS NULL)", name="ck_settlement_attempt_reason"),
+        Index("uq_settlement_attempt_settled", "batch_id", unique=True, postgresql_where=text("outcome = 'SETTLED'")),
+    )
+    batch_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("settlement_clearing_batches.id"), index=True)
+    trigger: Mapped[str] = mapped_column(String(10))
+    outcome: Mapped[str] = mapped_column(String(10))
+    reason: Mapped[str | None] = mapped_column(String(64))
+    shortfalls: Mapped[list | None] = mapped_column(JSON)

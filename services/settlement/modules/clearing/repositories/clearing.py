@@ -27,6 +27,14 @@ class ClearingRepository:
         query = select(ClearingBatch).order_by(ClearingBatch.cutoff_at.desc(), ClearingBatch.id).limit(limit).offset(offset)
         return list(self.session.scalars(query))
 
+    def settlement_queue(self, limit: int) -> list[ClearingBatch]:
+        # Hàng đợi quyết toán FIFO theo ngày làm việc và số phiên; phần tử đầu là kỳ duy nhất được phép quyết toán.
+        query = select(ClearingBatch).where(ClearingBatch.state == "CLEARED").order_by(ClearingBatch.business_date, ClearingBatch.cycle_number)
+        return list(self.session.scalars(query.limit(limit)))
+
+    def settlement_queue_size(self) -> int:
+        return self.session.scalar(select(func.count()).select_from(ClearingBatch).where(ClearingBatch.state == "CLEARED")) or 0
+
     def member_batches(self, bank: str, limit: int, offset: int) -> list[ClearingBatch]:
         involved = select(ClearingItem.batch_id).where(or_(ClearingItem.source_bank == bank, ClearingItem.destination_bank == bank))
         query = (

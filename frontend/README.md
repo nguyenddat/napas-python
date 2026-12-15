@@ -45,10 +45,13 @@ chưa đồng nghĩa với quyết toán. Chỉ sử dụng dữ liệu giả tr
 
 Chọn **Tải kỳ và số dư** để xem 50 kỳ gần nhất. Vị thế âm là khoản phải trả, vị thế dương là khoản
 được nhận. Chốt kỳ theo ngày nghiệp vụ, kiểm tra nguồn, nạp tiền giả nếu cần rồi quyết toán kỳ.
+Khu **Hàng đợi quyết toán (FIFO)** chỉ cho quyết toán kỳ CLEARED cũ nhất; các kỳ sau hiển thị “Chờ kỳ trước quyết toán”.
+Thiếu nguồn hiển thị số phải trả, số dư và phần thiếu của từng ngân hàng; kỳ vẫn chờ và lần thử được lưu trong
+bảng **20 lần thử quyết toán gần nhất** (bên thực hiện là operator, khóa quản trị hoặc worker tự động).
 Nếu mất kết nối khi nạp, giữ nguyên trang và dữ liệu biểu mẫu để dùng lại mã yêu cầu.
 Sau khi tải lại trang, kiểm tra số dư trước khi nạp vì mã yêu cầu cũ không còn trên biểu mẫu.
 Sau quyết toán, chọn **Cập nhật trạng thái** tại lệnh để đọc kết quả mới.
-Chọn **Đối soát sổ** để kiểm tra số bút toán, tài khoản và sai lệch tại thời điểm đọc.
+Chọn **Đối soát sổ** để kiểm tra số bút toán, tài khoản, lần thử quyết toán và sai lệch tại thời điểm đọc.
 Thao tác này không ghi dữ liệu. Sổ trống được ghi rõ riêng. Khi có sai lệch, giữ mã lỗi để điều tra.
 Với lệnh `UNKNOWN`, tra cứu theo mã lệnh rồi dùng **Đối soát lại với ngân hàng** cho chính lệnh đó.
 Nếu mất phản hồi khi xử lý lần đầu, giữ nguyên mã tiếp nhận khi thử lại.

@@ -172,6 +172,18 @@ services:
     depends_on:
       settlement: {condition: service_healthy}
 
+  auto-settle:
+    <<: *image
+    profiles: ["auto-settlement"]
+    command: ["python", "settlement_worker.py"]
+    working_dir: /app/services/settlement
+    environment:
+      <<: *settlement-env
+      NAPAS_SETTLEMENT_AUTO_SETTLE_ENABLED: "true"
+      NAPAS_SETTLEMENT_AUTO_SETTLE_INTERVAL: "${NAPAS_AUTO_SETTLE_INTERVAL:-30}"
+    depends_on:
+      settlement: {condition: service_healthy}
+
   frontend:
     build: ../../frontend
     image: napas-frontend:dev

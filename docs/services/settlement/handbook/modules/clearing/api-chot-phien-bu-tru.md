@@ -77,7 +77,8 @@ Không có transaction chung với switching: feed là đọc HTTP; tính đầy
 cùng commit chuyển ACCEPTED (switching gán sequence dưới khóa riêng `switching:clearing-sequence` giữ tới commit nên thứ tự commit trùng thứ tự sequence).
 Hai transaction ghi ở settlement giữ khóa advisory phạm vi `settlement`; `request_id` unique và `(business_date, cycle_number)` unique chống trùng.
 Chốt song song cùng `request_id` trả một kỳ; khác `request_id` thì phiên sau chỉ nhận phần còn lại hoặc 409 không có lệnh.
-Item chỉ thuộc một kỳ; kỳ không bị sửa sau khi chốt (trừ trạng thái quyết toán ở luồng 4).
+Item chỉ thuộc một kỳ; kỳ không bị sửa sau khi chốt (trừ trạng thái quyết toán ở luồng 4, theo thứ tự FIFO của
+(`business_date`, `cycle_number`); xem [quyết toán](../settlement/api-quyet-toan.md)). Chốt phiên và quyết toán dùng chung khóa ghi `settlement`.
 
 ## Các trường hợp lỗi
 

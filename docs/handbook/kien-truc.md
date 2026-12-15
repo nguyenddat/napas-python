@@ -43,7 +43,8 @@ giữ AES tương thích; không phải HSM phần cứng, không thêm dịch v
 [Switching](../services/switching/handbook/README.md) chạy cổng 8002, xử lý payment qua HTTP gateway/participants (lookup chỉ đọc) và adapter riêng của ngân hàng nhận,
 cấp phiên operator và mở feed giao dịch ACCEPTED. Không thay thế RTGS hoặc xác thực ngân hàng thật.
 [Settlement](../services/settlement/handbook/README.md) chạy cổng 8003 (tách khỏi switching ngày 13/12/2026 để scale độc lập):
-kéo feed switching theo con trỏ, chốt phiên bù trừ, nghĩa vụ từng ngân hàng, báo cáo thành viên qua gateway và sổ quyết toán giả.
+kéo feed switching theo con trỏ, chốt phiên bù trừ, nghĩa vụ từng ngân hàng, báo cáo thành viên qua gateway và sổ quyết toán giả
+(quyết toán theo FIFO, lưu lịch sử lần thử; luồng 4 đã duyệt gate 15/12/2026).
 Các service giao tiếp qua hợp đồng HTTP/thông điệp khi triển khai, không import trực tiếp package của nhau.
 Môi trường Docker dev tách NAPAS và từng ngân hàng thành deployment riêng, xem [docker-local](docker-local.md).
 Database dùng chung cho toàn hệ thống theo quyết định đơn giản hóa bài tập lớn.
@@ -61,8 +62,10 @@ Alembic và baseline `a10d00000001` nằm trong `database/`; `.02` tạo `ingres
 `.04` thêm public key, `.05` thêm phiên thành viên và bản mã khóa chờ giao,
 `.06` thêm payment/bù trừ/sổ giả, `.07` thêm phiên operator, `.08` thêm auth/nonce của
 profile ký local (hiện mặc định bắt buộc ký), `.09` thêm outbox, `.10` thêm bằng chứng sở hữu khóa thành viên,
-`.11` thêm sequence feed bù trừ, head `.12` chuyển kỳ/sổ sang bảng `settlement_*`;
-worker switching là tiến trình riêng opt-in, database toàn cục là PostgreSQL.
+`.11` thêm sequence feed bù trừ, `.12` chuyển kỳ/sổ sang bảng `settlement_*`, `.13` thêm chỉ mục outbox,
+`.14` thêm bảng dùng chung `idempotency_records` ([Idempotency-Key](idempotency.md)), `.15` thêm UETR cho bằng chứng ký ingress,
+head `.16` thêm lịch sử lần thử quyết toán `settlement_attempts` (quyết toán FIFO, worker tự động opt-in);
+worker switching và worker chốt phiên/quyết toán của settlement là tiến trình riêng opt-in, database toàn cục là PostgreSQL.
 Frontend Next.js tại `frontend/` gọi HTTP participants qua proxy chỉ dành cho thành viên; [setup](../../frontend/README.md).
 Không khởi tạo thêm baseline độc lập trên cùng database khi thêm service.
 

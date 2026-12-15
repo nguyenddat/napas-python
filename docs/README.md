@@ -8,6 +8,10 @@
 | [Checklist nghiệp vụ theo thứ tự](reports/2026-12-13-business-flow-checklist.md) | Gate gateway authentication → switching → clearing → settlement; bằng chứng riêng từng luồng |
 | [Coverage sequence diagrams](reports/2026-12-13-sequence-diagrams.md) | Source PlantUML, SVG, render local và phần đang chờ gate |
 | [Hợp đồng thanh toán local](handbook/backend-frontend-integration.md) | Switching, settlement (bù trừ, sổ quyết toán giả), trạng thái và API cho frontend |
+| [Quyết toán local (luồng 4)](services/settlement/handbook/modules/settlement/api-quyet-toan.md) | Quyết toán FIFO, lịch sử lần thử, worker tự động opt-in, đối soát; đã duyệt gate 15/12/2026 |
+| [Kubernetes, nginx và autoscale](handbook/kubernetes-nginx.md) | k3s dev (đo nhiều node trên kind), nginx L7, HPA/KEDA, thay đổi khóa ghi để scale và giới hạn sẵn sàng |
+| [PostgreSQL HA](handbook/postgresql-ha.md) | Tầng dữ liệu dùng chung, 1 primary + 2 standby đồng bộ, failover tự động và kết quả thử dưới tải |
+| [Idempotency-Key](handbook/idempotency.md) | Khóa idempotency cho mọi API ghi, lớp chống trùng nghiệp vụ MsgId/UETR, nonce chỉ chống replay |
 | [Service](services/README.md) | Handbook, setup, dữ liệu, module và từng luồng API của mỗi service |
 | [Ngân hàng demo](../src_demo/README.md) | Ứng dụng participant giả lập, cách seed/chạy, API và giới hạn giữ tiền/chờ xử lý |
 | [Cổng thành viên](../frontend/README.md) | Frontend Next.js, đăng nhập thật, nhận khóa riêng một lần và kiểm tra Docker cô lập |

@@ -136,3 +136,54 @@ spec:
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}
+
+---
+# Quyết toán tự động là opt-in: mặc định 0 bản, bật bằng `kubectl -n napas scale deployment/settlement-autosettle --replicas=2`.
+# Mọi lần quyết toán tuần tự qua khóa ghi settlement và kiểm tra trạng thái kỳ nên nhiều bản không ghi sổ trùng;
+# kỳ thiếu nguồn chặn hàng đợi FIFO tới khi operator nạp thêm.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: settlement-autosettle
+  namespace: napas
+  labels: {app: settlement-autosettle}
+spec:
+  replicas: 0
+  revisionHistoryLimit: 3
+  strategy:
+    # Rolling update không giảm số bản sẵn sàng: tạo bản mới trước, chỉ gỡ bản cũ khi bản mới ready.
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels: {app: settlement-autosettle}
+  template:
+    metadata:
+      labels: {app: settlement-autosettle}
+    spec:
+      terminationGracePeriodSeconds: 30
+      tolerations:
+        # Node mất liên lạc: gỡ pod sau 30 giây thay vì mặc định 300 giây để Deployment tạo bản thay thế trên node còn sống.
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+      topologySpreadConstraints:
+        # Rải bản sao qua các zone và node: mất một node/zone không làm mất toàn bộ service.
+        - {maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: settlement-autosettle}}}
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: settlement-autosettle}}}
+      containers:
+        - name: settlement-autosettle
+          image: napas-system:dev
+          workingDir: /app/services/settlement
+          command: ["python", "settlement_worker.py"]
+          envFrom:
+            - secretRef: {name: napas-database}
+            - configMapRef: {name: napas-database-pool}
+            - configMapRef: {name: settlement-config}
+            - secretRef: {name: settlement-secrets}
+          env:
+            - {name: NAPAS_SETTLEMENT_AUTO_SETTLE_ENABLED, value: "true"}
+            - {name: NAPAS_SETTLEMENT_AUTO_SETTLE_INTERVAL, value: "30"}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 384Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}

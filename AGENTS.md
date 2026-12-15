@@ -33,7 +33,13 @@ switching có require_signed_ingress để từ chối receipt legacy. Xem tài 
 Settlement (bù trừ/quyết toán) là service riêng `services/settlement`, cổng 8003, tách khỏi switching theo quyết định người dùng;
 kéo feed `/internal/clearing-feed` bằng khóa riêng, xác minh phiên operator qua switching. Đọc `docs/services/settlement/handbook/README.md`.
 Chốt phiên: hệ thống gán ngày làm việc UTC+7/số phiên; PROCESSING/UNKNOWN chỉ ghi nhận, chuyển kỳ sau; auto cut-off opt-in (`cutoff_worker.py`).
-Báo cáo bù trừ thành viên qua `POST /v1/gateway/clearing-report` có ký. `.11` thêm sequence feed, head `.12` chuyển kỳ/sổ sang `settlement_*`.
+Báo cáo bù trừ thành viên qua `POST /v1/gateway/clearing-report` có ký. `.11` thêm sequence feed, `.12` chuyển kỳ/sổ sang `settlement_*`, `.13` thêm chỉ mục outbox.
+Kubernetes dev là k3s một node (overlay `deploy/k8s/k3s`, registry local, cài k3s cần sudo): nginx L7, HPA, KEDA; đọc `docs/handbook/kubernetes-nginx.md`.
+PostgreSQL trong cụm do CloudNativePG quản lý (1 primary + 2 standby, đồng bộ quorum ANY 1), app dùng `napas-db-rw`; đọc `docs/handbook/postgresql-ha.md`.
+Khóa ghi hẹp (sender+nonce, sender+MsgId, UETR, payment; sequence riêng), outbox SKIP LOCKED; `/ready` chỉ xét chính service, `/ready/dependencies` kiểm tra sâu.
+Mọi API ghi bắt buộc `Idempotency-Key` (UUID, lưu 7 ngày, `.14` bảng `idempotency_records`), tách khỏi chống trùng nghiệp vụ (MsgId/UETR/receipt/payment_id);
+nonce chỉ chống replay. Envelope ký gateway là V2 (ký cả khóa), `.15` thêm UETR; đọc `docs/handbook/idempotency.md` trước khi sửa.
+Head `.16` thêm `settlement_attempts`: quyết toán FIFO, lịch sử lần thử, worker opt-in `settlement_worker.py`.
 Đọc `docs/services/gateway/handbook/modules/ingress/api-ban-giao-tu-dong.md` trước khi sửa delivery/recovery; FAILED không phải REJECTED.
 Phân tích module theo nghiệp vụ trước khi quyết định cách chia service và công nghệ.
 

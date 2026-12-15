@@ -1,0 +1,99 @@
+@startuml sequence-quyet-toan
+title Luồng 4 — Quyết toán kỳ bù trừ tại service settlement (đã triển khai 15/12/2026, LOCAL_DEMO, đã duyệt gate luồng 4)
+skinparam responseMessageBelowArrow true
+autonumber
+
+actor "Operator\n(frontend /operator)" as Operator
+participant "Next.js proxy\n/api/operator/*" as Proxy
+participant "settlement_worker.py\n(opt-in, profile auto-settlement)" as Worker
+participant "Settlement\n:8003" as Settlement
+participant "Switching\n:8002" as Switching
+database "Database toàn cục\n(PostgreSQL)" as DB
+
+== A. Quyết toán thủ công ==
+Operator -> Proxy: POST clearing/batches/{id}/settle-local\nIdempotency-Key (giữ theo thao tác)\n(cookie napas_operator_session, Origin)
+Proxy -> Proxy: allowlist path, kiểm tra Origin,\nchỉ chuyển Idempotency-Key UUID hợp lệ
+Proxy -> Settlement: POST /v1/clearing/batches/{id}/settle-local\n+ Cookie, Origin, Idempotency-Key
+alt X-Admin-Key (script)
+  Settlement -> Settlement: so khóa quản trị → actor = "admin-key"
+else Cookie phiên operator
+  Settlement -> Settlement: kiểm tra Origin (mutation)
+  Settlement -> Switching: GET /v1/operator/me (cookie)
+  alt Phiên không hợp lệ
+    Switching --> Settlement: 401
+    Settlement --> Proxy: 401 ADMIN_AUTHENTICATION_FAILED
+  else Switching lỗi / sai hợp đồng
+    Settlement --> Proxy: 503 OPERATOR_SESSION_UNAVAILABLE
+  end
+  Switching --> Settlement: 200 role=LOCAL_OPERATOR, username
+  Settlement -> Settlement: actor = "operator:<username>"
+end
+
+Settlement -> DB: BEGIN; khóa idempotency:settlement:settle-local:settlement.operator:<key>;\ntra idempotency_records; COMMIT
+alt Đã lưu kết quả cho khóa
+  Settlement --> Proxy: 200 kỳ đã lưu + Idempotent-Replayed: true
+else Cùng khóa, body khác
+  Settlement --> Proxy: 422 IDEMPOTENCY_KEY_REUSED
+end
+
+group Transaction ghi — pg_advisory_xact_lock('settlement')
+  Settlement -> DB: BEGIN; khóa ghi settlement; đọc kỳ
+  alt Kỳ không tồn tại
+    Settlement -> DB: ROLLBACK
+    Settlement --> Proxy: 404 BATCH_NOT_FOUND
+  else Kỳ đã SETTLED_LOCAL (retry, khóa mới, bản song song)
+    Settlement -> DB: COMMIT (không ghi gì, không kiểm tra FIFO)
+    note right of Settlement: trả kết quả cũ → tới bước lưu idempotency,\nkhông ghi sổ lần hai
+  end
+  Settlement -> DB: kỳ CLEARED đầu hàng đợi\nORDER BY business_date, cycle_number LIMIT 1
+  alt Kỳ yêu cầu không đứng đầu (FIFO)
+    Settlement -> DB: ROLLBACK (không ghi lần thử)
+    Settlement --> Proxy: 409 SETTLEMENT_ORDER_BLOCKED + blocking_batch
+  end
+  Settlement -> DB: số dư các ngân hàng có vị thế (chưa có tài khoản = 0)
+  Settlement -> Settlement: check_funds: tổng vị thế = 0?\nsố dư + vị thế >= 0? <= 9e15?
+  alt Đủ điều kiện
+    Settlement -> DB: cập nhật settlement_accounts;\nINSERT settlement_ledger_entries (reference batch:<id>, vị thế ≠ 0);\nINSERT settlement_attempts (SETTLED, trigger, created_by=actor);\nkỳ → SETTLED_LOCAL, settlement_reference
+    Settlement -> DB: COMMIT
+  else Thiếu nguồn / vượt giới hạn / bất biến sai
+    Settlement -> DB: INSERT settlement_attempts (REJECTED, reason, shortfalls, created_by=actor)\n(MANUAL luôn ghi; AUTO bỏ qua nếu trùng lần thử gần nhất)
+    Settlement -> DB: COMMIT (kỳ vẫn CLEARED, số dư/sổ không đổi)
+    Settlement --> Proxy: 409 SETTLEMENT_FUNDS_UNAVAILABLE | SETTLEMENT_BALANCE_LIMIT_EXCEEDED |\nNETTING_INVARIANT_FAILED + batch_id, attempt_id, shortfalls\n(lỗi không lưu idempotency)
+    Proxy --> Operator: "Thiếu nguồn: BANK_X phải trả…, có…, thiếu…"
+  end
+end
+
+Settlement -> DB: BEGIN; khóa idempotency; lưu idempotency_records (7 ngày)\nnếu chưa có, bên lưu trước thắng; COMMIT
+Settlement --> Proxy: 200 kỳ SETTLED_LOCAL
+Proxy --> Operator: tải lại kỳ, số dư, hàng đợi (GET settlement/queue),\nlịch sử (GET settlement/attempts)
+
+== B. Quyết toán tự động (opt-in) ==
+note over Worker
+  Chỉ chạy khi NAPAS_SETTLEMENT_LOCAL_DEMO_ENABLED
+  và NAPAS_SETTLEMENT_AUTO_SETTLE_ENABLED = true.
+  Gọi service trong tiến trình, cùng database; không HTTP, không Idempotency-Key.
+end note
+loop mỗi NAPAS_SETTLEMENT_AUTO_SETTLE_INTERVAL giây (mặc định 60) tới khi SIGTERM
+  loop tối đa 100 kỳ mỗi chu kỳ
+    Worker -> DB: BEGIN (đọc) — kỳ CLEARED đầu hàng đợi; COMMIT
+    alt Hàng đợi rỗng
+      Worker -> Worker: kết thúc chu kỳ
+    end
+    Worker -> Settlement: settle(head, "settlement.auto-settle-worker", trigger=AUTO)
+    Settlement -> DB: cùng transaction ghi như phần A\n(khóa settlement, trạng thái, FIFO, check_funds)
+    alt SETTLED (hoặc bản khác đã quyết toán kỳ này)
+      Settlement --> Worker: kỳ SETTLED_LOCAL → thử kỳ kế tiếp
+    else 409 thiếu nguồn / vượt giới hạn / bất biến sai / ORDER_BLOCKED
+      Settlement --> Worker: 409 (lần thử REJECTED chỉ ghi khi lý do/thiếu hụt đổi)
+      Worker -> Worker: dừng chu kỳ, chờ operator nạp thêm
+    else Lỗi database / lỗi khác
+      Settlement --> Worker: exception (rollback)
+      Worker -> Worker: ghi log, thử lại chu kỳ sau (kỳ vẫn CLEARED)
+    end
+  end
+end
+note over Worker, DB
+  Nhiều bản worker chạy song song an toàn: khóa ghi settlement tuần tự hóa,
+  bản đến sau thấy SETTLED_LOCAL; unique index một phần chặn lần SETTLED thứ hai.
+end note
+@enduml

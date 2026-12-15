@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { forwardedKey } from "@/lib/idempotency";
 
 const uuid = "[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}";
-const read = new RegExp(`^(?:me|payments(?:/${uuid})?|clearing/batches(?:/${uuid})?|clearing/payments/${uuid}|settlement/(?:accounts|entries|reconciliation))$`);
+const read = new RegExp(`^(?:me|payments(?:/${uuid})?|clearing/batches(?:/${uuid})?|clearing/payments/${uuid}|settlement/(?:accounts|entries|reconciliation|queue|attempts))$`);
 const write = new RegExp(`^(?:login|logout|payments|payments/${uuid}/reconcile|clearing/batches|clearing/batches/${uuid}/settle-local|settlement/fundings)$`);
 const cookie = "napas_operator_session";
 const noStore = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
@@ -34,6 +34,11 @@ async function forward(request: NextRequest, context: { params: Promise<{ path: 
     for (const key of ["limit", "offset"]) {
       const value = request.nextUrl.searchParams.get(key);
       if (value !== null) url.searchParams.set(key, value);
+    }
+    const batch = request.nextUrl.searchParams.get("batch_id");
+    if (batch !== null) {
+      if (path !== "settlement/attempts" || !new RegExp(`^${uuid}$`).test(batch)) return fail(400);
+      url.searchParams.set("batch_id", batch);
     }
   }
   try {

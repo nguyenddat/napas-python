@@ -7,7 +7,7 @@ chỉ dùng cho dữ liệu giả.
 
 | Deployment | File | Project / network | Cổng publish | Thành phần |
 | --- | --- | --- | --- | --- |
-| NAPAS | [deploy/napas/compose.yaml](../../deploy/napas/compose.yaml) | `napas` / `napas_core` | 38000 gateway, 38030 cổng thành viên + vận hành | postgres, migrate, participants, gateway, switching, worker, settlement, auto-cutoff (profile `auto-clearing`), frontend, admin (tools) |
+| NAPAS | [deploy/napas/compose.yaml](../../deploy/napas/compose.yaml) | `napas` / `napas_core` | 38000 gateway, 38030 cổng thành viên + vận hành | postgres, migrate, participants, gateway, switching, worker, settlement, auto-cutoff (profile `auto-clearing`), auto-settle (profile `auto-settlement`), frontend, admin (tools) |
 | BANK_A | [deploy/bank/compose.yaml](../../deploy/bank/compose.yaml) + [bank-a.env](../../deploy/bank/bank-a.env) | `napas-bank-a` / `napas-bank-a_default` | 38110 | seed, bank, reconciler, onboard (tools) |
 | BANK_B | cùng compose + [bank-b.env](../../deploy/bank/bank-b.env) | `napas-bank-b` / `napas-bank-b_default` | 38120 | như BANK_A |
 
@@ -24,6 +24,7 @@ image ngân hàng ([deploy/bank/Dockerfile](../../deploy/bank/Dockerfile)) chỉ
 ```bash
 deploy/up.sh                 # dựng NAPAS, onboarding và dựng từng ngân hàng theo đúng thứ tự
 NAPAS_AUTO_CLEARING=1 NAPAS_AUTO_CUTOFF_INTERVAL=120 deploy/up.sh   # thêm chốt phiên bù trừ tự động (opt-in)
+NAPAS_AUTO_SETTLEMENT=1 NAPAS_AUTO_SETTLE_INTERVAL=30 deploy/up.sh  # thêm quyết toán tự động theo FIFO (opt-in, có thể kết hợp)
 deploy/down.sh               # dừng ba deployment, giữ dữ liệu
 deploy/down.sh --volumes     # xóa toàn bộ dữ liệu dev; lần sau onboarding lại từ đầu
 ```
@@ -88,7 +89,9 @@ BANK_A và BANK_B khác origin nên mở cùng trình duyệt được. Khi làm
    BANK_B ghi có đúng một lần.
 6. Mở `/operator`, xem lệnh và lý do, bấm “Chốt phiên bù trừ” (luồng 3): kỳ hiển thị ngày làm việc, số phiên, nghĩa vụ từng ngân hàng
    và phần chuyển phiên sau. Đăng nhập `ops` / `Demo@12345` tại BANK_A/BANK_B để xem báo cáo bù trừ của ngân hàng qua API ký gateway.
-7. Nạp tiền giả và quyết toán local (luồng 4, đang chờ rà soát).
+7. Nạp tiền giả và quyết toán local (luồng 4, **đã duyệt gate 15/12/2026**): khu “Hàng đợi quyết toán (FIFO)” chỉ cho quyết toán kỳ CLEARED cũ nhất;
+   thiếu nguồn hiển thị số phải trả/có/thiếu của từng ngân hàng, kỳ vẫn chờ và lần thử được lưu ở “20 lần thử quyết toán gần nhất”.
+   Nạp thêm rồi bấm lại (hoặc để worker `auto-settle` tự thử ở chu kỳ sau). Xem [luồng API quyết toán](../services/settlement/handbook/modules/settlement/api-quyet-toan.md).
 
 Kịch bản 1–5 và màn hình vận hành đã được kiểm tra tự động trên chính các deployment này ngày 13/12/2026.
 

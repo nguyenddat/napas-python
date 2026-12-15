@@ -102,7 +102,10 @@ Chạy thêm terminal riêng, HTTP app không tự tạo worker:
 uv run --locked --directory services/switching python worker.py
 ```
 
-Worker chỉ đưa receipt ký vào xử lý và phục hồi cùng payment ID; chốt phiên ở settlement (thủ công hoặc `cutoff_worker.py` opt-in).
+Tùy chọn: `NAPAS_SWITCHING_HANDOFF_WORKER_IDLE_SECONDS` (chờ khi outbox rỗng/lỗi, mặc định 1) và
+`NAPAS_SWITCHING_HANDOFF_WORKER_CONCURRENCY` (số luồng claim song song trong một tiến trình, mặc định 1, tối đa 16).
+
+Worker chỉ đưa receipt ký vào xử lý và phục hồi cùng payment ID; chốt phiên và quyết toán ở settlement (thủ công hoặc `cutoff_worker.py`/`settlement_worker.py` opt-in).
 Lease, retry, FAILED và requeue theo receipt ID được mô tả tại
 [bàn giao tự động](../../gateway/handbook/modules/ingress/api-ban-giao-tu-dong.md).
 FAILED delivery không bỏ hold/khẳng định REJECTED. Không requeue bằng payment ID mới khi lỗi mạng.

@@ -501,9 +501,11 @@ def run(
                         assert [(item["direction"], item["counterparty"], item["amount"]) for item in detail["transactions"]] == [
                             ("RECEIVED", "BANK_A", 250000)
                         ]
-                    # 5. Luồng 4 (giữ để rà sau): thiếu nguồn phải rollback, nạp và quyết toán local giữ sổ cân bằng.
+                    # 5. Luồng 4: thiếu nguồn trả thiếu hụt và không ghi sổ, nạp rồi quyết toán local giữ sổ cân bằng.
                     path = f"{settlement}/v1/clearing/batches/{batch['id']}/settle-local"
-                    assert operator.post(path).status_code == 409
+                    rejected = operator.post(path)
+                    assert rejected.status_code == 409
+                    assert rejected.json()["detail"]["shortfalls"] == [{"bank": "BANK_A", "required": 250000, "available": 0, "shortfall": 250000}]
                     assert operator.get(settlement + "/v1/settlement/accounts").json() == []
                     assert operator.get(settlement + "/v1/settlement/entries").json() == []
                     funding, funding_key = {"bank": "BANK_A", "amount": 250000}, {"Idempotency-Key": str(uuid4())}

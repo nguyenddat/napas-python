@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     # Chốt phiên tự động là opt-in; mỗi khoảng thời gian là một phiên có mã yêu cầu xác định.
     auto_cutoff_enabled: bool = False
     auto_cutoff_interval: int = Field(default=300, ge=30, le=86400)
+    # Quyết toán tự động là opt-in; mỗi chu kỳ xả hàng đợi FIFO tới khi hết kỳ hoặc kỳ đầu thiếu nguồn.
+    auto_settle_enabled: bool = False
+    auto_settle_interval: int = Field(default=60, ge=5, le=86400)
 
     @model_validator(mode="after")
     def distinct_credentials(self) -> Self:
